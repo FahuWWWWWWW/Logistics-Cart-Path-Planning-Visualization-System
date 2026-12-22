@@ -609,14 +609,17 @@ const App: React.FC = () => {
           <MonitorSidePanel
             telemetry={serial.telemetry}
             isSerialConnected={serial.isConnected}
-            playbackPose={playback.pose}
+            transportMode={serial.transportMode}
             taskCode={taskCode}
             taskInfo={taskInfo}
-            onTaskCodeChange={handleTaskCodeChange}
             stats={stats}
             minClearanceMm={planner.summary.minClearanceMm}
             unsafeSegmentCount={planner.summary.unsafeSegmentCount}
             totalTravelTimeS={planner.summary.totalTravelTimeS}
+            onOpenSerialConnect={() => {
+              setMonitorMode(false);
+              setRightTab('serial');
+            }}
             onExitMonitor={() => setMonitorMode(false)}
             onEmergencyStop={serial.emergencyStop}
           />

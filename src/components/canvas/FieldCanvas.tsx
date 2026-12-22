@@ -189,7 +189,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
       trajectories,
       collisionReports,
       layers,
-      playbackPose,
+      playbackPose: monitorMode ? null : playbackPose,
       telemetry,
       telemetryTrail,
       hoveredWaypoint,
@@ -509,6 +509,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
         playbackPose={playbackPose}
         telemetry={telemetry}
         isSerialConnected={isSerialConnected}
+        monitorMode={monitorMode}
       />
     </div>
   );
