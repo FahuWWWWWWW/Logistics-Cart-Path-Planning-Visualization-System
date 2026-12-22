@@ -22,7 +22,7 @@ import { useSerialSession } from './hooks/useSerialSession';
 import TopBar from './components/layout/TopBar';
 import BottomLogDrawer from './components/layout/BottomLogDrawer';
 import FieldCanvas from './components/canvas/FieldCanvas';
-import { MonitorSidePanel, VisionMonitorPip } from './components/canvas/HudOverlays';
+import { MonitorSidePanel, MonitorTopBar, VisionMonitorDock } from './components/canvas/HudOverlays';
 import PlaybackBar from './components/canvas/PlaybackBar';
 import RightWorkbench, { WorkbenchTab } from './components/workbench/RightWorkbench';
 import SegmentList from './components/workbench/SegmentList';
@@ -587,7 +587,25 @@ const App: React.FC = () => {
         onChange={handleImportTelemetryFile}
       />
 
-      {!monitorMode && (
+      {monitorMode ? (
+        <MonitorTopBar
+          telemetry={serial.telemetry}
+          isSerialConnected={serial.isConnected}
+          transportMode={serial.transportMode}
+          minClearanceMm={planner.summary.minClearanceMm}
+          unsafeSegmentCount={planner.summary.unsafeSegmentCount}
+          totalTravelTimeS={planner.summary.totalTravelTimeS}
+          hasCteOverlay={Boolean(layers.showTelemetryTrail && telemetryAnalysis && telemetryAnalysis.points.length > 1)}
+          showVisionDock={showMonitorVisionPip}
+          onToggleVisionDock={() => setShowMonitorVisionPip((v) => !v)}
+          onOpenSerialConnect={() => {
+            setMonitorMode(false);
+            setRightTab('serial');
+          }}
+          onExitMonitor={() => setMonitorMode(false)}
+          onEmergencyStop={serial.emergencyStop}
+        />
+      ) : (
         <TopBar
           startParking={planner.startParking}
           onStartParkingChange={(p) => {
@@ -623,6 +641,14 @@ const App: React.FC = () => {
       )}
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
+        {monitorMode && (
+          <VisionMonitorDock
+            visible={showMonitorVisionPip}
+            visionUrl={visionUrl}
+            onClose={() => setShowMonitorVisionPip(false)}
+          />
+        )}
+
         <main className="flex-1 min-w-0 flex flex-col overflow-hidden" style={{ backgroundColor: 'var(--bg-app)' }}>
           <FieldCanvas
             theme={effectiveTheme}
@@ -712,14 +738,6 @@ const App: React.FC = () => {
             minClearanceMm={planner.summary.minClearanceMm}
             unsafeSegmentCount={planner.summary.unsafeSegmentCount}
             totalTravelTimeS={planner.summary.totalTravelTimeS}
-            showVisionPip={showMonitorVisionPip}
-            onToggleVisionPip={() => setShowMonitorVisionPip((v) => !v)}
-            onOpenSerialConnect={() => {
-              setMonitorMode(false);
-              setRightTab('serial');
-            }}
-            onExitMonitor={() => setMonitorMode(false)}
-            onEmergencyStop={serial.emergencyStop}
           />
         ) : (
           <RightWorkbench
@@ -906,11 +924,6 @@ const App: React.FC = () => {
         onVisionUrlChange={setVisionUrl}
         onClose={() => setShowVideo(false)}
         onToast={pushToast}
-      />
-      <VisionMonitorPip
-        visible={monitorMode && showMonitorVisionPip}
-        visionUrl={visionUrl}
-        onClose={() => setShowMonitorVisionPip(false)}
       />
 
       {/* 磨砂胶囊 Toast 通知 */}

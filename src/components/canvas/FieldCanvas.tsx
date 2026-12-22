@@ -129,16 +129,16 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
   const [hoveredWaypoint, setHoveredWaypoint] = useState<{ segIdx: number; wpIdx: number } | null>(null);
   const [draggingWaypoint, setDraggingWaypoint] = useState<{ segIdx: number; wpIdx: number } | null>(null);
 
-  // ResizeObserver 自适应正方形高分屏尺寸（监控模式适度留白不顶满，普通模式预留顶栏浮岛空间）
+  // ResizeObserver 自适应正方形高分屏尺寸（监控模式独立纯净舞台，普通模式为顶栏浮岛与外置图例留出安全边距）
   useEffect(() => {
     const el = wrapperRef.current;
     if (!el) return;
     const update = () => {
       const rect = el.getBoundingClientRect();
-      const padH = monitorMode ? 56 : 74;
-      const padW = monitorMode ? 64 : 88;
-      const maxCap = monitorMode ? 660 : 960;
-      const side = Math.max(260, Math.min(maxCap, Math.floor(Math.min(rect.width - padW, rect.height - padH))));
+      const padH = monitorMode ? 32 : 102;
+      const padW = monitorMode ? 32 : 96;
+      const maxCap = monitorMode ? 760 : 960;
+      const side = Math.max(240, Math.min(maxCap, Math.floor(Math.min(rect.width - padW, rect.height - padH))));
       setSize(side);
       setDpr(Math.min(window.devicePixelRatio || 1, perfLite ? 1.5 : 2));
     };
@@ -420,91 +420,95 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
         </>
       )}
 
-      {/* 2.40×2.40m 主画布舞台 */}
+      {/* 2.40×2.40m 主画布舞台（图例置于画布外部正上方，绝不遮挡右上角 P1 启停区） */}
       <div
-        className="relative rounded-xl overflow-hidden"
-        style={{
-          width: size,
-          height: size,
-          marginTop: monitorMode ? 0 : 34,
-          boxShadow: 'var(--shadow-lg)',
-        }}
+        className="flex flex-col items-center"
+        style={{ marginTop: monitorMode ? 0 : 40 }}
       >
-        <canvas
-          ref={canvasRef}
-          width={Math.round(size * dpr)}
-          height={Math.round(size * dpr)}
-          style={{ width: size, height: size, display: 'block' }}
-          className={cursorClass}
-          onMouseMove={handleMouseMove}
-          onMouseDown={handleMouseDown}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseLeave}
-          onDoubleClick={handleDoubleClick}
-          onContextMenu={handleContextMenu}
-        />
-
-        {/* 画布右上角精简图例胶囊 */}
-        <div
-          className="hud-pill pointer-events-none absolute top-2 right-2 px-2.5 py-1 text-[10px] font-mono-num flex items-center gap-2.5"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          {layers.colorMode === 'velocity' && (
+        {!monitorMode && (
+          <div
+            className="hud-pill pointer-events-none mb-1.5 px-2.5 py-0.5 text-[10px] font-mono-num flex items-center gap-2.5"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            {layers.colorMode === 'velocity' && (
+              <span className="inline-flex items-center gap-1">
+                <span>0.08</span>
+                <span
+                  className="inline-block w-12 h-1.5 rounded-full"
+                  style={{ background: 'linear-gradient(90deg, #f59e0b 0%, #22d3ee 50%, #10b981 100%)' }}
+                />
+                <span>Vmax</span>
+              </span>
+            )}
             <span className="inline-flex items-center gap-1">
-              <span>0.08</span>
-              <span
-                className="inline-block w-12 h-1.5 rounded-full"
-                style={{ background: 'linear-gradient(90deg, #f59e0b 0%, #22d3ee 50%, #10b981 100%)' }}
-              />
-              <span>Vmax</span>
+              <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--cyan)' }} />
+              <span>边走边转</span>
             </span>
-          )}
-          <span className="inline-flex items-center gap-1">
-            <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--cyan)' }} />
-            <span>边走边转</span>
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--warning)' }} />
-            <span>原地转身</span>
-          </span>
-          {layers.showTelemetryTrail && telemetryAnalysis && telemetryAnalysis.points.length > 1 && (
-            <span className="inline-flex items-center gap-1.5 pl-1 border-l" style={{ borderColor: 'var(--border-strong)' }}>
-              <span>CTE</span>
-              <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full inline-block bg-[#10b981]" />&lt;15</span>
-              <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full inline-block bg-[#f59e0b]" />35</span>
-              <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full inline-block bg-[#f43f5e]" />&gt;35mm</span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--warning)' }} />
+              <span>原地转身</span>
             </span>
-          )}
+            {layers.showTelemetryTrail && telemetryAnalysis && telemetryAnalysis.points.length > 1 && (
+              <span className="inline-flex items-center gap-1.5 pl-1 border-l" style={{ borderColor: 'var(--border-strong)' }}>
+                <span>CTE</span>
+                <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full inline-block bg-[#10b981]" />&lt;15</span>
+                <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full inline-block bg-[#f59e0b]" />35</span>
+                <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full inline-block bg-[#f43f5e]" />&gt;35mm</span>
+              </span>
+            )}
+          </div>
+        )}
+
+        <div
+          className="relative rounded-xl overflow-hidden"
+          style={{
+            width: size,
+            height: size,
+            boxShadow: 'var(--shadow-lg)',
+          }}
+        >
+          <canvas
+            ref={canvasRef}
+            width={Math.round(size * dpr)}
+            height={Math.round(size * dpr)}
+            style={{ width: size, height: size, display: 'block' }}
+            className={cursorClass}
+            onMouseMove={handleMouseMove}
+            onMouseDown={handleMouseDown}
+            onMouseUp={handleMouseUp}
+            onMouseLeave={handleMouseLeave}
+            onDoubleClick={handleDoubleClick}
+            onContextMenu={handleContextMenu}
+          />
         </div>
       </div>
 
-      {/* 舞台左下角物理世界坐标胶囊 */}
-      <div
-        className="hud-pill pointer-events-none absolute bottom-3 left-3 z-20 px-3 py-1 text-[11px] font-mono-num flex items-center gap-2.5"
-        style={{ color: 'var(--text-secondary)' }}
-      >
-        {cursorWorld && cursorGrid ? (
-          <>
-            <span>
-              X <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.x.toFixed(3)}m</strong>
-            </span>
-            <span>
-              Y <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.y.toFixed(3)}m</strong>
-            </span>
-            <span style={{ color: 'var(--text-muted)' }}>
-              ({cursorGrid.x},{cursorGrid.y})
-            </span>
-            {hoveredEdgeId && (
-              <span className="font-bold" style={{ color: 'var(--accent)' }}>
-                {hoveredEdgeId}
+      {/* 舞台左下角物理世界坐标胶囊（监控模式下仅悬停地图时按需浮现，避免平时压住画布底边） */}
+      {(!monitorMode || (cursorWorld && cursorGrid)) && (
+        <div
+          className="hud-pill pointer-events-none absolute bottom-3 left-3 z-20 px-3 py-1 text-[11px] font-mono-num flex items-center gap-2.5"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          {cursorWorld && cursorGrid ? (
+            <>
+              <span>
+                X <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.x.toFixed(3)}m</strong>
               </span>
-            )}
-          </>
-        ) : (
-          <span style={{ color: 'var(--text-muted)' }}>
-            {monitorMode
-              ? '全屏比赛监控模式 · 按 F 或右上角退出'
-              : toolMode === 'select'
+              <span>
+                Y <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.y.toFixed(3)}m</strong>
+              </span>
+              <span style={{ color: 'var(--text-muted)' }}>
+                ({cursorGrid.x},{cursorGrid.y})
+              </span>
+              {hoveredEdgeId && (
+                <span className="font-bold" style={{ color: 'var(--accent-text)' }}>
+                  {hoveredEdgeId}
+                </span>
+              )}
+            </>
+          ) : (
+            <span style={{ color: 'var(--text-muted)' }}>
+              {toolMode === 'select'
                 ? '拖拐点 (Shift吸附50mm) · 双击插点 · 右键删点'
                 : toolMode === 'topoToggle'
                   ? '点击 A~I 走廊切换通畅 / 封锁'
@@ -513,17 +517,20 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
                     : toolMode === 'erase'
                       ? '点击擦除动态障碍'
                       : '点击发送米制 SET_TARGET'}
-          </span>
-        )}
-      </div>
+            </span>
+          )}
+        </div>
+      )}
 
-      {/* 舞台右下角迷你航空姿态罗盘 HUD */}
-      <AttitudeCompassHud
-        playbackPose={playbackPose}
-        telemetry={telemetry}
-        isSerialConnected={isSerialConnected}
-        monitorMode={monitorMode}
-      />
+      {/* 舞台右下角迷你航空姿态罗盘 HUD（仅普通规划态悬浮；监控态已融合进右侧仪表板防遮挡） */}
+      {!monitorMode && (
+        <AttitudeCompassHud
+          playbackPose={playbackPose}
+          telemetry={telemetry}
+          isSerialConnected={isSerialConnected}
+          monitorMode={false}
+        />
+      )}
     </div>
   );
 };
