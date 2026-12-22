@@ -22,7 +22,6 @@ import {
   captureVisionToPi,
   fetchVisionHealth,
   fetchVisionParams,
-  getDefaultVisionBaseUrl,
   getVisionSnapshotUrl,
   getVisionStreamUrl,
   LabColorRange,
@@ -39,6 +38,8 @@ import {
 
 interface VideoPanelProps {
   isVisible: boolean;
+  visionUrl: string;
+  onVisionUrlChange: (url: string) => void;
   onClose: () => void;
   onToast?: (msg: string, level?: 'info' | 'success' | 'warning' | 'error') => void;
 }
@@ -53,7 +54,13 @@ type TunerTab = 'color' | 'ring';
 
 const clampByte = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
 
-const VideoPanel: React.FC<VideoPanelProps> = ({ isVisible, onClose, onToast }) => {
+const VideoPanel: React.FC<VideoPanelProps> = ({
+  isVisible,
+  visionUrl,
+  onVisionUrlChange,
+  onClose,
+  onToast,
+}) => {
   // 浮窗位置与紧凑/展开尺寸
   const [pos, setPos] = useState({ x: 36, y: 64 });
   const [compact, setCompact] = useState(false);
@@ -61,7 +68,6 @@ const VideoPanel: React.FC<VideoPanelProps> = ({ isVisible, onClose, onToast }) 
 
   // 双源：树莓派远程视觉流 vs 本机摄像头
   const [sourceMode, setSourceMode] = useState<VideoSourceMode>('remote');
-  const [visionUrl, setVisionUrl] = useState<string>(() => getDefaultVisionBaseUrl());
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [remoteError, setRemoteError] = useState('');
@@ -133,7 +139,7 @@ const VideoPanel: React.FC<VideoPanelProps> = ({ isVisible, onClose, onToast }) 
   const connectRemote = useCallback(
     async (targetUrl?: string) => {
       const base = saveVisionBaseUrl(targetUrl ?? visionUrl);
-      setVisionUrl(base);
+      onVisionUrlChange(base);
       setConnecting(true);
       setRemoteError('');
       try {
@@ -155,7 +161,7 @@ const VideoPanel: React.FC<VideoPanelProps> = ({ isVisible, onClose, onToast }) 
         setConnecting(false);
       }
     },
-    [visionUrl]
+    [visionUrl, onVisionUrlChange]
   );
 
   // 打开浮窗时自动探测一次远端视觉服务
@@ -484,7 +490,7 @@ const VideoPanel: React.FC<VideoPanelProps> = ({ isVisible, onClose, onToast }) 
               <input
                 type="text"
                 value={visionUrl}
-                onChange={(e) => setVisionUrl(e.target.value)}
+                onChange={(e) => onVisionUrlChange(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && connectRemote()}
                 placeholder="http://192.168.1.50:8080"
                 className="wb-input font-mono-num text-[11px]"

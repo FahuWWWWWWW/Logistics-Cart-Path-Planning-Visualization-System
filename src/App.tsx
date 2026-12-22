@@ -11,6 +11,8 @@ import {
   analyzeTelemetryRecording,
   generateTelemetryMarkdownReport,
 } from './core/telemetryAnalysis';
+import { getDefaultVisionBaseUrl } from './core/visionClient';
+import { parseTaskCode } from './utils/taskCode';
 import { useTheme } from './hooks/useTheme';
 import { useRoutePlanner } from './hooks/useRoutePlanner';
 import { usePlayback } from './hooks/usePlayback';
@@ -65,7 +67,12 @@ const App: React.FC = () => {
     taskInfo,
     onTaskCodeReceived: (raw) => {
       handleTaskCodeChange(raw);
-      pushToast(`收到任务码: ${raw}`, 'success');
+      const parsed = parseTaskCode(raw);
+      if (parsed.valid) {
+        pushToast(`收到 2027 任务码: ${raw}`, 'success');
+      } else {
+        pushToast(`收到任务码但格式不符合 2027 规范: ${raw}`, 'warning');
+      }
     },
     setStats,
     onToast: pushToast,
@@ -86,6 +93,7 @@ const App: React.FC = () => {
   const [showProtocol, setShowProtocol] = useState(false);
   const [showVideo, setShowVideo] = useState(false);
   const [showMonitorVisionPip, setShowMonitorVisionPip] = useState(false);
+  const [visionUrl, setVisionUrl] = useState<string>(() => getDefaultVisionBaseUrl());
   const [perfLite, setPerfLite] = useState<boolean>(() => localStorage.getItem(PERF_LITE_KEY) === '1');
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
 
@@ -106,6 +114,13 @@ const App: React.FC = () => {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const telemetryInputRef = useRef<HTMLInputElement>(null);
+
+  // 进入监控模式时自动收起编辑态视觉大浮窗，避免同时向树莓派拉两路 MJPEG 流
+  useEffect(() => {
+    if (monitorMode && showVideo) {
+      setShowVideo(false);
+    }
+  }, [monitorMode, showVideo]);
 
   // 同步省电模式 CSS 类（树莓派低配可去模糊保持满帧）
   useEffect(() => {
@@ -445,6 +460,38 @@ const App: React.FC = () => {
         action: () => setLayers((prev) => ({ ...prev, showSafeRotZone: !prev.showSafeRotZone })),
       },
       {
+        id: 'vision-panel',
+        category: 'VIS',
+        title: showVideo ? '关闭视觉处理画面与远程调参浮窗' : '打开视觉处理画面与远程 LAB/圆环调参浮窗',
+        subtitle: `连接树莓派 ${visionUrl} · 原图/标注/掩膜 + 吸管取色`,
+        keywords: 'vision video camera lab ring mjpeg 视觉 摄像头',
+        action: () => {
+          setMonitorMode(false);
+          setShowVideo((v) => !v);
+        },
+      },
+      {
+        id: 'telemetry-record',
+        category: 'REC',
+        title: serial.isRecording ? '停止实车遥测录包并生成 CTE 误差分析' : '开始手动录制实车 10Hz 遥测轨迹',
+        keywords: 'record telemetry cte replay 录包 复盘',
+        action: () => {
+          if (serial.isRecording) serial.stopRecording();
+          else serial.startRecording(false);
+        },
+      },
+      {
+        id: 'telemetry-import',
+        category: 'REC',
+        title: '导入实车 .telemetry.json 录包离线误差复盘',
+        keywords: 'import telemetry json replay 录包 导入 复盘',
+        action: () => {
+          setMonitorMode(false);
+          setRightTab('serial');
+          telemetryInputRef.current?.click();
+        },
+      },
+      {
         id: 'tab-serial',
         category: 'COMM',
         title: '打开实车联调（本机 USB / 远程 WS 串口桥）',
@@ -509,7 +556,9 @@ const App: React.FC = () => {
     showLogs,
     cycleTheme,
     perfLite,
-    serial.emergencyStop,
+    serial,
+    showVideo,
+    visionUrl,
     handleSelectSegment,
     pushToast,
   ]);
@@ -556,6 +605,7 @@ const App: React.FC = () => {
           theme={theme}
           onCycleTheme={cycleTheme}
           showLogs={showLogs}
+          showVideo={showVideo}
           logCount={serial.logs.length}
           onToggleLogs={() => setShowLogs((v) => !v)}
           onOpenCommandPalette={() => setShowCommandPalette(true)}
@@ -813,10 +863,10 @@ const App: React.FC = () => {
       <TaskScoreModal
         isOpen={showTaskScore}
         onClose={() => setShowTaskScore(false)}
+        isSerialConnected={serial.isConnected}
         taskCode={taskCode}
         taskInfo={taskInfo}
         stats={stats}
-        onTaskCodeChange={handleTaskCodeChange}
         onResetStats={() =>
           setStats({
             grabCount: 0,
@@ -850,9 +900,16 @@ const App: React.FC = () => {
         }}
       />
 
-      <VideoPanel isVisible={showVideo} onClose={() => setShowVideo(false)} onToast={pushToast} />
+      <VideoPanel
+        isVisible={!monitorMode && showVideo}
+        visionUrl={visionUrl}
+        onVisionUrlChange={setVisionUrl}
+        onClose={() => setShowVideo(false)}
+        onToast={pushToast}
+      />
       <VisionMonitorPip
         visible={monitorMode && showMonitorVisionPip}
+        visionUrl={visionUrl}
         onClose={() => setShowMonitorVisionPip(false)}
       />
 

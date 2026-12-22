@@ -110,7 +110,7 @@ const BottomLogDrawer: React.FC<BottomLogDrawerProps> = ({
           filtered.map((entry) => {
             const dirColor =
               entry.direction === 'TX'
-                ? 'var(--accent)'
+                ? 'var(--accent-text)'
                 : entry.direction === 'RX'
                   ? 'var(--success)'
                   : 'var(--warning)';

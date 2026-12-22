@@ -326,8 +326,10 @@ export function useSerialSession(options: UseSerialSessionOptions) {
 
     const unsubConn = client.onConnectionChange((conn) => {
       setIsConnected(conn);
-      setTelemetry((prev) => ({ ...prev, connected: conn }));
-      if (!conn) {
+      if (conn) {
+        setTelemetry((prev) => ({ ...prev, connected: true }));
+      } else {
+        setTelemetry(INITIAL_TELEMETRY);
         stopSequentialRace('串口断开，已终止联调');
         if (recordBufRef.current.active) {
           stopRecording('串口断开');
@@ -735,7 +737,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     } catch (err: any) {
       onToast?.(`急停指令发送失败: ${err?.message ?? err}`, 'error');
     }
-  }, [client, onToast, stopSequentialRace]);
+  }, [client, onToast, stopRecording, stopSequentialRace]);
 
   const sendTargetPose = useCallback(
     async (x: number, y: number, yawDeg?: number) => {

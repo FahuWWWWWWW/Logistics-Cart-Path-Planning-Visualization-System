@@ -467,6 +467,14 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
             <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--warning)' }} />
             <span>原地转身</span>
           </span>
+          {layers.showTelemetryTrail && telemetryAnalysis && telemetryAnalysis.points.length > 1 && (
+            <span className="inline-flex items-center gap-1.5 pl-1 border-l" style={{ borderColor: 'var(--border-strong)' }}>
+              <span>CTE</span>
+              <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full inline-block bg-[#10b981]" />&lt;15</span>
+              <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full inline-block bg-[#f59e0b]" />35</span>
+              <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full inline-block bg-[#f43f5e]" />&gt;35mm</span>
+            </span>
+          )}
         </div>
       </div>
 

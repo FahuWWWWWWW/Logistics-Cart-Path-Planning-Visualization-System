@@ -149,7 +149,7 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
           style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
         >
           <span>
-            纯运动 <strong style={{ color: 'var(--accent)' }}>{trajectory.travelTimeS.toFixed(2)}s</strong>
+            纯运动 <strong style={{ color: 'var(--accent-text)' }}>{trajectory.travelTimeS.toFixed(2)}s</strong>
           </span>
           <span>
             总计 <strong>{trajectory.totalTimeS.toFixed(2)}s</strong>

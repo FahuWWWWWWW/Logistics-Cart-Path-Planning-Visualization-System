@@ -39,6 +39,7 @@ interface TopBarProps {
   theme: Theme;
   onCycleTheme: () => void;
   showLogs: boolean;
+  showVideo: boolean;
   logCount: number;
   onToggleLogs: () => void;
   onOpenCommandPalette: () => void;
@@ -68,6 +69,7 @@ const TopBar: React.FC<TopBarProps> = ({
   theme,
   onCycleTheme,
   showLogs,
+  showVideo,
   logCount,
   onToggleLogs,
   onOpenCommandPalette,
@@ -262,8 +264,11 @@ const TopBar: React.FC<TopBarProps> = ({
           <button
             onClick={onOpenVideo}
             className="p-1.5 rounded-full transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-            title="摄像头悬浮监视窗"
+            style={{
+              color: showVideo ? 'var(--accent-text)' : 'var(--text-secondary)',
+              backgroundColor: showVideo ? 'var(--accent-soft)' : undefined,
+            }}
+            title="视觉处理画面与远程 LAB/圆环调参"
           >
             <Video className="w-3.5 h-3.5" />
           </button>

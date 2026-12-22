@@ -22,20 +22,22 @@ const ProtocolModal: React.FC<ProtocolModalProps> = ({ isOpen, onClose, onCopyEx
       onClick={onClose}
     >
       <div
-        className="wb-panel w-full max-w-2xl max-h-[86vh] flex flex-col overflow-hidden"
+        className="hud-dock hud-corners w-full max-w-2xl max-h-[86vh] rounded-2xl flex flex-col overflow-hidden"
+        style={{ borderColor: 'var(--border-strong)' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div
           className="px-4 py-3 border-b flex items-center justify-between gap-2"
-          style={{ borderColor: 'var(--border-subtle)' }}
+          style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
         >
           <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-              STM32H7 USB-CDC 真实通信协议速查
+            <span className="ef-tag">PROTO</span>
+            <h3 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+              STM32H7 USB-CDC / WS 桥通信协议速查
             </h3>
             <span className="wb-badge wb-badge-accent font-mono-num">v{PROTOCOL_VERSION}</span>
           </div>
-          <button onClick={onClose} className="wb-btn text-xs py-1 px-2">
+          <button onClick={onClose} className="wb-btn text-xs py-1 px-2.5">
             关闭
           </button>
         </div>
@@ -99,7 +101,7 @@ const ProtocolModal: React.FC<ProtocolModalProps> = ({ isOpen, onClose, onCopyEx
                             className="flex items-baseline gap-2 text-[11px] px-2 py-1 rounded"
                             style={{ backgroundColor: 'var(--bg-elevated)' }}
                           >
-                            <code className="font-mono-num font-semibold w-28 shrink-0" style={{ color: 'var(--accent)' }}>
+                            <code className="font-mono-num font-semibold w-28 shrink-0" style={{ color: 'var(--accent-text)' }}>
                               {f.field}
                               {f.required ? '*' : ''}
                             </code>

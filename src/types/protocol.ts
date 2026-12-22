@@ -231,8 +231,8 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
     type: 'ARRIVED',
     direction: 'RX',
     name: '路径段到达事件',
-    firmwareSource: 'json_protocol.h:32',
-    description: '下位机完成当前轨迹并精停稳态后上报，上位机整圈联调状态机据此推进下一段。',
+    firmwareSource: 'chassis_motion_task.c:243',
+    description: '下位机完成当前轨迹并精停稳态后上报，上位机整圈联调状态机与实车误差复盘录包据此切段。',
     fields: [
       { field: 'step', type: 'number', required: false, desc: '已完成段序号' },
       { field: 'x', type: 'number', required: false, desc: '到达 X (m)' },
@@ -240,5 +240,16 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
       { field: 'yaw', type: 'number', required: false, desc: '到达航向 (°)' },
     ],
     example: '{"ver":"1.0.0","type":"ARRIVED","seq":1,"ts":18200,"data":{"step":0,"x":2.15,"y":1.20,"yaw":-90.0}}',
+  },
+  {
+    type: 'TASK_CODE / QR_RESULT',
+    direction: 'RX',
+    name: '2027 二维码任务码上报',
+    firmwareSource: 'T0_VMS_Actions.c:472',
+    description: 'MCU 扫码完成后通过 USB 上报 2027 标准四组三位数任务码（ABC+DEF+GHI+JKL：6色+环位），自动刷新赛场监控 HUD。',
+    fields: [
+      { field: 'code', type: 'string', required: true, desc: '2027 任务码字符串（亦兼容 raw / text 字段）' },
+    ],
+    example: '{"ver":"1.0.0","type":"QR_RESULT","seq":1,"ts":20500,"data":{"code":"143+123+265+312"}}',
   },
 ];

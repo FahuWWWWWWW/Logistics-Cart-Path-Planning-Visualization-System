@@ -4,10 +4,10 @@
 
 # GC-2027 自主物流底盘 · 路径规划与遥测 HUD 工作台
 
-**2027 中国大学生工程实践与创新能力大赛「智能+」命题物流小车上位机工作台（v2.0）**  
-所见即所得的物理轨迹规划 · 与 STM32H7 固件 1:1 算法对齐 · 300×300mm 旋转碰撞校验 · 跨平台局域网远程串口桥
+**2027 中国大学生工程实践与创新能力大赛「智能+」命题物流小车上位机工作台（v2.2）**  
+所见即所得的物理轨迹规划 · 与 STM32H7 固件 1:1 算法对齐 · 实车 CTE 误差热力复盘 · 树莓派视觉远程 LAB/圆环调参
 
-[![Version](https://img.shields.io/badge/Version-2.0.0-ffd01f?style=flat-square&labelColor=0f1219)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-2.2.0-ffd01f?style=flat-square&labelColor=0f1219)](CHANGELOG.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178c6?style=flat-square&labelColor=0f1219)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/React-18-61dafb?style=flat-square&labelColor=0f1219)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-6-646cff?style=flat-square&labelColor=0f1219)](https://vitejs.dev/)
@@ -37,7 +37,7 @@
 <img src="docs/images/hud-serial-bridge.png" alt="远程 WS 串口桥实车联调界面" width="100%" />
 
 ### 3. 赛场监控 HUD 双栏模式（快捷键 `F`）
-专为赛场大屏与树莓派 7"/10" 触摸屏打造的黄金双栏监控视图：左侧保持比例适中、清爽舒展的 `2.40×2.40m` 实时轨迹舞台与姿态罗盘；右侧专属监控面板大号置顶呈现 **当前任务码（如 `143+123+265+312`）**、**第一/二批彩色物料圆标与目标放置环位**，以及总线电压、实时计分与常驻 `E-STOP`。
+专为赛场大屏与树莓派 7"/10" 触摸屏打造的黄金双栏监控视图（**纯 MCU USB 真实遥测数据驱动，零模拟假数据**）：左侧保持比例适中、清爽舒展的 `2.40×2.40m` 实时轨迹舞台（支持一键叠加左上角 **塔吊视觉处理画中画**）；右侧专属监控面板大号置顶呈现 MCU 上报的 **2027 当前任务码（`ABC+DEF+GHI+JKL`）**、**第一/二批 6 色物料圆标与目标放置环位**，以及总线电压、实时计分与常驻 `E-STOP`。
 
 <img src="docs/images/hud-monitor-mode.png" alt="赛场监控 HUD 双栏模式与当前任务码展示" width="100%" />
 
@@ -52,7 +52,9 @@
 | **300×300mm SAT 旋转碰撞校验** | 逐采样点执行旋转矩形 OBB 分离轴精确净空扫描（含分支 A 原地转身全角域 5° 步进扫掠），画布实时标红最险碰擦轮廓，导出 `.h` 或串口下发前如存在碰擦自动二次确认 |
 | **Endfield × SpaceX × Apple HUD** | 融合《明日方舟：终末地》战术工业色（`#ffd01f`）与编号排版、SpaceX 遥测 HUD（罗盘、波形、四轮麦轮矢量、流动光粒）及 Apple 磨砂胶囊浮岛；内置 `Ctrl+K` 命令面板、可拖拽调宽侧栏与树莓派省电渲染模式 |
 | **离线固件导出 & 在线联调** | 一键导出字节级兼容固件 `Task/Chassis_Motion/chassis_preset_route.h` 的 C99 头文件（含 9×9 Floyd 表与 8 段预置路径）及 `route_config.json`；在线联调基于 `ACK + ARRIVED` 状态机自动续发整圈 8 段 |
-| **跨平台现代启动与 PWA** | 彻底移除臃肿 Electron 与旧版 `.bat/.vbs/.hta`，统一为单命令 `npm run app` 独立窗口、PWA 离线安装、Windows 桌面静默快捷方式与树莓派 `systemd --user` 开机常驻服务 |
+| **实车遥测录包 & CTE 误差复盘** | 运行态自动录制 10Hz `TELEMETRY` + `ARRIVED` 轨迹包（`.telemetry.json`），离线毫秒级计算空间最近点横向偏移 **Max / RMS CTE (mm)** 与航向误差，画布按绿/琥珀/绯红热力着色并标出最险偏差靶心，支持一键导出 Markdown 调车报告 |
+| **树莓派远程视觉画面 & 在线调参** | 对接 `Vision/` 零依赖按需编码 HTTP 调试服务（`:8080`，无人观看 0% 编码开销）：支持原图/标注图/LAB 掩膜三视图、点击画面吸管采样真实 CLAHE-LAB 并按容差一键建阈值、一键补齐 2027 六色、圆环 4 参数热调、持久化写入 YAML、远程存数据集与赛场监控画中画 |
+| **跨平台现代启动与 PWA** | 彻底移除臃肿 Electron 与旧版 `.bat/.vbs/.hta`，统一为单命令 `npm run app` 独立窗口、PWA 离线安装、Windows 无黑框定制图标桌面快捷方式与树莓派 `systemd --user` 开机常驻服务 |
 
 ---
 
@@ -172,7 +174,8 @@ chmod +x scripts/*.sh
 | **TX** | `HEARTBEAT` / `EMERGENCY_STOP` | 1Hz 链路保活 / 最高优先级插队紧急制动 |
 | **RX** | `TELEMETRY` | 10Hz 推流：`vol`、`match_phase`、`picked`、`placed`、`odom_x`、`odom_y`、`yaw` |
 | **RX** | `ACK` / `ARRIVED` / `STATUS` | 指令回执（`status: 0\|1`）、到点触发下一段续发、单次位姿应答 |
-| **RX** | `TASK_CODE` / `GRABBED` / `PLACED` | 二维码任务解析与赛场实时自动计分 |
+| **RX** | `TASK_CODE / QR_RESULT` | MCU 扫码上报 2027 四组任务码（`ABC+DEF+GHI+JKL`）自动刷新赛场监控 HUD |
+| **RX** | `GRABBED` / `PLACED` | 物料抓取与靶环放置精准计分（未单独发帧时自动由 `TELEMETRY.picked/placed` 同步基础分） |
 
 ---
 
@@ -183,7 +186,7 @@ chmod +x scripts/*.sh
 ├── public/                     # PWA 图标 (icon.svg)、manifest.webmanifest 与离线 Service Worker (sw.js)
 ├── scripts/                    # 树莓派 systemd 部署脚本 (*.sh) 与 Windows 桌面快捷方式生成器 (*.ps1)
 ├── src/
-│   ├── core/                   # 算法与物理内核 (constants/coords/topology/astar/trajectory/collision/exporter/serialProtocol)
+│   ├── core/                   # 算法与物理内核 (constants/coords/topology/astar/trajectory/collision/exporter/serialProtocol/telemetryAnalysis/visionClient)
 │   ├── hooks/                  # 状态编排 (useRoutePlanner/usePlayback/useSerialSession/useTheme/useTaskCodeState/useRaceStats)
 │   ├── components/
 │   │   ├── canvas/             # FieldCanvas、fieldRenderer、浮岛工具坞、姿态罗盘与监控 HUD、交互式物理波形条

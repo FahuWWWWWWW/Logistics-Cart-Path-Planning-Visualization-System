@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Activity,
   Compass,
@@ -7,6 +7,7 @@ import {
   Plug,
   QrCode,
   Radio,
+  RefreshCw,
   ShieldCheck,
   Trophy,
   Usb,
@@ -16,7 +17,7 @@ import {
 } from 'lucide-react';
 import { MATCH_PHASE_LABELS, SerialTransportMode, TelemetryState } from '../../types';
 import { FW_CFG } from '../../core/constants';
-import { getDefaultVisionBaseUrl, getVisionStreamUrl } from '../../core/visionClient';
+import { getVisionStreamUrl } from '../../core/visionClient';
 import { PlaybackPose } from '../../hooks/usePlayback';
 import { COLOR_CODE, COLOR_MAP, ParsedTaskCode } from '../../utils/taskCode';
 import { RaceStats } from '../../hooks/useRaceStats';
@@ -504,13 +505,27 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
   );
 };
 
-/** 赛场监控模式左下角视觉画中画叠加窗 */
-export const VisionMonitorPip: React.FC<{ visible: boolean; onClose: () => void }> = ({ visible, onClose }) => {
+/** 赛场监控模式左上角视觉画中画叠加窗（避开左下角坐标胶囊与右下角罗盘，支持离线容错与重连） */
+export const VisionMonitorPip: React.FC<{
+  visible: boolean;
+  visionUrl: string;
+  onClose: () => void;
+}> = ({ visible, visionUrl, onClose }) => {
+  const [imgError, setImgError] = useState(false);
+  const [nonce, setNonce] = useState(0);
+
+  useEffect(() => {
+    if (visible) {
+      setImgError(false);
+      setNonce((n) => n + 1);
+    }
+  }, [visible, visionUrl]);
+
   if (!visible) return null;
-  const baseUrl = getDefaultVisionBaseUrl();
+
   return (
     <div
-      className="hud-dock hud-corners fixed left-3 bottom-12 z-30 w-[300px] rounded-2xl overflow-hidden select-none"
+      className="hud-dock hud-corners fixed left-3 top-3 z-30 w-[300px] rounded-2xl overflow-hidden select-none"
       style={{ borderColor: 'var(--border-strong)' }}
     >
       <div
@@ -521,20 +536,51 @@ export const VisionMonitorPip: React.FC<{ visible: boolean; onClose: () => void 
           <span className="ef-tag">PIP</span>
           塔吊视觉处理流
         </span>
-        <button
-          onClick={onClose}
-          className="px-1.5 py-0.5 rounded-full hover:bg-[var(--bg-hover)]"
-          style={{ color: 'var(--text-muted)' }}
-        >
-          ✕
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => {
+              setImgError(false);
+              setNonce((n) => n + 1);
+            }}
+            className="p-1 rounded-full hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-muted)' }}
+            title="重连视觉流"
+          >
+            <RefreshCw className="w-3 h-3" />
+          </button>
+          <button
+            onClick={onClose}
+            className="px-1.5 py-0.5 rounded-full hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-muted)' }}
+            title="关闭视觉画中画"
+          >
+            ✕
+          </button>
+        </div>
       </div>
-      <div className="h-[190px] bg-[#06070a] flex items-center justify-center">
-        <img
-          src={getVisionStreamUrl(baseUrl, 'annotated', 12, 70)}
-          alt="视觉处理画中画"
-          className="w-full h-full object-contain"
-        />
+      <div className="h-[190px] bg-[#06070a] flex items-center justify-center p-2 text-center">
+        {imgError ? (
+          <div className="space-y-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            <div>视觉服务未连接 ({visionUrl})</div>
+            <button
+              onClick={() => {
+                setImgError(false);
+                setNonce((n) => n + 1);
+              }}
+              className="wb-btn text-[10px] !py-0.5 !px-2"
+            >
+              点击重试
+            </button>
+          </div>
+        ) : (
+          <img
+            key={`${visionUrl}-${nonce}`}
+            src={getVisionStreamUrl(visionUrl, 'annotated', 12, 70)}
+            alt="视觉处理画中画"
+            onError={() => setImgError(true)}
+            className="w-full h-full object-contain"
+          />
+        )}
       </div>
     </div>
   );
