@@ -25,6 +25,7 @@ import {
 } from '../../core/constants';
 import { degToRad, radToDeg, worldToCanvas, wrapRad } from '../../core/coords';
 import { isSafeRotationPoint, velocityToColor } from '../../core/trajectory';
+import { cteToHeatmapColor, TelemetryAnalysisReport } from '../../core/telemetryAnalysis';
 import { PlaybackPose } from '../../hooks/usePlayback';
 
 export interface FieldRenderParams {
@@ -48,6 +49,7 @@ export interface FieldRenderParams {
   playbackPose: PlaybackPose | null;
   telemetry: TelemetryState;
   telemetryTrail: WorldPoint[];
+  telemetryAnalysis?: TelemetryAnalysisReport | null;
   hoveredWaypoint: { segIdx: number; wpIdx: number } | null;
   draggingWaypoint: { segIdx: number; wpIdx: number } | null;
   animPhase?: number; // 0..1 轨迹流动光粒相位
@@ -359,6 +361,7 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     playbackPose,
     telemetry,
     telemetryTrail,
+    telemetryAnalysis = null,
     hoveredWaypoint,
     draggingWaypoint,
     animPhase = 0,
@@ -1042,20 +1045,76 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     });
   }
 
-  // 13. 实车遥测尾迹与实车位姿（连接后叠加对比）
-  if (layers.showTelemetryTrail && telemetryTrail.length > 1) {
-    ctx.save();
-    ctx.strokeStyle = pal.realCarStroke;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    telemetryTrail.forEach((pt, idx) => {
-      const p = worldToCanvas(pt, w, h);
-      if (idx === 0) ctx.moveTo(p.px, p.py);
-      else ctx.lineTo(p.px, p.py);
-    });
-    ctx.stroke();
-    ctx.restore();
+  // 13. 实车遥测尾迹 / 录包 CTE 误差热力轨迹与最大偏差点高亮
+  if (layers.showTelemetryTrail) {
+    if (telemetryAnalysis && telemetryAnalysis.points.length > 1) {
+      const pts = telemetryAnalysis.points;
+      ctx.save();
+      ctx.lineWidth = 2.8;
+      ctx.lineCap = 'round';
+      for (let i = 1; i < pts.length; i++) {
+        const a = worldToCanvas(pts[i - 1], w, h);
+        const b = worldToCanvas(pts[i], w, h);
+        ctx.strokeStyle = cteToHeatmapColor(Math.max(pts[i - 1].cteMm, pts[i].cteMm));
+        ctx.beginPath();
+        ctx.moveTo(a.px, a.py);
+        ctx.lineTo(b.px, b.py);
+        ctx.stroke();
+      }
+
+      // 最险横向偏差点（靶心圈 + 指向理想参考点的偏差连线 + 数值标注）
+      if (telemetryAnalysis.worstPoint) {
+        const wp = telemetryAnalysis.worstPoint;
+        const pReal = worldToCanvas({ x: wp.x, y: wp.y }, w, h);
+        const pRef = worldToCanvas({ x: wp.refX, y: wp.refY }, w, h);
+
+        ctx.strokeStyle = '#f43f5e';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([3, 2]);
+        ctx.beginPath();
+        ctx.moveTo(pReal.px, pReal.py);
+        ctx.lineTo(pRef.px, pRef.py);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.beginPath();
+        ctx.arc(pReal.px, pReal.py, 7.5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.25)';
+        ctx.fill();
+        ctx.strokeStyle = '#f43f5e';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(pReal.px, pReal.py, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+
+        drawOutlinedText(
+          ctx,
+          `MAX CTE ${wp.cteMm.toFixed(1)}mm · S${wp.segIdx + 1}`,
+          pReal.px,
+          pReal.py - 14,
+          '#f43f5e',
+          pal.labelOutline,
+          "700 10px 'JetBrains Mono', monospace"
+        );
+      }
+      ctx.restore();
+    } else if (telemetryTrail.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = pal.realCarStroke;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      telemetryTrail.forEach((pt, idx) => {
+        const p = worldToCanvas(pt, w, h);
+        if (idx === 0) ctx.moveTo(p.px, p.py);
+        else ctx.lineTo(p.px, p.py);
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   if (telemetry.connected && telemetry.hasPose) {

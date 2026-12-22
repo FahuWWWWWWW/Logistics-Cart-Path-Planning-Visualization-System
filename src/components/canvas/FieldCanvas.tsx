@@ -16,6 +16,7 @@ import {
 import { CAR_HALF_M, FIELD_SIZE_M, TOPO_EDGES } from '../../core/constants';
 import { canvasToWorld, clamp, dist2d, worldToCanvas, worldToGrid } from '../../core/coords';
 import { PlaybackPose } from '../../hooks/usePlayback';
+import { TelemetryAnalysisReport } from '../../core/telemetryAnalysis';
 import { renderFieldCanvas } from './fieldRenderer';
 import { LeftToolDock, TopHudPill } from './CanvasToolbar';
 import { AttitudeCompassHud } from './HudOverlays';
@@ -46,6 +47,7 @@ interface FieldCanvasProps {
   playbackPose: PlaybackPose | null;
   telemetry: TelemetryState;
   telemetryTrail: WorldPoint[];
+  telemetryAnalysis?: TelemetryAnalysisReport | null;
   isSerialConnected: boolean;
   onMoveWaypoint: (segIdx: number, wpIdx: number, pt: WorldPoint) => void;
   onInsertWaypoint: (segIdx: number, afterIdx: number, pt: WorldPoint) => void;
@@ -102,6 +104,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     playbackPose,
     telemetry,
     telemetryTrail,
+    telemetryAnalysis,
     isSerialConnected,
     onMoveWaypoint,
     onInsertWaypoint,
@@ -192,6 +195,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
       playbackPose: monitorMode ? null : playbackPose,
       telemetry,
       telemetryTrail,
+      telemetryAnalysis,
       hoveredWaypoint,
       draggingWaypoint,
       animPhase,
@@ -215,6 +219,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     playbackPose,
     telemetry,
     telemetryTrail,
+    telemetryAnalysis,
     hoveredWaypoint,
     draggingWaypoint,
     animPhase,

@@ -4,6 +4,7 @@ import {
   BridgeMeta,
   BridgePortInfo,
   LogEntry,
+  ParkingId,
   ProtocolFrame,
   RouteSegmentConfig,
   SerialConfig,
@@ -13,6 +14,14 @@ import {
 } from '../types';
 import { H7SerialClient } from '../core/serialProtocol';
 import { dist2d } from '../core/coords';
+import { downloadTextFile } from '../core/exporter';
+import {
+  MAX_RECORDING_FRAMES,
+  parseTelemetryRecordingJson,
+  TelemetryArrivedEvent,
+  TelemetryRecordFrame,
+  TelemetryRecordingFile,
+} from '../core/telemetryAnalysis';
 import { calcRingScore, compareWithTask, GrabRecord, ParsedTaskCode, PlaceRecord } from '../utils/taskCode';
 import { RaceStats } from './useRaceStats';
 
@@ -24,6 +33,7 @@ export interface RaceRunnerState {
 }
 
 interface UseSerialSessionOptions {
+  startParking: ParkingId;
   taskInfo: ParsedTaskCode | null;
   onTaskCodeReceived: (raw: string) => void;
   setStats: React.Dispatch<React.SetStateAction<RaceStats>>;
@@ -44,7 +54,10 @@ const INITIAL_TELEMETRY: TelemetryState = {
 };
 
 export function useSerialSession(options: UseSerialSessionOptions) {
-  const { taskInfo, onTaskCodeReceived, setStats, onToast } = options;
+  const { startParking, taskInfo, onTaskCodeReceived, setStats, onToast } = options;
+
+  const startParkingRef = useRef<ParkingId>(startParking);
+  startParkingRef.current = startParking;
 
   const clientRef = useRef<H7SerialClient>(new H7SerialClient());
   const client = clientRef.current;
@@ -80,6 +93,117 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     totalCount: 0,
     message: '未运行',
   });
+
+  // 实车遥测录包状态（内部用 ref 缓冲 10Hz 帧，避免高频拷贝拖慢树莓派渲染）
+  const [autoRecord, setAutoRecord] = useState<boolean>(true);
+  const [isRecording, setIsRecording] = useState<boolean>(false);
+  const [recordingFrameCount, setRecordingFrameCount] = useState<number>(0);
+  const [activeRecording, setActiveRecording] = useState<TelemetryRecordingFile | null>(null);
+
+  const autoRecordRef = useRef<boolean>(true);
+  autoRecordRef.current = autoRecord;
+
+  const recordBufRef = useRef<{
+    active: boolean;
+    startEpochMs: number;
+    lastMatchPhase: number;
+    frames: TelemetryRecordFrame[];
+    arrivedEvents: TelemetryArrivedEvent[];
+  }>({
+    active: false,
+    startEpochMs: 0,
+    lastMatchPhase: 0,
+    frames: [],
+    arrivedEvents: [],
+  });
+
+  const startRecording = useCallback((silent = false) => {
+    recordBufRef.current = {
+      active: true,
+      startEpochMs: Date.now(),
+      lastMatchPhase: recordBufRef.current.lastMatchPhase,
+      frames: [],
+      arrivedEvents: [],
+    };
+    setIsRecording(true);
+    setRecordingFrameCount(0);
+    if (!silent) onToast?.('已开始录制实车 10Hz 遥测轨迹', 'info');
+  }, [onToast]);
+
+  const stopRecording = useCallback((reason?: string) => {
+    const buf = recordBufRef.current;
+    if (!buf.active) return;
+    buf.active = false;
+    setIsRecording(false);
+    if (buf.frames.length > 0) {
+      const rec: TelemetryRecordingFile = {
+        version: '1.0',
+        recordedAt: new Date().toISOString(),
+        startParking: startParkingRef.current,
+        frames: [...buf.frames],
+        arrivedEvents: [...buf.arrivedEvents],
+      };
+      setActiveRecording(rec);
+      setRecordingFrameCount(rec.frames.length);
+      onToast?.(
+        reason
+          ? `${reason}，已封包 ${rec.frames.length} 帧遥测数据`
+          : `录包完成，共捕获 ${rec.frames.length} 帧实车遥测`,
+        'success'
+      );
+    } else if (!reason) {
+      onToast?.('已停止录包（期间未收到 MCU 遥测帧）', 'warning');
+    }
+  }, [onToast]);
+
+  const clearRecording = useCallback(() => {
+    recordBufRef.current.active = false;
+    recordBufRef.current.frames = [];
+    recordBufRef.current.arrivedEvents = [];
+    setIsRecording(false);
+    setRecordingFrameCount(0);
+    setActiveRecording(null);
+  }, []);
+
+  const exportRecordingJson = useCallback(() => {
+    const rec: TelemetryRecordingFile | null =
+      recordBufRef.current.active && recordBufRef.current.frames.length > 0
+        ? {
+            version: '1.0',
+            recordedAt: new Date().toISOString(),
+            startParking: startParkingRef.current,
+            frames: [...recordBufRef.current.frames],
+            arrivedEvents: [...recordBufRef.current.arrivedEvents],
+          }
+        : activeRecording;
+    if (!rec || rec.frames.length === 0) {
+      onToast?.('暂无可导出的实车遥测录包', 'warning');
+      return;
+    }
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    downloadTextFile(
+      `gc2027_run_${stamp}.telemetry.json`,
+      JSON.stringify(rec, null, 2),
+      'application/json;charset=utf-8'
+    );
+    onToast?.(`已导出遥测录包 (${rec.frames.length} 帧)`, 'success');
+  }, [activeRecording, onToast]);
+
+  const importRecordingJson = useCallback(
+    (rawText: string, fileName?: string) => {
+      try {
+        const parsed = parseTelemetryRecordingJson(rawText);
+        recordBufRef.current.active = false;
+        setIsRecording(false);
+        setActiveRecording(parsed);
+        setRecordingFrameCount(parsed.frames.length);
+        onToast?.(`已加载录包 ${fileName ?? ''} (${parsed.frames.length} 帧)`, 'success');
+      } catch (err: any) {
+        onToast?.(`导入遥测录包失败: ${err?.message ?? err}`, 'error');
+      }
+    },
+    [onToast]
+  );
 
   // 串行状态机内部可变上下文（避免定时器与回调闭包过期）
   const runnerRef = useRef<{
@@ -205,6 +329,9 @@ export function useSerialSession(options: UseSerialSessionOptions) {
       setTelemetry((prev) => ({ ...prev, connected: conn }));
       if (!conn) {
         stopSequentialRace('串口断开，已终止联调');
+        if (recordBufRef.current.active) {
+          stopRecording('串口断开');
+        }
       }
     });
 
@@ -238,6 +365,52 @@ export function useSerialSession(options: UseSerialSessionOptions) {
             if (last && dist2d(last.x, last.y, x, y) < 0.012) return prev;
             return [...prev.slice(-499), { x, y }];
           });
+
+          // 以 MCU 真实 10Hz TELEMETRY 的 picked/placed 同步基础抓放分（若有精确 PLACED 帧则自动保留环数加分）
+          if (picked > 0 || placed > 0) {
+            setStats((prev) => {
+              const nextGrab = Math.max(prev.grabCount, picked);
+              const nextPlace = Math.max(prev.placeCount, placed);
+              if (nextGrab === prev.grabCount && nextPlace === prev.placeCount) return prev;
+              return {
+                ...prev,
+                grabCount: nextGrab,
+                placeCount: nextPlace,
+                total: nextGrab * 10 + nextPlace * 10 + prev.ringScore,
+              };
+            });
+          }
+
+          // 自动录包：match_phase 进入 2 (RUNNING) 自动开录，退出 2 自动封包
+          const rbuf = recordBufRef.current;
+          if (autoRecordRef.current) {
+            if (phase === 2 && rbuf.lastMatchPhase !== 2 && !rbuf.active) {
+              startRecording(true);
+            } else if (rbuf.lastMatchPhase === 2 && phase !== 2 && rbuf.active) {
+              stopRecording('比赛阶段结束');
+            }
+          }
+          rbuf.lastMatchPhase = phase;
+
+          if (rbuf.active && rbuf.frames.length < MAX_RECORDING_FRAMES) {
+            const nowMs = Date.now();
+            const segHint = runnerRef.current.active ? runnerRef.current.idx : undefined;
+            rbuf.frames.push({
+              tMs: Math.max(0, nowMs - rbuf.startEpochMs),
+              x,
+              y,
+              yawDeg: yaw,
+              vol,
+              matchPhase: phase,
+              picked,
+              placed,
+              ...(segHint !== undefined ? { segHint } : {}),
+            });
+            // 每 5 帧 (~0.5s) 刷一次计数 UI，避免树莓派 10Hz 频繁重渲染
+            if (rbuf.frames.length === 1 || rbuf.frames.length % 5 === 0) {
+              setRecordingFrameCount(rbuf.frames.length);
+            }
+          }
 
           // 辅助检测：如果处于整圈跟踪态且下位机未发 ARRIVED，实车收敛在终点 25mm 内连续 5 帧也自动判定到达
           const ctx = runnerRef.current;
@@ -309,6 +482,16 @@ export function useSerialSession(options: UseSerialSessionOptions) {
         }
 
         case 'ARRIVED': {
+          const rbuf = recordBufRef.current;
+          if (rbuf.active) {
+            rbuf.arrivedEvents.push({
+              tMs: Math.max(0, Date.now() - rbuf.startEpochMs),
+              step: Number(d.step ?? (runnerRef.current.active ? runnerRef.current.idx : rbuf.arrivedEvents.length)),
+              x: Number(d.x ?? 0),
+              y: Number(d.y ?? 0),
+              yawDeg: Number(d.yaw ?? 0),
+            });
+          }
           const ctx = runnerRef.current;
           if (ctx.active && ctx.phase === 'tracking') {
             enterDwellAndNext();
@@ -421,7 +604,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
       unsubMeta();
       clearDwellTimer();
     };
-  }, [client, enterDwellAndNext, onTaskCodeReceived, onToast, setStats, stopSequentialRace]);
+  }, [client, enterDwellAndNext, onTaskCodeReceived, onToast, setStats, startRecording, stopRecording, stopSequentialRace]);
 
   const refreshBridgePorts = useCallback(
     async (silent = false) => {
@@ -522,9 +705,12 @@ export function useSerialSession(options: UseSerialSessionOptions) {
         settledTicks: 0,
         movedAway: false,
       };
+      if (autoRecordRef.current && !recordBufRef.current.active) {
+        startRecording(true);
+      }
       dispatchRunnerSegment(startIndex);
     },
-    [client, dispatchRunnerSegment, onToast]
+    [client, dispatchRunnerSegment, onToast, startRecording]
   );
 
   const advanceNextSegment = useCallback(() => {
@@ -536,6 +722,9 @@ export function useSerialSession(options: UseSerialSessionOptions) {
 
   const emergencyStop = useCallback(async () => {
     stopSequentialRace('已触发紧急制动 (E-STOP)');
+    if (recordBufRef.current.active) {
+      stopRecording('急停中止');
+    }
     if (!client.isConnected()) {
       onToast?.('串口未连接（仅停止本地联调状态机）', 'warning');
       return;
@@ -618,5 +807,15 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     clearLogs,
     clearTrail,
     exportLogs,
+    autoRecord,
+    setAutoRecord,
+    isRecording,
+    recordingFrameCount,
+    activeRecording,
+    startRecording,
+    stopRecording,
+    clearRecording,
+    exportRecordingJson,
+    importRecordingJson,
   };
 }

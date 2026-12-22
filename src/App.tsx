@@ -7,6 +7,10 @@ import {
   generatePresetRouteHeader,
   parseProjectJson,
 } from './core/exporter';
+import {
+  analyzeTelemetryRecording,
+  generateTelemetryMarkdownReport,
+} from './core/telemetryAnalysis';
 import { useTheme } from './hooks/useTheme';
 import { useRoutePlanner } from './hooks/useRoutePlanner';
 import { usePlayback } from './hooks/usePlayback';
@@ -57,6 +61,7 @@ const App: React.FC = () => {
   const playback = usePlayback(planner.segments, planner.trajectories, planner.selectedSegmentIndex);
 
   const serial = useSerialSession({
+    startParking: planner.startParking,
     taskInfo,
     onTaskCodeReceived: (raw) => {
       handleTaskCodeChange(raw);
@@ -65,6 +70,12 @@ const App: React.FC = () => {
     setStats,
     onToast: pushToast,
   });
+
+  // 离线批量计算实车录包的空间最近点 CTE 与航向误差（仅在录包或路线变化时算一次，树莓派零卡顿）
+  const telemetryAnalysis = useMemo(
+    () => analyzeTelemetryRecording(serial.activeRecording, planner.segments, planner.trajectories),
+    [serial.activeRecording, planner.segments, planner.trajectories]
+  );
 
   const [toolMode, setToolMode] = useState<CanvasToolMode>('select');
   const [rightTab, setRightTab] = useState<WorkbenchTab>('segments');
@@ -93,6 +104,7 @@ const App: React.FC = () => {
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const telemetryInputRef = useRef<HTMLInputElement>(null);
 
   // 同步省电模式 CSS 类（树莓派低配可去模糊保持满帧）
   useEffect(() => {
@@ -184,6 +196,31 @@ const App: React.FC = () => {
     },
     [planner, playback, pushToast]
   );
+
+  const handleImportTelemetryFile = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        serial.importRecordingJson(String(reader.result ?? ''), file.name);
+      };
+      reader.readAsText(file);
+      e.target.value = '';
+    },
+    [serial]
+  );
+
+  const handleExportAnalysisReport = useCallback(() => {
+    if (!serial.activeRecording || !telemetryAnalysis) {
+      pushToast('暂无可导出的实车误差分析报告', 'warning');
+      return;
+    }
+    const md = generateTelemetryMarkdownReport(serial.activeRecording, telemetryAnalysis);
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    downloadTextFile(`gc2027_telemetry_report_${stamp}.md`, md, 'text/markdown;charset=utf-8');
+    pushToast('已导出 Markdown 实车误差复盘报告', 'success');
+  }, [serial.activeRecording, telemetryAnalysis, pushToast]);
 
   const handleToggleTopoEdge = useCallback(
     (edgeId: TopoEdgeId) => {
@@ -492,6 +529,13 @@ const App: React.FC = () => {
         className="hidden"
         onChange={handleImportJsonFile}
       />
+      <input
+        ref={telemetryInputRef}
+        type="file"
+        accept=".json,.telemetry.json,application/json"
+        className="hidden"
+        onChange={handleImportTelemetryFile}
+      />
 
       {!monitorMode && (
         <TopBar
@@ -564,6 +608,7 @@ const App: React.FC = () => {
             playbackPose={playback.pose}
             telemetry={serial.telemetry}
             telemetryTrail={serial.telemetryTrail}
+            telemetryAnalysis={telemetryAnalysis}
             isSerialConnected={serial.isConnected}
             onMoveWaypoint={planner.moveWaypoint}
             onInsertWaypoint={planner.insertWaypoint}
@@ -701,6 +746,18 @@ const App: React.FC = () => {
                 onSendTarget={serial.sendTargetPose}
                 onSendRaw={serial.sendRawLine}
                 onClearTrail={serial.clearTrail}
+                autoRecord={serial.autoRecord}
+                onAutoRecordChange={serial.setAutoRecord}
+                isRecording={serial.isRecording}
+                recordingFrameCount={serial.recordingFrameCount}
+                telemetryAnalysis={telemetryAnalysis}
+                onStartRecording={() => serial.startRecording(false)}
+                onStopRecording={() => serial.stopRecording()}
+                onClearRecording={serial.clearRecording}
+                onExportRecording={serial.exportRecordingJson}
+                onImportRecordingClick={() => telemetryInputRef.current?.click()}
+                onExportAnalysisReport={handleExportAnalysisReport}
+                onSelectSegment={handleSelectSegment}
               />
             }
             fieldContent={

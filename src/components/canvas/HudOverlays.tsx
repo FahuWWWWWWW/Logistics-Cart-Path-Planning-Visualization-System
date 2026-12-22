@@ -345,12 +345,23 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
               {renderBatchRow('第一批物料 · 抓→粗加工→暂存', 'BATCH 1', taskInfo.batch1.colorIds, taskInfo.batch1.positions)}
               {renderBatchRow('第二批物料 · 抓→粗加工→码垛', 'BATCH 2', taskInfo.batch2.colorIds, taskInfo.batch2.positions)}
             </div>
+          ) : taskCode && taskInfo?.error ? (
+            <div
+              className="text-[11px] text-center py-2.5 px-2 rounded-xl border"
+              style={{
+                backgroundColor: 'var(--danger-soft)',
+                borderColor: 'var(--danger)',
+                color: 'var(--danger)',
+              }}
+            >
+              {taskInfo.error}
+            </div>
           ) : (
             <div
               className="text-[11px] text-center py-3 rounded-xl border border-dashed"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-muted)' }}
             >
-              等待 STM32H7 通过 USB 上报 <span className="font-mono-num">TASK_CODE / QR_RESULT</span> 帧后自动解析展示
+              等待 STM32H7 通过 USB 上报 2027 四组任务码 (<span className="font-mono-num">TASK_CODE / QR_RESULT</span>)
             </div>
           )}
         </div>
