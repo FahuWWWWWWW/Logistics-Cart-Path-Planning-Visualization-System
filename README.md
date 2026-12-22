@@ -1,36 +1,92 @@
-# GC-2027 自主物流底盘 · 路径规划、物理仿真与遥测 HUD 工作台
+<div align="center">
 
-> **2027 年中国大学生工程实践与创新能力大赛「智能+」命题物流小车上位机工作台（v2.0）**  
-> 集 **9 节点拓扑 Floyd-Warshall + 48×48 膨胀栅格 A\*** 双规划引擎、**1:1 对齐 STM32H7 固件物理轨迹与原地 S 曲线转身仿真**、**300×300mm 旋转 OBB 精确碰撞校验**、**一键导出固件 `chassis_preset_route.h`** 与 **本机 USB / 局域网 WebSocket 远程串口桥联调** 于一体的现代工程工作台。
+<img src="public/icon.svg" width="80" height="80" alt="GC-2027 HUD Logo" />
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178c6)](https://www.typescriptlang.org/)
-[![React](https://img.shields.io/badge/React-18-61dafb)](https://react.dev/)
-[![Vite](https://img.shields.io/badge/Vite-6-646cff)](https://vitejs.dev/)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind-3-38bdf8)](https://tailwindcss.com/)
-[![PWA Ready](https://img.shields.io/badge/PWA-Installable-ffd01f)](#快速启动与打开方式)
-[![License: MIT](https://img.shields.io/badge/License-MIT-10b981)](LICENSE)
+# GC-2027 自主物流底盘 · 路径规划与遥测 HUD 工作台
+
+**2027 中国大学生工程实践与创新能力大赛「智能+」命题物流小车上位机工作台（v2.0）**  
+所见即所得的物理轨迹规划 · 与 STM32H7 固件 1:1 算法对齐 · 300×300mm 旋转碰撞校验 · 跨平台局域网远程串口桥
+
+[![Version](https://img.shields.io/badge/Version-2.0.0-ffd01f?style=flat-square&labelColor=0f1219)](CHANGELOG.md)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178c6?style=flat-square&labelColor=0f1219)](https://www.typescriptlang.org/)
+[![React](https://img.shields.io/badge/React-18-61dafb?style=flat-square&labelColor=0f1219)](https://react.dev/)
+[![Vite](https://img.shields.io/badge/Vite-6-646cff?style=flat-square&labelColor=0f1219)](https://vitejs.dev/)
+[![PWA Ready](https://img.shields.io/badge/PWA-Offline%20App-10b981?style=flat-square&labelColor=0f1219)](#快速开始与打开方式)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22d3ee?style=flat-square&labelColor=0f1219)](LICENSE)
+
+<br />
+
+<img src="docs/images/screenshot.png" alt="GC-2027 深色 HUD 主舞台实景" width="100%" />
+
+<sub>▲ 深色 Obsidian Telemetry HUD 主舞台：选定段 03（原料区 → E → 粗加工区），实时仿真中央 E 点 180° 原地 C1 S 曲线转身、右侧 SVG 航空姿态罗盘、四轮麦轮差速 RPM 与底部 V(t) / |ω(t)| 交互式波形剖析条。</sub>
+
+</div>
 
 ---
 
-## 核心特性
+## 界面实景一览
 
-| 模块 | 能力说明 |
+### 1. 浅色图纸模式 & ≥218mm 安全旋转区图层
+面向强光赛场与户外调车场景的高对比度冷白图纸主题，一键开启「安全旋转区」即可直观识别全场地满足 `clearance ≥ 218mm` 的合法转向窗口（宽路口 `A/C/G/I`、外环宽道与中央十字 `E`），确保 400mm 窄道内 100% 锁角直行不擦壁。
+
+<img src="docs/images/hud-light-safezone.png" alt="浅色图纸模式与安全旋转区" width="100%" />
+
+### 2. 双模式实车联调（本机 USB + 局域网远程 WS 串口桥）
+内置轻量 WebSocket 串口桥（`/ws/serial`），电脑插车或树莓派插车后，局域网内其他电脑、平板直接打开浏览器即可**免 HTTPS 直连小车串口**，实时扫描端口、查看 10Hz 电压/里程计/融合航向 `TELEMETRY`，并支持单段/整圈串行下发与多端并发围观。
+
+<img src="docs/images/hud-serial-bridge.png" alt="远程 WS 串口桥实车联调界面" width="100%" />
+
+### 3. 全屏比赛监控 HUD 模式（快捷键 `F`）
+专为赛场大屏与树莓派 7"/10" 触摸屏打造的监控视图：一键隐藏编辑面板，最大化呈现 2.40×2.40m 场地轨迹，四周悬浮大号总线电压、比赛阶段、任务码批次色块、实时计分与常驻 `E-STOP` 紧急制动按钮。
+
+<img src="docs/images/hud-monitor-mode.png" alt="全屏比赛监控 HUD 模式" width="100%" />
+
+---
+
+## 核心工程能力
+
+| 维度 | 核心亮点 |
 | :--- | :--- |
-| **Endfield × SpaceX × Apple 胶囊 HUD** | 深邃碳黑遥测主舞台 + 终末地工业战术黄 `#ffd01f` + Apple 顺滑磨砂浮岛 + 精密图纸浅色模式，内置树莓派省电去模糊渲染开关 |
-| **浮岛交互画布 & 实时姿态罗盘** | 左侧竖排图标工具坞、顶部速度档位与图层胶囊、右下角 SVG 航空姿态罗盘 HUD、选中轨迹流动光粒脉冲、300×300mm 车体四轮麦轮转速矢量箭头 |
-| **1:1 对齐 STM32H7 实车运动算法** | 统一物理右手世界坐标系（`2.40×2.40m`，左下 `(0,0)`，`+X` 右，`+Y` 上，`+Yaw` CCW）；支持二阶贝塞尔圆角、2cm 弧长重采样、加减速分离（`0.88 / 0.72 m/s²`）、**窄安全窗中心定点原地 C1 S 曲线转身（分支 A）** 与 **宽区连续边走边转（分支 B）** |
-| **交互式物理波形剖析条** | 高分屏纯 SVG 同步叠加线速度 `V(t)`、角速度 `\|ω(t)\|` 与分支 A 原地转身区间，拖动波形任意位置即可实时 Seek |
-| **双模式串口联调（含局域网远程连车）** | 支持 **本机 USB (Web Serial API)** 与 **远程 WS 串口桥 (`/ws/serial`)** 一键切换；局域网内任意电脑/平板打开树莓派或主机 IP 即可免 HTTPS 直连小车串口，支持多端同时围观 10Hz `TELEMETRY` 与最高优先级 `EMERGENCY_STOP` |
-| **固件字节级导出 & 工程配置** | 一键导出可直接覆盖固件 `Task/Chassis_Motion/chassis_preset_route.h` 的 C99 头文件，以及可导入/导出的 `route_config.json`；导出/下发前自动执行 300×300mm 旋转 SAT 碰撞净空校验 |
-| **命令面板与全屏比赛监控模式** | `Ctrl+K` 全站模糊命令面板 + 专业快捷键；一键进入**全屏比赛监控 HUD 模式（`F`）**，大号呈现电压、任务码、计分与实时轨迹 |
+| **双路径规划引擎** | 默认 **9 节点（`A~I`）+ 12 走廊拓扑图 Floyd-Warshall + 转弯惩罚最短路**，支持一键切换 **48×48 膨胀栅格 A\* + 任意角度 LOS 抽稀**；支持画布直接拖拽拐点（`Shift` 吸附 50mm）、双击插点、右键删点与手工锁定 |
+| **1:1 对齐固件物理轨迹** | 与 STM32H7 `Chassis_Motion` 同公式：共线抽稀 → 二阶贝塞尔圆角（`R=0.150m` 严格凸包零超调）→ 2cm 等弧长重采样 → **分支 A（窄安全窗定点纯原地 C1 S 曲线转身）** / **分支 B（宽区连续边走边转）** → 加减速分离（`0.88 / 0.72 m/s²`）与角速度耦合限速 |
+| **300×300mm SAT 旋转碰撞校验** | 逐采样点执行旋转矩形 OBB 分离轴精确净空扫描（含分支 A 原地转身全角域 5° 步进扫掠），画布实时标红最险碰擦轮廓，导出 `.h` 或串口下发前如存在碰擦自动二次确认 |
+| **Endfield × SpaceX × Apple HUD** | 融合《明日方舟：终末地》战术工业色（`#ffd01f`）与编号排版、SpaceX 遥测 HUD（罗盘、波形、四轮麦轮矢量、流动光粒）及 Apple 磨砂胶囊浮岛；内置 `Ctrl+K` 命令面板、可拖拽调宽侧栏与树莓派省电渲染模式 |
+| **离线固件导出 & 在线联调** | 一键导出字节级兼容固件 `Task/Chassis_Motion/chassis_preset_route.h` 的 C99 头文件（含 9×9 Floyd 表与 8 段预置路径）及 `route_config.json`；在线联调基于 `ACK + ARRIVED` 状态机自动续发整圈 8 段 |
+| **跨平台现代启动与 PWA** | 彻底移除臃肿 Electron 与旧版 `.bat/.vbs/.hta`，统一为单命令 `npm run app` 独立窗口、PWA 离线安装、Windows 桌面静默快捷方式与树莓派 `systemd --user` 开机常驻服务 |
 
 ---
 
-## 快速启动与打开方式
+## 系统架构与运动学流水线
 
-> 前置要求：**Node.js >= 18**（建议 20 / 24 LTS），浏览器推荐 **Edge / Chrome / Chromium**。
+```text
+  [9节点拓扑 Floyd / 48×48 栅格 A*] ──▶ 稀疏物理世界航点 (右手系 2.40×2.40m)
+                                                 │
+                                                 ▼
+     [二阶贝塞尔拐角圆角 R=0.15m] ──▶ [2cm 等弧长重采样] ──▶ [最长连续安全旋转区查找 (≥218mm)]
+                                                                       │
+                        ┌──────────────────────────────────────────────┴──────────────────────────────────────────────┐
+                        ▼                                                                                             ▼
+       分支 A：窄窗 (<0.45m) 且大角 (≥110°)                                                          分支 B：宽安全区或中小转角
+       · 中心点定点刹停 (v_ref=0) + 20ms 消动量                                                       · 弧长域 C1 S 曲线 3r²-2r³ 连续边走边转
+       · 时间域 C1 S 曲线原地转身 (峰值 2.65 rad/s)                                                    · 耦合限速 v ≤ 2.30 / |dψ/ds|
+       · 尾段 u≥0.88 & err≤4° 无缝提前出区                                                             · 窄道区严格锁死正交朝向不旋转
+                        └──────────────────────────────────────────────┬──────────────────────────────────────────────┘
+                                                                       ▼
+                   [前向加速 0.88m/s² / 后向减速 0.72m/s² 梯形速度规划] ──▶ [300×300mm OBB SAT 碰撞校验 & 麦轮 RPM 逆解]
+                                                                       │
+                        ┌──────────────────────────────────────────────┴──────────────────────────────────────────────┐
+                        ▼                                                                                             ▼
+         离线写入：一键导出 chassis_preset_route.h                                                    在线联调：Web Serial / WS 远程串口桥
+         直接覆盖固件目录即可零警告编译                                                                 10Hz TELEMETRY 叠加 + SET_PATH + E-STOP
+```
 
-### 方式 1：独立应用窗口一键启动（推荐日常使用）
+---
+
+## 快速开始与打开方式
+
+> 环境要求：**Node.js >= 18**（推荐 20 / 24 LTS），浏览器推荐 **Chrome / Edge / Chromium**。
+
+### 1. 独立应用窗口一键启动（推荐日常使用）
 
 ```bash
 git clone https://github.com/FahuWWWWWWW/Logistics-Cart-Path-Planning-Visualization-System.git
@@ -39,135 +95,112 @@ npm install
 npm run app
 ```
 
-- 若尚无 `dist/` 构建产物，会自动执行 `npm run build`；
-- 自动启动本地全栈服务与 WebSocket 串口桥（默认端口 `8899`，占用自动递增），并调用本机 **Edge / Chrome / Chromium** 以无地址栏的 `--app` 原生独立窗口打开；
-- 终端会同步打印**本机地址**与**局域网 IP 地址**（如 `http://192.168.x.x:8899`），同局域网内其他电脑/平板直接用浏览器访问该地址即可自动启用远程 WS 串口桥。
+- 首次运行会自动构建 `dist/`，启动本地服务与 WebSocket 串口桥（默认端口 `8899`，占用自动顺延），并拉起 **无地址栏独立应用窗口**；
+- 终端会同步打印**本机地址**与**局域网地址**（如 `http://192.168.x.x:8899`），同网段设备浏览器访问后自动切换至远程 WS 串口桥。
 
-### 方式 2：Windows 桌面一键图标（无黑框）
-
-在 `path-planning` 目录下右键或于 PowerShell 运行一次：
+### 2. Windows 桌面无黑框一键快捷方式
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\install-win-shortcut.ps1
 ```
 
-将在桌面生成 **「GC-2027 物流底盘工作台」** 快捷方式，双击即可静默拉起服务并以独立应用窗口打开。
+在桌面自动生成 **「GC-2027 物流底盘工作台」** 图标，双击静默启动后台服务并弹出独立窗口。
 
-### 方式 3：安装为浏览器 PWA 桌面应用
+### 3. 安装为浏览器 PWA 桌面应用
 
-运行 `npm start` 后在 Chrome / Edge 中打开 `http://localhost:8899`，点击地址栏右侧或工作台顶栏的 **「安装应用」** 按钮，即可固定到 Windows 任务栏 / 开始菜单，支持离线打开。
+运行 `npm start` 后在 Chrome / Edge 打开 `http://localhost:8899`，点击顶栏或地址栏的 **「安装应用」**，即可固定至任务栏/开始菜单并支持离线访问。
 
-### 方式 4：开发调试模式（热重载 + 串口桥联动）
+### 4. 开发热重载模式（前端 3000 + 串口桥 8899 联动）
 
 ```bash
-# 同时启动 Vite 热重载前端 (3000) 与 WS 串口桥 (8899)
 npm run dev:full
 ```
 
-浏览器打开 `http://localhost:3000`（`/api` 与 `/ws` 已自动代理至 `127.0.0.1:8899`）。
-
 ---
 
-## 树莓派部署与开机常驻服务
+## 树莓派部署与远程连车
 
-树莓派上推荐使用自带的 `systemd --user` 常驻服务：开机自动在后台提供 Web 工作台与 `/ws/serial` 串口桥，既可在树莓派屏幕上以 Chromium `--app` 打开，也方便你用笔记本电脑通过局域网直连插在树莓派上的 STM32H7。
+详见完整指南：[`docs/README-RaspberryPi.md`](docs/README-RaspberryPi.md)
 
 ```bash
-cd path-planning
 chmod +x scripts/*.sh
-
-# 一键完成依赖安装 + 前端构建 + systemd --user 开机自启 + 桌面快捷方式写入
 ./scripts/deploy-rpi.sh
 ```
 
-常用运维命令：
+一键完成依赖安装、前端构建、`systemd --user` 开机无登录自启服务注册（`gc-path-workbench.service`）及 Chromium `--app` 桌面图标生成。  
+笔记本电脑在同一 Wi-Fi 下打开 `http://<树莓派IP>:8899`，即可直接远程连上插在树莓派 USB 口的 STM32H7 看遥测、调路径和触发急停。
 
-```bash
-./scripts/start-rpi.sh                         # 打开树莓派本机独立窗口（若服务未启会自动拉起）
-./scripts/stop-rpi.sh                          # 停止服务
-./scripts/deploy-rpi.sh status                 # 查看健康状态与串口桥驱动
-journalctl --user -u gc-path-workbench -f      # 查看实时运行日志
-```
-
-> **树莓派串口权限**：若提示无权限访问 `/dev/ttyACM0` / `/dev/ttyUSB0`，执行 `sudo usermod -a -G dialout $USER && sudo reboot` 后即生效。  
-> **低配省电提示**：在树莓派上若想进一步降低 GPU 占用，可在顶部胶囊「图层 → 树莓派省电渲染」或 `Ctrl+K` 中一键开启省电模式（关闭毛玻璃模糊与轨迹光粒动画）。
+> 若树莓派提示无串口权限，执行 `sudo usermod -a -G dialout $USER && sudo reboot` 生效。
 
 ---
 
-## 快捷键与效率操作
+## 2027 场地坐标与实车标定参数
 
-| 快捷键 | 功能 |
+- **统一右手世界坐标系**：`2.40m × 2.40m`（`48×48` 格，`50mm/格`），原点 `(0, 0)` 位于场地左下角，`+X` 向右，`+Y` 向上，`+Yaw` 逆时针（`0°` 右、`+90°` 上、`180°` 左、`-90°` 下）。
+- **发车位姿与默认 8 段赛程**：
+  - 启停区 1（右上）：`(2.200m, 2.250m, -90°)` → 启停区 2（右下）：`(2.200m, 0.200m, +90°)`；
+  - 完整 8 段：`启停区 → 二维码 → 原料区 → 粗加工区 → 暂存区 → 原料区 → 粗加工区 → 暂存区 → 启停区`；
+  - 高速竞赛档（`0.85 m/s`）默认 P1 整圈纯运动耗时 **`33.59s`**（含 2 次中央 `E` 路口原地 180° S 曲线转身），全 8 段 SAT 最小净空 `≥ 0mm` 零碰撞。
+- **快捷档位**：顶栏支持一键全局切换 `稳健 0.55 / 爽快 0.72 / 高速 0.85 m/s`（导出 `.h` 同步生效）。
+
+---
+
+## 快捷键速查
+
+| 快捷键 | 功能说明 |
 | :--- | :--- |
-| `Ctrl + K` / `Cmd + K` | 打开全局快速命令面板（模糊搜索一切操作与分段） |
+| `Ctrl + K` / `Cmd + K` | 打开全局模糊命令面板（切段、换档位、导出、控图层） |
 | `Space` | 播放 / 暂停物理轨迹仿真 |
 | `1` ~ `5` | 切换画布工具：拖拽拐点 / 封锁走廊 / 放障碍 / 擦除 / 单点直达 |
-| `R` | 按当前引擎重算全部 8 段路径 |
-| `F` | 切换全屏比赛监控 HUD 模式（`Esc` 退出） |
-| `L` | 展开 / 折叠底部串口原始日志抽屉 |
+| `R` | 按当前引擎重算全部 8 段路线 |
+| `F` | 进入 / 退出全屏比赛监控 HUD 模式（`Esc` 也可退出） |
+| `L` | 展开 / 折叠底部串口日志抽屉 |
 | `[` / `]` | 切换上一赛程段 / 下一赛程段 |
-| `Shift` + 拖拽拐点 | 吸附到 `50mm` 格点；双击线段插点；右键拐点删点 |
+| `Shift` + 拖拽拐点 | 吸附到 `50mm` 格点 · 双击线段插点 · 右键拐点删点 |
 
 ---
 
-## 场地坐标与实车动力学参数（与下位机 1:1 对齐）
+## STM32H7 USB-CDC JSON 通信协议速览
 
-- **世界坐标系**：`2.40m × 2.40m`（`48×48` 格，`50mm/格`），原点 `(0, 0)` 在左下角，`+X` 向右，`+Y` 向上，`+Yaw` 逆时针；
-- **发车位姿**：
-  - 启停区 1（右上）：`(2.200m, 2.250m, -90°)`
-  - 启停区 2（右下）：`(2.200m, 0.200m, +90°)`
-- **高速竞赛档默认参数**（支持顶栏快捷切换 `稳健 0.55 / 爽快 0.72 / 高速 0.85 m/s`）：
-  - 最大巡航线速度：`0.85 m/s`；拐角贝塞尔圆角半径：`0.150 m`
-  - 切向加速 / 减速分离：`0.88 m/s²` / `0.72 m/s²`；向心加速度上限：`0.68 m/s²`
-  - 宽区边走边转角速度上限：`2.30 rad/s`；窄窗中心原地 C1 S 曲线转身峰值：`2.65 rad/s`
-  - 车体包络：`300 × 300mm`；安全旋转最小净空：`218mm`（`0.218m`）
+行分隔 JSON 协议（`\n` 结尾，单行 `< 2048B`，严格对齐 `Task/T5_Comm/json_protocol_dispatch.c` 与 `T0_VMS.c`）：
+
+| 方向 | 帧类型 `type` | 关键字段与用途 |
+| :---: | :--- | :--- |
+| **TX** | `SET_PATH` | `waypoints: [{x, y, theta?}]`（米/弧度，≤63点）、`corner_radius`、`max_speed`、`step_index`、`step_name` |
+| **TX** | `SET_TARGET` | `x`、`y`、`theta?`（米制单点精停测试） |
+| **TX** | `START` / `REQ_STATUS` / `RESET` | 触发比赛启动（`parking: 1\|2`）、主动查位姿、状态复位 |
+| **TX** | `HEARTBEAT` / `EMERGENCY_STOP` | 1Hz 链路保活 / 最高优先级插队紧急制动 |
+| **RX** | `TELEMETRY` | 10Hz 推流：`vol`、`match_phase`、`picked`、`placed`、`odom_x`、`odom_y`、`yaw` |
+| **RX** | `ACK` / `ARRIVED` / `STATUS` | 指令回执（`status: 0\|1`）、到点触发下一段续发、单次位姿应答 |
+| **RX** | `TASK_CODE` / `GRABBED` / `PLACED` | 二维码任务解析与赛场实时自动计分 |
 
 ---
 
-## 项目目录结构
+## 目录结构与延伸文档
 
 ```text
-path-planning/
-├── server/                        # 现代跨平台统一服务与远程串口桥
-│   ├── index.mjs                  # 静态托管 + PWA + REST API + --app 窗口拉起
-│   ├── serialBridge.mjs           # /ws/serial 串口桥（serialport + Linux 原生 stty 双驱动）
-│   └── dev.mjs                    # 开发态并发拉起 Vite 与串口桥
-├── public/                        # PWA 资产（icon.svg / manifest.webmanifest / sw.js）
-├── scripts/                       # 跨平台自动化部署与快捷方式脚本
-│   ├── deploy-rpi.sh              # 树莓派一键构建与服务安装
-│   ├── install-rpi-service.sh     # systemd --user 开机常驻 + .desktop 图标生成
-│   ├── start-rpi.sh / stop-rpi.sh # 树莓派启停脚本
-│   └── install-win-shortcut.ps1   # Windows 无黑框桌面快捷方式生成器
+├── server/                     # 跨平台统一服务 (index.mjs)、WS 串口桥 (serialBridge.mjs) 与开发联动 (dev.mjs)
+├── public/                     # PWA 图标 (icon.svg)、manifest.webmanifest 与离线 Service Worker (sw.js)
+├── scripts/                    # 树莓派 systemd 部署脚本 (*.sh) 与 Windows 桌面快捷方式生成器 (*.ps1)
 ├── src/
-│   ├── core/                      # 纯物理与算法内核（与 STM32H7 1:1 对齐）
-│   │   ├── constants.ts           # 场地几何、FW_CFG 参数、9节点拓扑与默认 8 段模板
-│   │   ├── coords.ts              # 唯一坐标投影边界（世界米制 ↔ Canvas）
-│   │   ├── topology.ts            # 9 节点 Floyd-Warshall + 36 状态转弯惩罚最短路
-│   │   ├── astar.ts               # 48×48 膨胀栅格 A* + 任意角度 LOS 抽稀
-│   │   ├── trajectory.ts          # 贝塞尔圆角、2cm 重采样、分支 A/B 局部旋转与麦轮逆解
-│   │   ├── collision.ts           # 300×300mm 旋转 OBB SAT 精确净空扫描
-│   │   ├── exporter.ts            # route_config.json 与 chassis_preset_route.h 生成器
-│   │   └── serialProtocol.ts      # 双模式串口客户端（Web Serial + WS Bridge）
-│   ├── hooks/                     # 状态编排（路线规划 / 物理回放 / 串口会话 / 主题 / 计分）
+│   ├── core/                   # 算法与物理内核 (constants/coords/topology/astar/trajectory/collision/exporter/serialProtocol)
+│   ├── hooks/                  # 状态编排 (useRoutePlanner/usePlayback/useSerialSession/useTheme/useTaskCodeState/useRaceStats)
 │   ├── components/
-│   │   ├── canvas/                # FieldCanvas、fieldRenderer、浮岛工具、罗盘 HUD、物理波形条
-│   │   ├── layout/                # TopBar、BottomLogDrawer
-│   │   ├── workbench/             # 可调宽 RightWorkbench、SegmentList/Editor、SerialTelemetryTab、FieldExportTab
-│   │   └── modals/                # CommandPalette (Ctrl+K)、TaskScore、Protocol、CollisionConfirm
-│   └── types/                     # 路线与 STM32H7 协议类型定义
-└── docs/                          # 学习文档与协议规范
+│   │   ├── canvas/             # FieldCanvas、fieldRenderer、浮岛工具坞、姿态罗盘与监控 HUD、交互式物理波形条
+│   │   ├── layout/             # TopBar、BottomLogDrawer
+│   │   ├── workbench/          # 可调宽 RightWorkbench、SegmentList/Editor、SerialTelemetryTab、FieldExportTab
+│   │   └── modals/             # CommandPalette (Ctrl+K)、TaskScoreModal、ProtocolModal、CollisionConfirmModal
+│   └── types/                  # 路线与 STM32H7 协议类型定义
+└── docs/                       # 树莓派指南、通信协议规范、实拍截图与零基础学习文档 (docs/learning/)
 ```
 
----
-
-## USB-CDC JSON 通信协议速览
-
-与下位机 `Task/T5_Comm/json_protocol_dispatch.c` & `T0_VMS.c` 严格一致，行分隔（`\n` 结尾，单行 `< 2048B`）：
-
-- **TX（上位机 → 下位机）**：`SET_PATH`（米制 `waypoints: [{x, y, theta?}]`、`corner_radius`、`max_speed`）、`SET_TARGET`、`START({parking: 1|2})`、`REQ_STATUS`、`RESET`、`HEARTBEAT`（1Hz）、`EMERGENCY_STOP`（最高优先级插队）
-- **RX（下位机 → 上位机）**：`TELEMETRY`（10Hz `vol / match_phase / picked / placed / odom_x / odom_y / yaw`）、`ACK`、`ARRIVED`（自动驱动整圈串行状态机续发下一段）、`STATUS`、`TASK_CODE / QR_RESULT`、`GRABBED`、`PLACED`
+- 完整版本变更记录：[`CHANGELOG.md`](CHANGELOG.md)
+- 树莓派与局域网远程连车指南：[`docs/README-RaspberryPi.md`](docs/README-RaspberryPi.md)
+- 上位机与下位机通信协议规范：[`docs/通信协议规范-上位机与下位机.md`](docs/通信协议规范-上位机与下位机.md)
+- 团队前端与算法零基础学习指南：[`docs/learning/`](docs/learning/)
 
 ---
 
 ## 开源协议
 
-本项目基于 [MIT License](LICENSE) 开源。
+基于 [MIT License](LICENSE) 开源。
