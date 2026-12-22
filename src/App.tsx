@@ -20,7 +20,7 @@ import { useSerialSession } from './hooks/useSerialSession';
 import TopBar from './components/layout/TopBar';
 import BottomLogDrawer from './components/layout/BottomLogDrawer';
 import FieldCanvas from './components/canvas/FieldCanvas';
-import { MonitorSidePanel } from './components/canvas/HudOverlays';
+import { MonitorSidePanel, VisionMonitorPip } from './components/canvas/HudOverlays';
 import PlaybackBar from './components/canvas/PlaybackBar';
 import RightWorkbench, { WorkbenchTab } from './components/workbench/RightWorkbench';
 import SegmentList from './components/workbench/SegmentList';
@@ -85,6 +85,7 @@ const App: React.FC = () => {
   const [showTaskScore, setShowTaskScore] = useState(false);
   const [showProtocol, setShowProtocol] = useState(false);
   const [showVideo, setShowVideo] = useState(false);
+  const [showMonitorVisionPip, setShowMonitorVisionPip] = useState(false);
   const [perfLite, setPerfLite] = useState<boolean>(() => localStorage.getItem(PERF_LITE_KEY) === '1');
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
 
@@ -661,6 +662,8 @@ const App: React.FC = () => {
             minClearanceMm={planner.summary.minClearanceMm}
             unsafeSegmentCount={planner.summary.unsafeSegmentCount}
             totalTravelTimeS={planner.summary.totalTravelTimeS}
+            showVisionPip={showMonitorVisionPip}
+            onToggleVisionPip={() => setShowMonitorVisionPip((v) => !v)}
             onOpenSerialConnect={() => {
               setMonitorMode(false);
               setRightTab('serial');
@@ -847,7 +850,11 @@ const App: React.FC = () => {
         }}
       />
 
-      <VideoPanel isVisible={showVideo} onClose={() => setShowVideo(false)} />
+      <VideoPanel isVisible={showVideo} onClose={() => setShowVideo(false)} onToast={pushToast} />
+      <VisionMonitorPip
+        visible={monitorMode && showMonitorVisionPip}
+        onClose={() => setShowMonitorVisionPip(false)}
+      />
 
       {/* 磨砂胶囊 Toast 通知 */}
       {toasts.length > 0 && (

@@ -10,11 +10,13 @@ import {
   ShieldCheck,
   Trophy,
   Usb,
+  Video,
   Wifi,
   Zap,
 } from 'lucide-react';
 import { MATCH_PHASE_LABELS, SerialTransportMode, TelemetryState } from '../../types';
 import { FW_CFG } from '../../core/constants';
+import { getDefaultVisionBaseUrl, getVisionStreamUrl } from '../../core/visionClient';
 import { PlaybackPose } from '../../hooks/usePlayback';
 import { COLOR_CODE, COLOR_MAP, ParsedTaskCode } from '../../utils/taskCode';
 import { RaceStats } from '../../hooks/useRaceStats';
@@ -179,6 +181,8 @@ interface MonitorSidePanelProps {
   minClearanceMm: number;
   unsafeSegmentCount: number;
   totalTravelTimeS: number;
+  showVisionPip?: boolean;
+  onToggleVisionPip?: () => void;
   onOpenSerialConnect: () => void;
   onExitMonitor: () => void;
   onEmergencyStop: () => void;
@@ -198,6 +202,8 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
   minClearanceMm,
   unsafeSegmentCount,
   totalTravelTimeS,
+  showVisionPip = false,
+  onToggleVisionPip,
   onOpenSerialConnect,
   onExitMonitor,
   onEmergencyStop,
@@ -279,6 +285,16 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-1.5">
+          {onToggleVisionPip && (
+            <button
+              onClick={onToggleVisionPip}
+              className={`wb-btn text-xs !px-2.5 ${showVisionPip ? 'wb-btn-active' : ''}`}
+              title="开启/关闭赛场监控视觉画中画"
+            >
+              <Video className="w-3.5 h-3.5" />
+              <span>视觉</span>
+            </button>
+          )}
           <button onClick={onExitMonitor} className="wb-btn text-xs !px-2.5" title="退出比赛监控模式 (F)">
             <Minimize2 className="w-3.5 h-3.5" />
             <span>退出</span>
@@ -485,5 +501,41 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
         </div>
       </div>
     </aside>
+  );
+};
+
+/** 赛场监控模式左下角视觉画中画叠加窗 */
+export const VisionMonitorPip: React.FC<{ visible: boolean; onClose: () => void }> = ({ visible, onClose }) => {
+  if (!visible) return null;
+  const baseUrl = getDefaultVisionBaseUrl();
+  return (
+    <div
+      className="hud-dock hud-corners fixed left-3 bottom-12 z-30 w-[300px] rounded-2xl overflow-hidden select-none"
+      style={{ borderColor: 'var(--border-strong)' }}
+    >
+      <div
+        className="px-2.5 py-1.5 border-b flex items-center justify-between text-[10px] font-mono-num"
+        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+      >
+        <span className="inline-flex items-center gap-1.5 font-sans font-semibold" style={{ color: 'var(--text-primary)' }}>
+          <span className="ef-tag">PIP</span>
+          塔吊视觉处理流
+        </span>
+        <button
+          onClick={onClose}
+          className="px-1.5 py-0.5 rounded-full hover:bg-[var(--bg-hover)]"
+          style={{ color: 'var(--text-muted)' }}
+        >
+          ✕
+        </button>
+      </div>
+      <div className="h-[190px] bg-[#06070a] flex items-center justify-center">
+        <img
+          src={getVisionStreamUrl(baseUrl, 'annotated', 12, 70)}
+          alt="视觉处理画中画"
+          className="w-full h-full object-contain"
+        />
+      </div>
+    </div>
   );
 };
