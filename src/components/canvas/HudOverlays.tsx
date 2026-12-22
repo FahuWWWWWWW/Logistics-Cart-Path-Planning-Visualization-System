@@ -534,7 +534,7 @@ export const VisionMonitorPip: React.FC<{
       >
         <span className="inline-flex items-center gap-1.5 font-sans font-semibold" style={{ color: 'var(--text-primary)' }}>
           <span className="ef-tag">PIP</span>
-          塔吊视觉处理流
+          并联 SCARA 视觉流
         </span>
         <div className="flex items-center gap-1">
           <button
