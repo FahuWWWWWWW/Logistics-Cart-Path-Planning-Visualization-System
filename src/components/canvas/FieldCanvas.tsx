@@ -16,11 +16,9 @@ import {
 import { CAR_HALF_M, FIELD_SIZE_M, TOPO_EDGES } from '../../core/constants';
 import { canvasToWorld, clamp, dist2d, worldToCanvas, worldToGrid } from '../../core/coords';
 import { PlaybackPose } from '../../hooks/usePlayback';
-import { ParsedTaskCode } from '../../utils/taskCode';
-import { RaceStats } from '../../hooks/useRaceStats';
 import { renderFieldCanvas } from './fieldRenderer';
 import { LeftToolDock, TopHudPill } from './CanvasToolbar';
-import { AttitudeCompassHud, MonitorModeHud } from './HudOverlays';
+import { AttitudeCompassHud } from './HudOverlays';
 
 interface FieldCanvasProps {
   theme: 'light' | 'dark';
@@ -49,12 +47,6 @@ interface FieldCanvasProps {
   telemetry: TelemetryState;
   telemetryTrail: WorldPoint[];
   isSerialConnected: boolean;
-  taskCode: string;
-  taskInfo: ParsedTaskCode | null;
-  stats: RaceStats;
-  minClearanceMm: number;
-  unsafeSegmentCount: number;
-  totalTravelTimeS: number;
   onMoveWaypoint: (segIdx: number, wpIdx: number, pt: WorldPoint) => void;
   onInsertWaypoint: (segIdx: number, afterIdx: number, pt: WorldPoint) => void;
   onDeleteWaypoint: (segIdx: number, wpIdx: number) => void;
@@ -65,8 +57,6 @@ interface FieldCanvasProps {
   onClearObstacles: () => void;
   onReplanAll: () => void;
   onSendTarget?: (pt: WorldPoint) => void;
-  onExitMonitorMode: () => void;
-  onEmergencyStop: () => void;
 }
 
 function pointToSegmentDistPx(
@@ -113,12 +103,6 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     telemetry,
     telemetryTrail,
     isSerialConnected,
-    taskCode,
-    taskInfo,
-    stats,
-    minClearanceMm,
-    unsafeSegmentCount,
-    totalTravelTimeS,
     onMoveWaypoint,
     onInsertWaypoint,
     onDeleteWaypoint,
@@ -129,8 +113,6 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     onClearObstacles,
     onReplanAll,
     onSendTarget,
-    onExitMonitorMode,
-    onEmergencyStop,
   } = props;
 
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -144,15 +126,16 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
   const [hoveredWaypoint, setHoveredWaypoint] = useState<{ segIdx: number; wpIdx: number } | null>(null);
   const [draggingWaypoint, setDraggingWaypoint] = useState<{ segIdx: number; wpIdx: number } | null>(null);
 
-  // ResizeObserver 自适应正方形高分屏尺寸（预留顶部浮岛呼吸边距）
+  // ResizeObserver 自适应正方形高分屏尺寸（监控模式适度留白不顶满，普通模式预留顶栏浮岛空间）
   useEffect(() => {
     const el = wrapperRef.current;
     if (!el) return;
     const update = () => {
       const rect = el.getBoundingClientRect();
-      const padH = monitorMode ? 24 : 58;
-      const padW = monitorMode ? 24 : 76;
-      const side = Math.max(260, Math.floor(Math.min(rect.width - padW, rect.height - padH)));
+      const padH = monitorMode ? 56 : 74;
+      const padW = monitorMode ? 64 : 88;
+      const maxCap = monitorMode ? 660 : 960;
+      const side = Math.max(260, Math.min(maxCap, Math.floor(Math.min(rect.width - padW, rect.height - padH))));
       setSize(side);
       setDpr(Math.min(window.devicePixelRatio || 1, perfLite ? 1.5 : 2));
     };
@@ -432,29 +415,13 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
         </>
       )}
 
-      {/* 全屏比赛监控 HUD 浮层 */}
-      {monitorMode && (
-        <MonitorModeHud
-          telemetry={telemetry}
-          isSerialConnected={isSerialConnected}
-          taskCode={taskCode}
-          taskInfo={taskInfo}
-          stats={stats}
-          minClearanceMm={minClearanceMm}
-          unsafeSegmentCount={unsafeSegmentCount}
-          totalTravelTimeS={totalTravelTimeS}
-          onExitMonitor={onExitMonitorMode}
-          onEmergencyStop={onEmergencyStop}
-        />
-      )}
-
       {/* 2.40×2.40m 主画布舞台 */}
       <div
         className="relative rounded-xl overflow-hidden"
         style={{
           width: size,
           height: size,
-          marginTop: monitorMode ? 0 : 28,
+          marginTop: monitorMode ? 0 : 34,
           boxShadow: 'var(--shadow-lg)',
         }}
       >

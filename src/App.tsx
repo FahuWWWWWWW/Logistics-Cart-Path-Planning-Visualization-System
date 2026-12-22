@@ -16,6 +16,7 @@ import { useSerialSession } from './hooks/useSerialSession';
 import TopBar from './components/layout/TopBar';
 import BottomLogDrawer from './components/layout/BottomLogDrawer';
 import FieldCanvas from './components/canvas/FieldCanvas';
+import { MonitorSidePanel } from './components/canvas/HudOverlays';
 import PlaybackBar from './components/canvas/PlaybackBar';
 import RightWorkbench, { WorkbenchTab } from './components/workbench/RightWorkbench';
 import SegmentList from './components/workbench/SegmentList';
@@ -564,12 +565,6 @@ const App: React.FC = () => {
             telemetry={serial.telemetry}
             telemetryTrail={serial.telemetryTrail}
             isSerialConnected={serial.isConnected}
-            taskCode={taskCode}
-            taskInfo={taskInfo}
-            stats={stats}
-            minClearanceMm={planner.summary.minClearanceMm}
-            unsafeSegmentCount={planner.summary.unsafeSegmentCount}
-            totalTravelTimeS={planner.summary.totalTravelTimeS}
             onMoveWaypoint={planner.moveWaypoint}
             onInsertWaypoint={planner.insertWaypoint}
             onDeleteWaypoint={planner.deleteWaypoint}
@@ -584,8 +579,6 @@ const App: React.FC = () => {
             onClearObstacles={planner.clearObstacles}
             onReplanAll={handleReplanAll}
             onSendTarget={(pt) => serial.sendTargetPose(pt.x, pt.y)}
-            onExitMonitorMode={() => setMonitorMode(false)}
-            onEmergencyStop={serial.emergencyStop}
           />
 
           {!monitorMode && (
@@ -612,7 +605,22 @@ const App: React.FC = () => {
           )}
         </main>
 
-        {!monitorMode && (
+        {monitorMode ? (
+          <MonitorSidePanel
+            telemetry={serial.telemetry}
+            isSerialConnected={serial.isConnected}
+            playbackPose={playback.pose}
+            taskCode={taskCode}
+            taskInfo={taskInfo}
+            onTaskCodeChange={handleTaskCodeChange}
+            stats={stats}
+            minClearanceMm={planner.summary.minClearanceMm}
+            unsafeSegmentCount={planner.summary.unsafeSegmentCount}
+            totalTravelTimeS={planner.summary.totalTravelTimeS}
+            onExitMonitor={() => setMonitorMode(false)}
+            onEmergencyStop={serial.emergencyStop}
+          />
+        ) : (
           <RightWorkbench
             activeTab={rightTab}
             onTabChange={setRightTab}

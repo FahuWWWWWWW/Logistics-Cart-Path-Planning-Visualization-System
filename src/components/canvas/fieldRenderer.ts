@@ -514,11 +514,14 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
         }
       }
 
+      // 暂存区文字移至顶部内侧，避开左侧 Y=1.2m 坐标刻度与三环示意
+      const labelX = tl.px + zw / 2;
+      const labelY = z.id === 'tempStorage' ? tl.py + 12 : tl.py + zh / 2;
       drawOutlinedText(
         ctx,
         z.label,
-        tl.px + zw / 2,
-        tl.py + zh / 2,
+        labelX,
+        labelY,
         pal.nogoStroke,
         pal.labelOutline,
         "600 10px 'Inter', sans-serif"
@@ -839,11 +842,16 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
 
       if (isSelected) {
         const arrow = pivDeg >= 0 ? '↺' : '↻';
+        // 若仿真小车正在该 Pivot 附近，将静态标注自动移到圆环下方，彻底避免与车体上方动态标叠压
+        const carNearPivot =
+          Boolean(playbackPose) &&
+          Math.hypot((playbackPose?.x ?? -9) - piv.x, (playbackPose?.y ?? -9) - piv.y) < 0.28;
+        const labelOffsetY = carNearPivot ? Math.max(28, CAR_HALF_M * pxPerM + 14) : -21;
         drawOutlinedText(
           ctx,
           `原地转身 ${arrow}${pivDeg > 0 ? '+' : ''}${pivDeg}° · ${piv.effectiveTimeS.toFixed(2)}s`,
           pp.px,
-          pp.py - 21,
+          pp.py + labelOffsetY,
           pivotColor,
           pal.labelOutline,
           "700 10px 'JetBrains Mono', monospace"
