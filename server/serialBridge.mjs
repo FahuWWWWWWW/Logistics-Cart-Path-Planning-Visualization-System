@@ -1,0 +1,420 @@
+import fs from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { WebSocketServer } from 'ws';
+
+const execFileAsync = promisify(execFile);
+const JSON_LINE_MAX_LEN = 2048;
+
+let serialportPkg = null;
+let serialportChecked = false;
+
+async function loadSerialPortPkg() {
+  if (serialportChecked) return serialportPkg;
+  serialportChecked = true;
+  try {
+    const mod = await import('serialport');
+    if (mod?.SerialPort) {
+      serialportPkg = mod;
+    }
+  } catch {
+    serialportPkg = null;
+  }
+  return serialportPkg;
+}
+
+/**
+ * 跨平台轻量串口桥接器（WebSocket /ws/serial + REST 状态）
+ * - 优先使用 serialport（Windows/Linux/macOS 预编译开箱即用）
+ * - Linux/树莓派缺失 serialport 时自动无感降级到原生 stty + /dev/tty* 流
+ * - 支持多端 WebSocket 同时围观 10Hz TELEMETRY，任一端可高优先级发送 EMERGENCY_STOP
+ */
+export class SerialBridge {
+  constructor() {
+    this.clients = new Set();
+    this.driver = 'uninitialized';
+    this.isOpen = false;
+    this.currentPortPath = null;
+    this.currentConfig = { baudRate: 115200, dataBits: 8, stopBits: 1, parity: 'none' };
+
+    // 底层连接句柄（二选一：serialport 实例 或 linux native fd/stream）
+    this.spInstance = null;
+    this.nativeFd = null;
+    this.nativeReadStream = null;
+
+    this.rxBuffer = '';
+    this.writeQueue = [];
+    this.isWriting = false;
+  }
+
+  async init() {
+    const mod = await loadSerialPortPkg();
+    if (mod) {
+      this.driver = 'serialport';
+    } else if (process.platform === 'linux') {
+      this.driver = 'linux-native';
+    } else {
+      this.driver = 'unavailable';
+    }
+    return this.driver;
+  }
+
+  getStatus() {
+    return {
+      driver: this.driver,
+      open: this.isOpen,
+      port: this.currentPortPath,
+      config: this.currentConfig,
+      clients: this.clients.size,
+      platform: process.platform,
+    };
+  }
+
+  async listPorts() {
+    await this.init();
+    if (this.driver === 'serialport' && serialportPkg) {
+      const list = await serialportPkg.SerialPort.list();
+      return list.map((p) => ({
+        path: p.path,
+        manufacturer: p.manufacturer || '',
+        friendlyName: p.friendlyName || p.pnpId || '',
+        vendorId: p.vendorId || '',
+        productId: p.productId || '',
+        serialNumber: p.serialNumber || '',
+      }));
+    }
+
+    if (process.platform === 'linux') {
+      const candidates = [];
+      try {
+        const entries = fs.readdirSync('/dev');
+        for (const name of entries) {
+          if (/^(ttyACM|ttyUSB|ttyAMA|ttyS)\d+$/.test(name)) {
+            candidates.push({
+              path: `/dev/${name}`,
+              manufacturer: name.startsWith('ttyACM') ? 'USB CDC Device' : 'Linux Serial',
+              friendlyName: `/dev/${name}`,
+              vendorId: '',
+              productId: '',
+              serialNumber: '',
+            });
+          }
+        }
+      } catch {
+        // ignore
+      }
+      // 优先把 ttyACM / ttyUSB 排在前面
+      candidates.sort((a, b) => {
+        const score = (p) => (p.path.includes('ttyACM') ? 0 : p.path.includes('ttyUSB') ? 1 : 2);
+        return score(a) - score(b) || a.path.localeCompare(b.path);
+      });
+      return candidates;
+    }
+
+    return [];
+  }
+
+  async openPort(portPath, config = {}) {
+    await this.init();
+    if (!portPath) {
+      throw new Error('缺少串口路径参数 path');
+    }
+
+    const cfg = {
+      baudRate: Number(config.baudRate) || 115200,
+      dataBits: config.dataBits === 7 ? 7 : 8,
+      stopBits: config.stopBits === 2 ? 2 : 1,
+      parity: ['none', 'even', 'odd'].includes(config.parity) ? config.parity : 'none',
+    };
+
+    if (this.isOpen) {
+      await this.closePort('切换串口自动断开');
+    }
+
+    this.rxBuffer = '';
+    this.writeQueue = [];
+
+    if (this.driver === 'serialport' && serialportPkg) {
+      await new Promise((resolve, reject) => {
+        const sp = new serialportPkg.SerialPort({
+          path: portPath,
+          baudRate: cfg.baudRate,
+          dataBits: cfg.dataBits,
+          stopBits: cfg.stopBits,
+          parity: cfg.parity,
+          autoOpen: false,
+        });
+
+        sp.open((err) => {
+          if (err) {
+            reject(new Error(`打开串口 ${portPath} 失败: ${err.message}`));
+            return;
+          }
+          this.spInstance = sp;
+          this.isOpen = true;
+          this.currentPortPath = portPath;
+          this.currentConfig = cfg;
+
+          sp.on('data', (chunk) => this.handleIncomingChunk(chunk));
+          sp.on('error', (spErr) => {
+            this.broadcast({ kind: 'error', message: `串口底层异常: ${spErr.message}` });
+          });
+          sp.on('close', () => {
+            if (this.spInstance === sp) {
+              this.spInstance = null;
+              this.isOpen = false;
+              this.currentPortPath = null;
+              this.broadcast({ kind: 'status', ...this.getStatus(), reason: '串口物理断开' });
+            }
+          });
+          resolve();
+        });
+      });
+    } else if (this.driver === 'linux-native') {
+      const parityFlags =
+        cfg.parity === 'even'
+          ? ['parenb', '-parodd']
+          : cfg.parity === 'odd'
+            ? ['parenb', 'parodd']
+            : ['-parenb'];
+      const stopFlag = cfg.stopBits === 2 ? 'cstopb' : '-cstopb';
+      const csFlag = cfg.dataBits === 7 ? 'cs7' : 'cs8';
+
+      await execFileAsync('stty', [
+        '-F',
+        portPath,
+        String(cfg.baudRate),
+        'raw',
+        '-echo',
+        '-echoe',
+        '-echok',
+        '-icanon',
+        csFlag,
+        stopFlag,
+        ...parityFlags,
+        'min',
+        '1',
+        'time',
+        '0',
+      ]);
+
+      const fd = fs.openSync(portPath, fs.constants.O_RDWR | fs.constants.O_NOCTTY);
+      this.nativeFd = fd;
+      this.isOpen = true;
+      this.currentPortPath = portPath;
+      this.currentConfig = cfg;
+
+      const rs = fs.createReadStream(null, { fd, autoClose: false, highWaterMark: 4096 });
+      this.nativeReadStream = rs;
+      rs.on('data', (chunk) => this.handleIncomingChunk(chunk));
+      rs.on('error', (err) => {
+        this.broadcast({ kind: 'error', message: `Linux 串口读取异常: ${err.message}` });
+        this.closePort('读取异常断开').catch(() => {});
+      });
+      rs.on('close', () => {
+        if (this.nativeReadStream === rs && this.isOpen) {
+          this.closePort('串口流已关闭').catch(() => {});
+        }
+      });
+    } else {
+      throw new Error('当前环境缺少串口桥驱动（请运行 npm install 安装可选 serialport 依赖）');
+    }
+
+    this.broadcast({ kind: 'status', ...this.getStatus(), reason: `已打开 ${portPath}` });
+    return this.getStatus();
+  }
+
+  async closePort(reason = '已断开串口') {
+    this.writeQueue = [];
+    this.isWriting = false;
+
+    if (this.spInstance) {
+      const sp = this.spInstance;
+      this.spInstance = null;
+      await new Promise((resolve) => {
+        if (sp.isOpen) {
+          sp.close(() => resolve());
+        } else {
+          resolve();
+        }
+      });
+    }
+
+    if (this.nativeReadStream) {
+      try {
+        this.nativeReadStream.destroy();
+      } catch {
+        // ignore
+      }
+      this.nativeReadStream = null;
+    }
+
+    if (this.nativeFd !== null) {
+      try {
+        fs.closeSync(this.nativeFd);
+      } catch {
+        // ignore
+      }
+      this.nativeFd = null;
+    }
+
+    this.isOpen = false;
+    this.currentPortPath = null;
+    this.broadcast({ kind: 'status', ...this.getStatus(), reason });
+  }
+
+  handleIncomingChunk(chunk) {
+    this.rxBuffer += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+    let idx = this.rxBuffer.indexOf('\n');
+    while (idx !== -1) {
+      const line = this.rxBuffer.slice(0, idx).replace(/\r$/, '').trim();
+      this.rxBuffer = this.rxBuffer.slice(idx + 1);
+      if (line.length > 0) {
+        this.broadcast({ kind: 'rx', line, ts: Date.now() });
+      }
+      idx = this.rxBuffer.indexOf('\n');
+    }
+    if (this.rxBuffer.length > 16384) {
+      this.rxBuffer = '';
+    }
+  }
+
+  enqueueTx(line, priority = false, senderWs = null) {
+    if (!this.isOpen) {
+      return Promise.reject(new Error('远程桥接串口未打开'));
+    }
+    const payload = line.endsWith('\n') ? line : `${line}\n`;
+    const buf = Buffer.from(payload, 'utf8');
+    if (buf.byteLength >= JSON_LINE_MAX_LEN) {
+      return Promise.reject(new Error(`单帧长度 ${buf.byteLength}B 超出固件上限 ${JSON_LINE_MAX_LEN}B`));
+    }
+
+    return new Promise((resolve, reject) => {
+      const job = { buf, line: payload.trim(), senderWs, resolve, reject };
+      if (priority) {
+        this.writeQueue.unshift(job);
+      } else {
+        this.writeQueue.push(job);
+      }
+      this.flushTx();
+    });
+  }
+
+  async flushTx() {
+    if (this.isWriting) return;
+    this.isWriting = true;
+    while (this.writeQueue.length > 0) {
+      const job = this.writeQueue.shift();
+      try {
+        if (this.spInstance && this.spInstance.isOpen) {
+          await new Promise((res, rej) => {
+            this.spInstance.write(job.buf, (err) => {
+              if (err) rej(err);
+              else this.spInstance.drain((dErr) => (dErr ? rej(dErr) : res()));
+            });
+          });
+        } else if (this.nativeFd !== null) {
+          await new Promise((res, rej) => {
+            fs.write(this.nativeFd, job.buf, 0, job.buf.length, null, (err) => {
+              if (err) rej(err);
+              else res();
+            });
+          });
+        } else {
+          throw new Error('串口已关闭');
+        }
+        job.resolve();
+        // 同步广播给其他围观端（让队友能看到发送了什么控制帧）
+        this.broadcast({ kind: 'tx_echo', line: job.line, ts: Date.now() }, job.senderWs);
+      } catch (err) {
+        job.reject(err);
+      }
+    }
+    this.isWriting = false;
+  }
+
+  broadcast(obj, excludeWs = null) {
+    const raw = JSON.stringify(obj);
+    for (const ws of this.clients) {
+      if (ws === excludeWs) continue;
+      if (ws.readyState === 1) {
+        ws.send(raw);
+      }
+    }
+  }
+
+  attachToServer(httpServer, path = '/ws/serial') {
+    const wss = new WebSocketServer({ noServer: true });
+
+    httpServer.on('upgrade', (req, socket, head) => {
+      const reqPath = (req.url || '').split('?')[0];
+      if (reqPath !== path) return;
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+    });
+
+    wss.on('connection', async (ws) => {
+      this.clients.add(ws);
+      const ports = await this.listPorts().catch(() => []);
+      ws.send(JSON.stringify({ kind: 'welcome', ...this.getStatus(), ports }));
+      this.broadcast({ kind: 'clients', count: this.clients.size }, ws);
+
+      ws.on('message', async (raw) => {
+        let msg;
+        try {
+          msg = JSON.parse(String(raw));
+        } catch {
+          ws.send(JSON.stringify({ kind: 'error', message: '无效 JSON 控制消息' }));
+          return;
+        }
+
+        const reqId = msg.reqId;
+        const reply = (payload) => {
+          if (ws.readyState === 1) {
+            ws.send(JSON.stringify({ ...payload, ...(reqId !== undefined ? { reqId } : {}) }));
+          }
+        };
+
+        try {
+          switch (msg.kind) {
+            case 'ping':
+              reply({ kind: 'pong', ts: Date.now() });
+              break;
+            case 'list': {
+              const list = await this.listPorts();
+              reply({ kind: 'ports', ports: list, driver: this.driver });
+              break;
+            }
+            case 'open': {
+              const st = await this.openPort(msg.path, msg.config);
+              reply({ kind: 'open_ok', ...st });
+              break;
+            }
+            case 'close': {
+              await this.closePort('客户端请求断开');
+              reply({ kind: 'close_ok', ...this.getStatus() });
+              break;
+            }
+            case 'tx': {
+              await this.enqueueTx(String(msg.line ?? ''), Boolean(msg.priority), ws);
+              reply({ kind: 'tx_ok' });
+              break;
+            }
+            default:
+              reply({ kind: 'error', message: `未知桥接指令: ${msg.kind}` });
+          }
+        } catch (err) {
+          reply({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
+        }
+      });
+
+      ws.on('close', () => {
+        this.clients.delete(ws);
+        this.broadcast({ kind: 'clients', count: this.clients.size });
+      });
+    });
+
+    return wss;
+  }
+}

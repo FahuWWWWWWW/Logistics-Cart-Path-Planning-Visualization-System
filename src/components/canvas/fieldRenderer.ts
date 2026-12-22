@@ -1,0 +1,1129 @@
+import {
+  BuiltSegmentTrajectory,
+  CanvasLayerVisibility,
+  DynamicObstacle,
+  ParkingId,
+  RouteSegmentConfig,
+  SegmentCollisionReport,
+  StationId,
+  TelemetryState,
+  TopoEdgeId,
+  WorldPoint,
+} from '../../types';
+import {
+  CAR_HALF_M,
+  CAR_SIZE_M,
+  CELL_SIZE_M,
+  FIELD_SIZE_M,
+  getStartYawDeg,
+  GRID_COLS,
+  GRID_ROWS,
+  STATION_META,
+  TOPO_EDGES,
+  TOPO_NODES,
+  WORLD_ZONES,
+} from '../../core/constants';
+import { degToRad, radToDeg, worldToCanvas, wrapRad } from '../../core/coords';
+import { isSafeRotationPoint, velocityToColor } from '../../core/trajectory';
+import { PlaybackPose } from '../../hooks/usePlayback';
+
+export interface FieldRenderParams {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  dpr: number;
+  theme: 'light' | 'dark';
+  startParking: ParkingId;
+  qrBoardYGrid: number;
+  stations: Record<StationId, WorldPoint>;
+  obstacles: DynamicObstacle[];
+  occupancyGrid: number[][];
+  blockedEdgeSet: Set<TopoEdgeId>;
+  hoveredEdgeId: TopoEdgeId | null;
+  segments: RouteSegmentConfig[];
+  selectedSegmentIndex: number;
+  trajectories: BuiltSegmentTrajectory[];
+  collisionReports: SegmentCollisionReport[];
+  layers: CanvasLayerVisibility;
+  playbackPose: PlaybackPose | null;
+  telemetry: TelemetryState;
+  telemetryTrail: WorldPoint[];
+  hoveredWaypoint: { segIdx: number; wpIdx: number } | null;
+  draggingWaypoint: { segIdx: number; wpIdx: number } | null;
+  animPhase?: number; // 0..1 轨迹流动光粒相位
+}
+
+interface CanvasPalette {
+  bg: string;
+  fieldSurface: string;
+  border: string;
+  minorGrid: string;
+  majorGrid: string;
+  axisText: string;
+  tableFill: string;
+  tableStroke: string;
+  tableHatch: string;
+  tableText: string;
+  nogoFill: string;
+  nogoStroke: string;
+  qrFill: string;
+  qrStroke: string;
+  parkingActiveFill: string;
+  parkingActiveStroke: string;
+  parkingIdleFill: string;
+  parkingIdleStroke: string;
+  dilationFill: string;
+  safeRotZoneFill: string;
+  rotArcHalo: string;
+  rotArcAccent: string;
+  topoOpenFill: string;
+  topoOpenHover: string;
+  topoBlockedFill: string;
+  topoBlockedStroke: string;
+  topoNodeBg: string;
+  topoNodeStroke: string;
+  topoNodeText: string;
+  envelopeFill: string;
+  collisionFill: string;
+  collisionStroke: string;
+  carBody: string;
+  carStroke: string;
+  carHeading: string;
+  wheelNeutral: string;
+  realCarBody: string;
+  realCarStroke: string;
+  labelOutline: string;
+  textPrimary: string;
+}
+
+const LIGHT_PALETTE: CanvasPalette = {
+  bg: '#f8fafc',
+  fieldSurface: '#ffffff',
+  border: '#94a3b8',
+  minorGrid: 'rgba(15, 23, 42, 0.055)',
+  majorGrid: 'rgba(15, 23, 42, 0.14)',
+  axisText: '#64748b',
+  tableFill: '#fef3c7',
+  tableStroke: '#d97706',
+  tableHatch: 'rgba(217, 119, 6, 0.18)',
+  tableText: '#92400e',
+  nogoFill: 'rgba(239, 68, 68, 0.10)',
+  nogoStroke: 'rgba(220, 38, 38, 0.65)',
+  qrFill: 'rgba(99, 102, 241, 0.07)',
+  qrStroke: 'rgba(79, 70, 229, 0.55)',
+  parkingActiveFill: 'rgba(37, 99, 235, 0.16)',
+  parkingActiveStroke: '#2563eb',
+  parkingIdleFill: 'rgba(148, 163, 184, 0.14)',
+  parkingIdleStroke: '#94a3b8',
+  dilationFill: 'rgba(245, 158, 11, 0.12)',
+  safeRotZoneFill: 'rgba(16, 185, 129, 0.13)',
+  rotArcHalo: 'rgba(6, 182, 212, 0.34)',
+  rotArcAccent: '#0891b2',
+  topoOpenFill: 'rgba(14, 165, 233, 0.06)',
+  topoOpenHover: 'rgba(14, 165, 233, 0.18)',
+  topoBlockedFill: 'rgba(239, 68, 68, 0.22)',
+  topoBlockedStroke: '#dc2626',
+  topoNodeBg: 'rgba(255, 255, 255, 0.92)',
+  topoNodeStroke: '#0284c7',
+  topoNodeText: '#0369a1',
+  envelopeFill: 'rgba(37, 99, 235, 0.08)',
+  collisionFill: 'rgba(239, 68, 68, 0.26)',
+  collisionStroke: '#dc2626',
+  carBody: 'rgba(37, 99, 235, 0.22)',
+  carStroke: '#1d4ed8',
+  carHeading: '#dc2626',
+  wheelNeutral: '#475569',
+  realCarBody: 'rgba(16, 185, 129, 0.22)',
+  realCarStroke: '#059669',
+  labelOutline: 'rgba(255, 255, 255, 0.90)',
+  textPrimary: '#0f172a',
+};
+
+const DARK_PALETTE: CanvasPalette = {
+  bg: '#08090c',
+  fieldSurface: '#0b0e14',
+  border: 'rgba(255, 208, 31, 0.34)',
+  minorGrid: 'rgba(255, 255, 255, 0.045)',
+  majorGrid: 'rgba(255, 255, 255, 0.12)',
+  axisText: '#7f8a9f',
+  tableFill: 'rgba(255, 208, 31, 0.10)',
+  tableStroke: 'rgba(255, 208, 31, 0.52)',
+  tableHatch: 'rgba(255, 208, 31, 0.12)',
+  tableText: '#ffd01f',
+  nogoFill: 'rgba(244, 63, 94, 0.11)',
+  nogoStroke: 'rgba(244, 63, 94, 0.68)',
+  qrFill: 'rgba(34, 211, 238, 0.08)',
+  qrStroke: 'rgba(34, 211, 238, 0.72)',
+  parkingActiveFill: 'rgba(255, 208, 31, 0.16)',
+  parkingActiveStroke: '#ffd01f',
+  parkingIdleFill: 'rgba(100, 116, 139, 0.10)',
+  parkingIdleStroke: 'rgba(148, 163, 184, 0.38)',
+  dilationFill: 'rgba(245, 158, 11, 0.11)',
+  safeRotZoneFill: 'rgba(16, 185, 129, 0.14)',
+  rotArcHalo: 'rgba(34, 211, 238, 0.34)',
+  rotArcAccent: '#22d3ee',
+  topoOpenFill: 'rgba(34, 211, 238, 0.04)',
+  topoOpenHover: 'rgba(255, 208, 31, 0.16)',
+  topoBlockedFill: 'rgba(244, 63, 94, 0.24)',
+  topoBlockedStroke: '#fb7185',
+  topoNodeBg: 'rgba(12, 15, 22, 0.92)',
+  topoNodeStroke: 'rgba(34, 211, 238, 0.72)',
+  topoNodeText: '#67e8f9',
+  envelopeFill: 'rgba(34, 211, 238, 0.08)',
+  collisionFill: 'rgba(244, 63, 94, 0.28)',
+  collisionStroke: '#f43f5e',
+  carBody: 'rgba(34, 211, 238, 0.20)',
+  carStroke: '#22d3ee',
+  carHeading: '#ffd01f',
+  wheelNeutral: '#94a3b8',
+  realCarBody: 'rgba(16, 185, 129, 0.24)',
+  realCarStroke: '#10b981',
+  labelOutline: 'rgba(8, 9, 12, 0.92)',
+  textPrimary: '#f3f5f8',
+};
+
+function drawOutlinedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  fill: string,
+  outline: string,
+  font: string,
+  align: CanvasTextAlign = 'center',
+  baseline: CanvasTextBaseline = 'middle'
+) {
+  ctx.font = font;
+  ctx.textAlign = align;
+  ctx.textBaseline = baseline;
+  ctx.strokeStyle = outline;
+  ctx.lineWidth = 3;
+  ctx.lineJoin = 'round';
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = fill;
+  ctx.fillText(text, x, y);
+}
+
+function drawRotatedCar(
+  ctx: CanvasRenderingContext2D,
+  xM: number,
+  yM: number,
+  yawRad: number,
+  w: number,
+  h: number,
+  pal: CanvasPalette,
+  opts: {
+    isReal?: boolean;
+    wheelRpm?: [number, number, number, number];
+    label?: string;
+  }
+) {
+  const { px, py } = worldToCanvas({ x: xM, y: yM }, w, h);
+  const pxPerM = w / FIELD_SIZE_M;
+  const carPx = CAR_SIZE_M * pxPerM;
+  const halfPx = carPx * 0.5;
+
+  ctx.save();
+  ctx.translate(px, py);
+  // 物理右手系 +Yaw 逆时针 -> Canvas Y 向下旋转角为 -yawRad
+  ctx.rotate(-yawRad);
+
+  // 车体阴影与主体（300×300mm 精确比例）
+  ctx.fillStyle = opts.isReal ? pal.realCarBody : pal.carBody;
+  ctx.strokeStyle = opts.isReal ? pal.realCarStroke : pal.carStroke;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(-halfPx, -halfPx, carPx, carPx, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  // 4 个麦轮（车体局部：+X 向前、+Y 在车体左侧即 Canvas -Y）
+  const wheelW = carPx * 0.24;
+  const wheelH = carPx * 0.12;
+  const wx = halfPx * 0.62;
+  const wy = halfPx * 0.78;
+  const wheelDefs = [
+    { x: wx, y: -wy, rpm: opts.wheelRpm?.[0] ?? 0 },  // FL
+    { x: wx, y: wy, rpm: opts.wheelRpm?.[1] ?? 0 },   // FR
+    { x: -wx, y: -wy, rpm: opts.wheelRpm?.[2] ?? 0 }, // RL
+    { x: -wx, y: wy, rpm: opts.wheelRpm?.[3] ?? 0 },  // RR
+  ];
+
+  for (const wh of wheelDefs) {
+    const wheelColor = wh.rpm > 5 ? '#10b981' : wh.rpm < -5 ? '#f43f5e' : pal.wheelNeutral;
+    ctx.fillStyle = wheelColor;
+    ctx.beginPath();
+    ctx.roundRect(wh.x - wheelW / 2, wh.y - wheelH / 2, wheelW, wheelH, 2);
+    ctx.fill();
+
+    // 麦轮实时转速矢量条（直观呈现直行/斜移/原地差速旋转）
+    if (Math.abs(wh.rpm) > 8) {
+      const vecLen = Math.min(carPx * 0.34, (Math.abs(wh.rpm) / 220) * carPx * 0.34);
+      const dir = Math.sign(wh.rpm);
+      ctx.strokeStyle = wheelColor;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(wh.x, wh.y);
+      ctx.lineTo(wh.x + dir * vecLen, wh.y);
+      ctx.stroke();
+    }
+  }
+
+  // 实车附加前方航向光锥
+  if (opts.isReal) {
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
+    ctx.beginPath();
+    ctx.moveTo(halfPx * 0.7, 0);
+    ctx.lineTo(halfPx * 1.9, -halfPx * 0.55);
+    ctx.lineTo(halfPx * 1.9, halfPx * 0.55);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // 车头朝向箭头（指向局部 +X）
+  ctx.strokeStyle = opts.isReal ? pal.realCarStroke : pal.carHeading;
+  ctx.fillStyle = opts.isReal ? pal.realCarStroke : pal.carHeading;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-halfPx * 0.25, 0);
+  ctx.lineTo(halfPx * 0.85, 0);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(halfPx * 0.96, 0);
+  ctx.lineTo(halfPx * 0.56, -halfPx * 0.28);
+  ctx.lineTo(halfPx * 0.56, halfPx * 0.28);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.restore();
+
+  if (opts.label) {
+    drawOutlinedText(
+      ctx,
+      opts.label,
+      px,
+      py - halfPx - 9,
+      opts.isReal ? pal.realCarStroke : pal.carStroke,
+      pal.labelOutline,
+      "600 10px 'JetBrains Mono', monospace"
+    );
+  }
+}
+
+// 缓存 96×96 安全旋转区布尔掩码（2.5cm 分辨率），避免拖拽/回放时重复计算
+const SAFE_ROT_GRID_N = 96;
+let cachedSafeRotKey = '';
+let cachedSafeRotMask: Uint8Array | null = null;
+
+function getSafeRotMask(obstacles: DynamicObstacle[]): Uint8Array {
+  const key = obstacles.map((o) => `${o.x.toFixed(3)},${o.y.toFixed(3)},${o.diameterM}`).join('|');
+  if (cachedSafeRotMask && cachedSafeRotKey === key) {
+    return cachedSafeRotMask;
+  }
+  const mask = new Uint8Array(SAFE_ROT_GRID_N * SAFE_ROT_GRID_N);
+  const stepM = FIELD_SIZE_M / SAFE_ROT_GRID_N;
+  for (let row = 0; row < SAFE_ROT_GRID_N; row++) {
+    const wy = FIELD_SIZE_M - (row + 0.5) * stepM;
+    for (let col = 0; col < SAFE_ROT_GRID_N; col++) {
+      const wx = (col + 0.5) * stepM;
+      if (isSafeRotationPoint(wx, wy, obstacles)) {
+        mask[row * SAFE_ROT_GRID_N + col] = 1;
+      }
+    }
+  }
+  cachedSafeRotKey = key;
+  cachedSafeRotMask = mask;
+  return mask;
+}
+
+export function renderFieldCanvas(params: FieldRenderParams): void {
+  const {
+    ctx,
+    width: w,
+    height: h,
+    dpr,
+    theme,
+    startParking,
+    qrBoardYGrid,
+    stations,
+    obstacles,
+    occupancyGrid,
+    blockedEdgeSet,
+    hoveredEdgeId,
+    segments,
+    selectedSegmentIndex,
+    trajectories,
+    collisionReports,
+    layers,
+    playbackPose,
+    telemetry,
+    telemetryTrail,
+    hoveredWaypoint,
+    draggingWaypoint,
+    animPhase = 0,
+  } = params;
+
+  const pal = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
+  const pxPerM = w / FIELD_SIZE_M;
+  const cellPx = w / GRID_COLS;
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+
+  // 1. 场地底板
+  ctx.fillStyle = pal.fieldSurface;
+  ctx.fillRect(0, 0, w, h);
+
+  // 2. 膨胀安全区叠加图层（可选）
+  if (layers.showDilation) {
+    ctx.fillStyle = pal.dilationFill;
+    for (let gy = 0; gy < GRID_ROWS; gy++) {
+      for (let gx = 0; gx < GRID_COLS; gx++) {
+        if (occupancyGrid[gy]?.[gx] === 1) {
+          ctx.fillRect(gx * cellPx, gy * cellPx, cellPx + 0.5, cellPx + 0.5);
+        }
+      }
+    }
+  }
+
+  // 2b. 安全旋转区底色图层（净空 >= 218mm，允许 300×300mm 车体 360° 边走边转）
+  if (layers.showSafeRotZone) {
+    const mask = getSafeRotMask(obstacles);
+    const subCellPx = w / SAFE_ROT_GRID_N;
+    ctx.fillStyle = pal.safeRotZoneFill;
+    for (let row = 0; row < SAFE_ROT_GRID_N; row++) {
+      const py = row * subCellPx;
+      let col = 0;
+      while (col < SAFE_ROT_GRID_N) {
+        if (mask[row * SAFE_ROT_GRID_N + col] === 1) {
+          const startCol = col;
+          while (col < SAFE_ROT_GRID_N && mask[row * SAFE_ROT_GRID_N + col] === 1) col++;
+          ctx.fillRect(startCol * subCellPx, py, (col - startCol) * subCellPx + 0.5, subCellPx + 0.5);
+        } else {
+          col++;
+        }
+      }
+    }
+  }
+
+  // 3. 物理网格（50mm 细格 + 0.40m / 0.50m 主标尺）
+  ctx.strokeStyle = pal.minorGrid;
+  ctx.lineWidth = 0.5;
+  ctx.beginPath();
+  for (let i = 1; i < GRID_COLS; i++) {
+    const x = i * cellPx;
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+  }
+  for (let i = 1; i < GRID_ROWS; i++) {
+    const y = i * cellPx;
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+  }
+  ctx.stroke();
+
+  ctx.strokeStyle = pal.majorGrid;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let m = 0.4; m < FIELD_SIZE_M - 0.01; m += 0.4) {
+    const p = worldToCanvas({ x: m, y: m }, w, h);
+    ctx.moveTo(p.px, 0);
+    ctx.lineTo(p.px, h);
+    ctx.moveTo(0, p.py);
+    ctx.lineTo(w, p.py);
+  }
+  ctx.stroke();
+
+  // 4. 固定场地区域（加工台、功能禁入区、二维码区）
+  for (const z of WORLD_ZONES) {
+    const tl = worldToCanvas({ x: z.xMin, y: z.yMax }, w, h);
+    const br = worldToCanvas({ x: z.xMax, y: z.yMin }, w, h);
+    const zw = br.px - tl.px;
+    const zh = br.py - tl.py;
+
+    if (z.kind === 'table') {
+      ctx.fillStyle = pal.tableFill;
+      ctx.fillRect(tl.px, tl.py, zw, zh);
+
+      // 斜线纹理
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(tl.px, tl.py, zw, zh);
+      ctx.clip();
+      ctx.strokeStyle = pal.tableHatch;
+      ctx.lineWidth = 1;
+      for (let off = -zh; off < zw + zh; off += 10) {
+        ctx.beginPath();
+        ctx.moveTo(tl.px + off, tl.py);
+        ctx.lineTo(tl.px + off - zh, tl.py + zh);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = pal.tableStroke;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(tl.px, tl.py, zw, zh);
+
+      drawOutlinedText(
+        ctx,
+        z.label,
+        tl.px + zw / 2,
+        tl.py + zh / 2,
+        pal.tableText,
+        pal.labelOutline,
+        "600 11px 'Inter', sans-serif"
+      );
+    } else if (z.kind === 'nogo') {
+      ctx.fillStyle = pal.nogoFill;
+      ctx.fillRect(tl.px, tl.py, zw, zh);
+      ctx.strokeStyle = pal.nogoStroke;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(tl.px, tl.py, zw, zh);
+
+      // 原料区转盘弧 / 暂存区与粗加工区三环示意
+      if (z.id === 'material') {
+        const c = worldToCanvas({ x: 1.20, y: 2.47 }, w, h);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(tl.px, tl.py, zw, zh);
+        ctx.clip();
+        ctx.beginPath();
+        ctx.arc(c.px, c.py, 0.15 * pxPerM, 0, Math.PI * 2);
+        ctx.strokeStyle = pal.nogoStroke;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+      } else if (z.id === 'tempStorage') {
+        for (const ry of [1.05, 1.20, 1.35]) {
+          const rp = worldToCanvas({ x: 0.075, y: ry }, w, h);
+          ctx.beginPath();
+          ctx.arc(rp.px, rp.py, 0.032 * pxPerM, 0, Math.PI * 2);
+          ctx.strokeStyle = pal.nogoStroke;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+      } else if (z.id === 'roughProcess') {
+        for (const rx of [1.05, 1.20, 1.35]) {
+          const rp = worldToCanvas({ x: rx, y: 0.075 }, w, h);
+          ctx.beginPath();
+          ctx.arc(rp.px, rp.py, 0.032 * pxPerM, 0, Math.PI * 2);
+          ctx.strokeStyle = pal.nogoStroke;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+      }
+
+      drawOutlinedText(
+        ctx,
+        z.label,
+        tl.px + zw / 2,
+        tl.py + zh / 2,
+        pal.nogoStroke,
+        pal.labelOutline,
+        "600 10px 'Inter', sans-serif"
+      );
+    } else if (z.kind === 'qr') {
+      ctx.fillStyle = pal.qrFill;
+      ctx.fillRect(tl.px, tl.py, zw, zh);
+
+      // 二维码板物理指示条（位于右墙，中心 Y = (48 - qrBoardYGrid) * 0.05）
+      const qrWorldY = (GRID_ROWS - qrBoardYGrid) * CELL_SIZE_M;
+      const qrTop = worldToCanvas({ x: 2.34, y: qrWorldY + 0.10 }, w, h);
+      const qrBot = worldToCanvas({ x: 2.40, y: qrWorldY - 0.10 }, w, h);
+      ctx.fillStyle = pal.qrStroke;
+      ctx.fillRect(qrTop.px, qrTop.py, qrBot.px - qrTop.px, qrBot.py - qrTop.py);
+
+      drawOutlinedText(
+        ctx,
+        'QR板',
+        qrTop.px - 16,
+        (qrTop.py + qrBot.py) / 2,
+        pal.qrStroke,
+        pal.labelOutline,
+        "700 10px 'JetBrains Mono', monospace"
+      );
+    }
+  }
+
+  // 5. 启停区 1 / 2（300×300mm 精确框 + 发车朝向小箭头）
+  const parkingBoxes: { id: ParkingId; xMin: number; xMax: number; yMin: number; yMax: number; label: string }[] = [
+    { id: 'parking1', xMin: 2.10, xMax: 2.40, yMin: 2.10, yMax: 2.40, label: '启停1' },
+    { id: 'parking2', xMin: 2.10, xMax: 2.40, yMin: 0.00, yMax: 0.30, label: '启停2' },
+  ];
+  for (const pb of parkingBoxes) {
+    const isActive = pb.id === startParking;
+    const tl = worldToCanvas({ x: pb.xMin, y: pb.yMax }, w, h);
+    const br = worldToCanvas({ x: pb.xMax, y: pb.yMin }, w, h);
+    ctx.fillStyle = isActive ? pal.parkingActiveFill : pal.parkingIdleFill;
+    ctx.fillRect(tl.px, tl.py, br.px - tl.px, br.py - tl.py);
+    ctx.strokeStyle = isActive ? pal.parkingActiveStroke : pal.parkingIdleStroke;
+    ctx.lineWidth = isActive ? 2 : 1.2;
+    ctx.setLineDash(isActive ? [] : [4, 3]);
+    ctx.strokeRect(tl.px, tl.py, br.px - tl.px, br.py - tl.py);
+    ctx.setLineDash([]);
+
+    const cx = (tl.px + br.px) / 2;
+    const cy = (tl.py + br.py) / 2;
+    drawOutlinedText(
+      ctx,
+      `${pb.label} (${getStartYawDeg(pb.id)}°)`,
+      cx,
+      cy,
+      isActive ? pal.parkingActiveStroke : pal.axisText,
+      pal.labelOutline,
+      "600 10px 'Inter', sans-serif"
+    );
+  }
+
+  // 6. 9 节点 + 12 走廊拓扑图图层（可点击切换封锁）
+  if (layers.showTopology) {
+    for (const edge of TOPO_EDGES) {
+      const isBlocked = blockedEdgeSet.has(edge.id);
+      const isHovered = hoveredEdgeId === edge.id;
+      const tl = worldToCanvas({ x: edge.rect.xMin, y: edge.rect.yMax }, w, h);
+      const br = worldToCanvas({ x: edge.rect.xMax, y: edge.rect.yMin }, w, h);
+      const ew = br.px - tl.px;
+      const eh = br.py - tl.py;
+
+      ctx.fillStyle = isBlocked
+        ? pal.topoBlockedFill
+        : isHovered
+          ? pal.topoOpenHover
+          : pal.topoOpenFill;
+      ctx.fillRect(tl.px, tl.py, ew, eh);
+
+      ctx.strokeStyle = isBlocked
+        ? pal.topoBlockedStroke
+        : isHovered
+          ? pal.topoNodeStroke
+          : 'rgba(148, 163, 184, 0.22)';
+      ctx.lineWidth = isBlocked || isHovered ? 1.5 : 0.8;
+      ctx.setLineDash(isBlocked ? [4, 3] : [2, 3]);
+      ctx.strokeRect(tl.px + 1, tl.py + 1, ew - 2, eh - 2);
+      ctx.setLineDash([]);
+
+      if (isBlocked) {
+        // 封锁红叉
+        ctx.strokeStyle = pal.topoBlockedStroke;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(tl.px + 6, tl.py + 6);
+        ctx.lineTo(br.px - 6, br.py - 6);
+        ctx.moveTo(br.px - 6, tl.py + 6);
+        ctx.lineTo(tl.px + 6, br.py - 6);
+        ctx.stroke();
+      }
+
+      drawOutlinedText(
+        ctx,
+        edge.id,
+        (tl.px + br.px) / 2,
+        (tl.py + br.py) / 2,
+        isBlocked ? pal.topoBlockedStroke : pal.topoNodeText,
+        pal.labelOutline,
+        "600 10px 'JetBrains Mono', monospace"
+      );
+    }
+
+    // 9 路口节点 A~I
+    for (const node of TOPO_NODES) {
+      const p = worldToCanvas({ x: node.x, y: node.y }, w, h);
+      ctx.beginPath();
+      ctx.arc(p.px, p.py, 9, 0, Math.PI * 2);
+      ctx.fillStyle = pal.topoNodeBg;
+      ctx.fill();
+      ctx.strokeStyle = pal.topoNodeStroke;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.font = "700 10px 'JetBrains Mono', monospace";
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = pal.topoNodeText;
+      ctx.fillText(node.id, p.px, p.py + 0.5);
+    }
+  }
+
+  // 7. 300×300mm 旋转车体扫掠包络带（针对当前选中段，可选）
+  if (layers.showEnvelope) {
+    const selTraj = trajectories[selectedSegmentIndex];
+    if (selTraj && selTraj.valid) {
+      const carPx = CAR_SIZE_M * pxPerM;
+      ctx.fillStyle = pal.envelopeFill;
+      const step = Math.max(1, Math.floor(selTraj.samples.length / 80));
+      for (let i = 0; i < selTraj.samples.length; i += step) {
+        const s = selTraj.samples[i];
+        const p = worldToCanvas({ x: s.x, y: s.y }, w, h);
+        ctx.save();
+        ctx.translate(p.px, p.py);
+        ctx.rotate(-s.yawRad);
+        ctx.fillRect(-carPx / 2, -carPx / 2, carPx, carPx);
+        ctx.restore();
+      }
+    }
+  }
+
+  // 8. 轨迹绘制（先画非选中段，再高亮画当前选中段）
+  const drawOrder = segments
+    .map((_, idx) => idx)
+    .filter((i) => i !== selectedSegmentIndex);
+  drawOrder.push(selectedSegmentIndex);
+
+  for (const idx of drawOrder) {
+    const seg = segments[idx];
+    const traj = trajectories[idx];
+    if (!seg || !traj || !traj.valid || traj.samples.length < 2) continue;
+    const isSelected = idx === selectedSegmentIndex;
+
+    // 可选：A* 原始格点虚线参考
+    if (layers.showRawAstar && isSelected && seg.rawAstarPath && seg.rawAstarPath.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      seg.rawAstarPath.forEach((pt, pi) => {
+        const p = worldToCanvas(pt, w, h);
+        if (pi === 0) ctx.moveTo(p.px, p.py);
+        else ctx.lineTo(p.px, p.py);
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 稀疏控制折线（仅选中段显示虚线控制骨架）
+    if (isSelected && seg.waypoints.length >= 2) {
+      ctx.save();
+      ctx.strokeStyle = theme === 'dark' ? 'rgba(226, 232, 240, 0.28)' : 'rgba(15, 23, 42, 0.22)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      seg.waypoints.forEach((wp, wi) => {
+        const p = worldToCanvas(wp, w, h);
+        if (wi === 0) ctx.moveTo(p.px, p.py);
+        else ctx.lineTo(p.px, p.py);
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 物理贝塞尔重采样轨迹
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // 先叠加「安全区局部旋转」紫色外晕高亮（肉眼一目了然确认窄道内 0 旋转）
+    const rotSpans: { start: number; end: number }[] = [];
+    {
+      let sIdx = -1;
+      for (let i = 0; i < traj.samples.length; i++) {
+        if (traj.samples[i].isRotating) {
+          if (sIdx === -1) sIdx = i;
+        } else if (sIdx !== -1) {
+          if (i - 1 > sIdx) rotSpans.push({ start: sIdx, end: i - 1 });
+          sIdx = -1;
+        }
+      }
+      if (sIdx !== -1 && traj.samples.length - 1 > sIdx) {
+        rotSpans.push({ start: sIdx, end: traj.samples.length - 1 });
+      }
+    }
+
+    if (rotSpans.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = pal.rotArcHalo;
+      ctx.globalAlpha = isSelected ? 1 : 0.35;
+      ctx.lineWidth = isSelected ? 11 : 6;
+      for (const sp of rotSpans) {
+        ctx.beginPath();
+        for (let i = sp.start; i <= sp.end; i++) {
+          const p = worldToCanvas(traj.samples[i], w, h);
+          if (i === sp.start) ctx.moveTo(p.px, p.py);
+          else ctx.lineTo(p.px, p.py);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (layers.colorMode === 'velocity') {
+      const vMax = Math.max(seg.maxVelMps, 0.15);
+      ctx.globalAlpha = isSelected ? 1 : 0.30;
+      ctx.lineWidth = isSelected ? 3.8 : 2.0;
+      for (let i = 1; i < traj.samples.length; i++) {
+        const a = worldToCanvas(traj.samples[i - 1], w, h);
+        const b = worldToCanvas(traj.samples[i], w, h);
+        ctx.strokeStyle = velocityToColor(traj.samples[i].vRef, vMax);
+        ctx.beginPath();
+        ctx.moveTo(a.px, a.py);
+        ctx.lineTo(b.px, b.py);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.globalAlpha = isSelected ? 1 : 0.28;
+      ctx.strokeStyle = seg.color;
+      ctx.lineWidth = isSelected ? 3.6 : 2.0;
+      ctx.beginPath();
+      traj.samples.forEach((pt, pi) => {
+        const p = worldToCanvas(pt, w, h);
+        if (pi === 0) ctx.moveTo(p.px, p.py);
+        else ctx.lineTo(p.px, p.py);
+      });
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    // 选中段旋转区起止锚点与转角标注（↻ / ↺ Δθ°）
+    if (isSelected && rotSpans.length > 0) {
+      for (const sp of rotSpans) {
+        const pStart = worldToCanvas(traj.samples[sp.start], w, h);
+        const pEnd = worldToCanvas(traj.samples[sp.end], w, h);
+        const pMid = worldToCanvas(traj.samples[Math.floor((sp.start + sp.end) / 2)], w, h);
+        const deltaDeg = Math.round(
+          radToDeg(wrapRad(traj.samples[sp.end].yawRad - traj.samples[sp.start].yawRad))
+        );
+
+        for (const anchor of [pStart, pEnd]) {
+          ctx.beginPath();
+          ctx.arc(anchor.px, anchor.py, 4.2, 0, Math.PI * 2);
+          ctx.fillStyle = theme === 'dark' ? '#0f172a' : '#ffffff';
+          ctx.fill();
+          ctx.strokeStyle = pal.rotArcAccent;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        if (Math.abs(deltaDeg) >= 1) {
+          const arrow = deltaDeg > 0 ? '↺' : '↻';
+          drawOutlinedText(
+            ctx,
+            `边走边转 ${arrow}${deltaDeg > 0 ? '+' : ''}${deltaDeg}°`,
+            pMid.px,
+            pMid.py - 12,
+            pal.rotArcAccent,
+            pal.labelOutline,
+            "700 10px 'JetBrains Mono', monospace"
+          );
+        }
+      }
+    }
+
+    // 分支 A：窄安全窗中心定点原地 C1 S 曲线转身点（Pivot Marker，如中央 E 路口 180° 调头）
+    if (traj.pivot) {
+      const piv = traj.pivot;
+      const pp = worldToCanvas({ x: piv.x, y: piv.y }, w, h);
+      const pivDeg = Math.round(radToDeg(piv.deltaYawRad));
+      const pivotColor = theme === 'dark' ? '#fbbf24' : '#d97706';
+      const pivotFill = theme === 'dark' ? 'rgba(245, 158, 11, 0.24)' : 'rgba(245, 158, 11, 0.18)';
+
+      ctx.save();
+      ctx.globalAlpha = isSelected ? 1 : 0.4;
+      // 外光环
+      ctx.beginPath();
+      ctx.arc(pp.px, pp.py, isSelected ? 14 : 9, 0, Math.PI * 2);
+      ctx.fillStyle = pivotFill;
+      ctx.fill();
+      ctx.strokeStyle = pivotColor;
+      ctx.lineWidth = isSelected ? 2.2 : 1.4;
+      ctx.setLineDash([4, 2]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 中心弯曲旋转图标
+      ctx.beginPath();
+      ctx.arc(pp.px, pp.py, isSelected ? 6.5 : 4.5, -Math.PI * 0.75, Math.PI * 0.65);
+      ctx.strokeStyle = pivotColor;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      if (isSelected) {
+        const arrow = pivDeg >= 0 ? '↺' : '↻';
+        drawOutlinedText(
+          ctx,
+          `原地转身 ${arrow}${pivDeg > 0 ? '+' : ''}${pivDeg}° · ${piv.effectiveTimeS.toFixed(2)}s`,
+          pp.px,
+          pp.py - 21,
+          pivotColor,
+          pal.labelOutline,
+          "700 10px 'JetBrains Mono', monospace"
+        );
+      }
+      ctx.restore();
+    }
+
+    // 选中段沿线方向小箭头（每 ~0.45m 画一个）
+    if (isSelected) {
+      let nextArrowS = 0.25;
+      for (let i = 1; i < traj.samples.length - 1; i++) {
+        const s = traj.samples[i];
+        if (s.s >= nextArrowS) {
+          nextArrowS += 0.45;
+          const prev = traj.samples[i - 1];
+          const p = worldToCanvas(s, w, h);
+          const pPrev = worldToCanvas(prev, w, h);
+          const ang = Math.atan2(p.py - pPrev.py, p.px - pPrev.px);
+          ctx.save();
+          ctx.translate(p.px, p.py);
+          ctx.rotate(ang);
+          ctx.fillStyle = theme === 'dark' ? '#f8fafc' : '#0f172a';
+          ctx.beginPath();
+          ctx.moveTo(5, 0);
+          ctx.lineTo(-3.5, -3.5);
+          ctx.lineTo(-3.5, 3.5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // 动态 HUD 轨迹流动光粒脉冲（3 颗沿弧长循环流动）
+      if (traj.totalLengthM > 0.1 && animPhase > 0) {
+        const pulseCount = 3;
+        for (let k = 0; k < pulseCount; k++) {
+          const targetS = ((animPhase + k / pulseCount) % 1) * traj.totalLengthM;
+          const pt = traj.samples.find((s) => s.s >= targetS);
+          if (!pt) continue;
+          const pp = worldToCanvas(pt, w, h);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(pp.px, pp.py, 5.2, 0, Math.PI * 2);
+          ctx.fillStyle = theme === 'dark' ? 'rgba(255, 208, 31, 0.28)' : 'rgba(8, 145, 178, 0.24)';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(pp.px, pp.py, 2.4, 0, Math.PI * 2);
+          ctx.fillStyle = theme === 'dark' ? '#ffd01f' : '#0891b2';
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+  }
+
+  // 9. 实时旋转包络碰撞标红（始终显示最险碰擦点）
+  collisionReports.forEach((rep, segIdx) => {
+    if (rep.isSafe || !rep.worstSample) return;
+    const isSel = segIdx === selectedSegmentIndex;
+    ctx.globalAlpha = isSel ? 1 : 0.45;
+
+    // 碰擦轨迹红点
+    ctx.fillStyle = pal.collisionStroke;
+    for (let i = 0; i < rep.collisionSamples.length; i += 2) {
+      const cs = rep.collisionSamples[i];
+      const p = worldToCanvas({ x: cs.x, y: cs.y }, w, h);
+      ctx.beginPath();
+      ctx.arc(p.px, p.py, isSel ? 3.5 : 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 最险点的 300×300mm 红色车体轮廓
+    const worst = rep.worstSample;
+    const wp = worldToCanvas({ x: worst.x, y: worst.y }, w, h);
+    const carPx = CAR_SIZE_M * pxPerM;
+    ctx.save();
+    ctx.translate(wp.px, wp.py);
+    ctx.rotate(-worst.yawRad);
+    ctx.fillStyle = pal.collisionFill;
+    ctx.strokeStyle = pal.collisionStroke;
+    ctx.lineWidth = isSel ? 2 : 1.2;
+    ctx.setLineDash([4, 2]);
+    ctx.fillRect(-carPx / 2, -carPx / 2, carPx, carPx);
+    ctx.strokeRect(-carPx / 2, -carPx / 2, carPx, carPx);
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    if (isSel) {
+      drawOutlinedText(
+        ctx,
+        `碰擦 ${worst.blockerName} (${worst.clearanceMm.toFixed(0)}mm)`,
+        wp.px,
+        wp.py - carPx / 2 - 10,
+        pal.collisionStroke,
+        pal.labelOutline,
+        "700 10px 'Inter', sans-serif"
+      );
+    }
+    ctx.globalAlpha = 1;
+  });
+
+  // 10. 动态 φ50mm 障碍物
+  for (const obs of obstacles) {
+    const p = worldToCanvas(obs, w, h);
+    const rPx = Math.max(4, (obs.diameterM * 0.5) * pxPerM);
+
+    // 150mm 车体半宽提示虚线圈
+    ctx.beginPath();
+    ctx.arc(p.px, p.py, (CAR_HALF_M + obs.diameterM * 0.5) * pxPerM, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 障碍实体
+    ctx.beginPath();
+    ctx.arc(p.px, p.py, rPx, 0, Math.PI * 2);
+    ctx.fillStyle = '#ef4444';
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  // 11. 功能站点标记（P1 / P2 / QR / M / RP / TS）
+  (Object.keys(stations) as StationId[]).forEach((sid) => {
+    const pt = stations[sid];
+    const meta = STATION_META[sid];
+    const p = worldToCanvas(pt, w, h);
+    const isInactiveParking =
+      (sid === 'parking1' && startParking !== 'parking1') ||
+      (sid === 'parking2' && startParking !== 'parking2');
+
+    ctx.globalAlpha = isInactiveParking ? 0.35 : 1;
+    ctx.beginPath();
+    ctx.arc(p.px, p.py, 10, 0, Math.PI * 2);
+    ctx.fillStyle = theme === 'dark' ? '#0f172a' : '#ffffff';
+    ctx.fill();
+    ctx.strokeStyle = meta.color;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.font = "700 9px 'JetBrains Mono', monospace";
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = meta.color;
+    ctx.fillText(meta.short, p.px, p.py + 0.5);
+    ctx.globalAlpha = 1;
+  });
+
+  // 12. 选中段可拖拽稀疏拐点手柄
+  const selSeg = segments[selectedSegmentIndex];
+  if (selSeg) {
+    selSeg.waypoints.forEach((wp, wi) => {
+      const p = worldToCanvas(wp, w, h);
+      const isEndpoint = wi === 0 || wi === selSeg.waypoints.length - 1;
+      const isHover = hoveredWaypoint?.segIdx === selectedSegmentIndex && hoveredWaypoint.wpIdx === wi;
+      const isDrag = draggingWaypoint?.segIdx === selectedSegmentIndex && draggingWaypoint.wpIdx === wi;
+      const r = isDrag ? 8 : isHover ? 7 : isEndpoint ? 5.5 : 6;
+
+      ctx.beginPath();
+      ctx.arc(p.px, p.py, r, 0, Math.PI * 2);
+      ctx.fillStyle = isDrag
+        ? '#f59e0b'
+        : isEndpoint
+          ? selSeg.color
+          : theme === 'dark'
+            ? '#0f172a'
+            : '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = isHover || isDrag ? '#f59e0b' : selSeg.color;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      if (!isEndpoint) {
+        drawOutlinedText(
+          ctx,
+          `W${wi}`,
+          p.px,
+          p.py - 12,
+          selSeg.color,
+          pal.labelOutline,
+          "700 9px 'JetBrains Mono', monospace"
+        );
+      }
+    });
+  }
+
+  // 13. 实车遥测尾迹与实车位姿（连接后叠加对比）
+  if (layers.showTelemetryTrail && telemetryTrail.length > 1) {
+    ctx.save();
+    ctx.strokeStyle = pal.realCarStroke;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    telemetryTrail.forEach((pt, idx) => {
+      const p = worldToCanvas(pt, w, h);
+      if (idx === 0) ctx.moveTo(p.px, p.py);
+      else ctx.lineTo(p.px, p.py);
+    });
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (telemetry.connected && telemetry.hasPose) {
+    drawRotatedCar(ctx, telemetry.odomX, telemetry.odomY, degToRad(telemetry.yawDeg), w, h, pal, {
+      isReal: true,
+      label: `实车 (${telemetry.odomX.toFixed(2)}, ${telemetry.odomY.toFixed(2)})`,
+    });
+  }
+
+  // 14. 仿真小车模型
+  if (playbackPose) {
+    const carLabel = playbackPose.isDwelling
+      ? `作业停留 ${playbackPose.dwellRemainingS.toFixed(1)}s`
+      : playbackPose.isPivoting
+        ? `原地S曲线转身 ${playbackPose.yawDeg.toFixed(0)}°`
+        : playbackPose.isMovingRotate
+          ? `边走边转 ${playbackPose.vRef.toFixed(2)}m/s · ${playbackPose.yawDeg.toFixed(0)}°`
+          : `${playbackPose.vRef.toFixed(2)}m/s · ${playbackPose.yawDeg.toFixed(0)}°`;
+    drawRotatedCar(ctx, playbackPose.x, playbackPose.y, playbackPose.yawRad, w, h, pal, {
+      isReal: false,
+      wheelRpm: playbackPose.wheelRpm,
+      label: carLabel,
+    });
+  }
+
+  // 15. 物理坐标标尺（左下角原点 0,0 -> +X 向右, +Y 向上）
+  ctx.font = "500 9px 'JetBrains Mono', monospace";
+  ctx.fillStyle = pal.axisText;
+  for (let m = 0; m <= FIELD_SIZE_M + 0.001; m += 0.4) {
+    const pX = worldToCanvas({ x: m, y: 0 }, w, h);
+    const pY = worldToCanvas({ x: 0, y: m }, w, h);
+    if (m > 0.01 && m < FIELD_SIZE_M - 0.01) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(`${m.toFixed(1)}m`, pX.px, h - 3);
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${m.toFixed(1)}m`, 4, pY.py);
+    }
+  }
+
+  // 左下角原点物理右手坐标轴提示
+  const ox = 10;
+  const oy = h - 10;
+  ctx.strokeStyle = pal.axisText;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(ox, oy);
+  ctx.lineTo(ox + 26, oy);
+  ctx.moveTo(ox, oy);
+  ctx.lineTo(ox, oy - 26);
+  ctx.stroke();
+  ctx.font = "700 9px 'JetBrains Mono', monospace";
+  ctx.fillStyle = pal.axisText;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'bottom';
+  ctx.fillText('+X', ox + 28, oy + 3);
+  ctx.fillText('+Y', ox - 3, oy - 28);
+
+  // 外框与四角精密准星刻度
+  ctx.strokeStyle = pal.border;
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(0.75, 0.75, w - 1.5, h - 1.5);
+
+  const cornerLen = 14;
+  ctx.strokeStyle = theme === 'dark' ? '#ffd01f' : '#0b0e14';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  // 左上
+  ctx.moveTo(1, cornerLen); ctx.lineTo(1, 1); ctx.lineTo(cornerLen, 1);
+  // 右上
+  ctx.moveTo(w - cornerLen, 1); ctx.lineTo(w - 1, 1); ctx.lineTo(w - 1, cornerLen);
+  // 左下
+  ctx.moveTo(1, h - cornerLen); ctx.lineTo(1, h - 1); ctx.lineTo(cornerLen, h - 1);
+  // 右下
+  ctx.moveTo(w - cornerLen, h - 1); ctx.lineTo(w - 1, h - 1); ctx.lineTo(w - 1, h - cornerLen);
+  ctx.stroke();
+}

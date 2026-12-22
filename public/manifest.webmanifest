@@ -1,0 +1,18 @@
+{
+  "name": "GC-2027 自主物流底盘工作台",
+  "short_name": "GC-2027 HUD",
+  "description": "2027 工创赛智能+物流小车路径规划、物理轨迹仿真与远程串口联调工作台",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#08090c",
+  "theme_color": "#08090c",
+  "orientation": "landscape",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

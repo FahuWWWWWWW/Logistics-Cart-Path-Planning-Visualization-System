@@ -1,0 +1,352 @@
+import React, { useState, useRef, useEffect } from 'react';
+import {
+  Ban,
+  Box,
+  Cpu,
+  Crosshair,
+  Dice5,
+  Eraser,
+  Gauge,
+  Grid2x2,
+  Layers,
+  MousePointer2,
+  RefreshCw,
+  Shield,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { CanvasLayerVisibility, CanvasToolMode, PlannerEngine } from '../../types';
+import { SPEED_PRESETS } from '../../core/constants';
+
+export interface CanvasHudControlsProps {
+  toolMode: CanvasToolMode;
+  onToolModeChange: (mode: CanvasToolMode) => void;
+  plannerEngine: PlannerEngine;
+  onPlannerEngineChange: (engine: PlannerEngine) => void;
+  currentGlobalVmax: number | null;
+  onApplySpeedPreset: (vMax: number) => void;
+  layers: CanvasLayerVisibility;
+  onToggleLayer: <K extends keyof CanvasLayerVisibility>(key: K, value: CanvasLayerVisibility[K]) => void;
+  obstacleCount: number;
+  isSerialConnected: boolean;
+  onRandomObstacles: (count: number) => void;
+  onClearObstacles: () => void;
+  onReplanAll: () => void;
+  perfLite: boolean;
+  onTogglePerfLite: () => void;
+}
+
+/** 左侧悬浮竖排图标工具坞（Apple 胶囊磨砂 + Endfield 选中态） */
+export const LeftToolDock: React.FC<
+  Pick<
+    CanvasHudControlsProps,
+    | 'toolMode'
+    | 'onToolModeChange'
+    | 'plannerEngine'
+    | 'onPlannerEngineChange'
+    | 'isSerialConnected'
+    | 'onReplanAll'
+  >
+> = ({
+  toolMode,
+  onToolModeChange,
+  plannerEngine,
+  onPlannerEngineChange,
+  isSerialConnected,
+  onReplanAll,
+}) => {
+  const tools: {
+    id: CanvasToolMode;
+    icon: React.ComponentType<{ className?: string }>;
+    label: string;
+    keyHint: string;
+    disabled?: boolean;
+  }[] = [
+    { id: 'select', icon: MousePointer2, label: '拖拽拐点 / 双击插点 / 右键删点', keyHint: '1' },
+    { id: 'topoToggle', icon: Ban, label: '点击走廊一键切换封锁', keyHint: '2' },
+    { id: 'obstacle', icon: Box, label: '放置 φ50mm 圆柱障碍', keyHint: '3' },
+    { id: 'erase', icon: Eraser, label: '擦除动态障碍', keyHint: '4' },
+    {
+      id: 'target',
+      icon: Crosshair,
+      label: isSerialConnected ? '单点直达 SET_TARGET' : '单点直达（需先连接串口）',
+      keyHint: '5',
+      disabled: !isSerialConnected,
+    },
+  ];
+
+  return (
+    <div className="hud-dock pointer-events-auto absolute left-3 top-1/2 -translate-y-1/2 z-20 rounded-full p-1.5 flex flex-col items-center gap-1 select-none">
+      {tools.map((t) => {
+        const Icon = t.icon;
+        const active = toolMode === t.id;
+        return (
+          <button
+            key={t.id}
+            disabled={t.disabled}
+            onClick={() => onToolModeChange(t.id)}
+            title={`${t.label} (${t.keyHint})`}
+            className="relative w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+            style={{
+              backgroundColor: active ? 'var(--accent)' : 'transparent',
+              color: active ? 'var(--accent-fg)' : 'var(--text-secondary)',
+            }}
+          >
+            <Icon className="w-4 h-4" />
+            <span
+              className="absolute bottom-0.5 right-1 text-[8px] font-mono-num font-bold opacity-70"
+            >
+              {t.keyHint}
+            </span>
+          </button>
+        );
+      })}
+
+      <div className="w-5 h-px my-1" style={{ backgroundColor: 'var(--border-strong)' }} />
+
+      {/* 规划引擎一键切换 */}
+      <button
+        onClick={() => onPlannerEngineChange(plannerEngine === 'topology' ? 'astar' : 'topology')}
+        title={
+          plannerEngine === 'topology'
+            ? '当前：9节点拓扑 Floyd-Warshall（点击切至 48×48 栅格 A*）'
+            : '当前：48×48 栅格 A* LOS（点击切至 9节点拓扑 Floyd）'
+        }
+        className="w-9 h-9 rounded-full flex flex-col items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+        style={{ color: 'var(--cyan)' }}
+      >
+        {plannerEngine === 'topology' ? <Cpu className="w-3.5 h-3.5" /> : <Grid2x2 className="w-3.5 h-3.5" />}
+        <span className="text-[8px] font-mono-num font-bold leading-none mt-0.5">
+          {plannerEngine === 'topology' ? 'FW' : 'A*'}
+        </span>
+      </button>
+
+      {/* 全部重算 */}
+      <button
+        onClick={onReplanAll}
+        title="按当前引擎重算全部 8 段路线 (R)"
+        className="w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+        style={{ color: 'var(--text-secondary)' }}
+      >
+        <RefreshCw className="w-4 h-4" />
+      </button>
+    </div>
+  );
+};
+
+/** 顶部居中悬浮轻量胶囊：全局速度档位 + 图层开关浮窗 + 障碍快捷操作 */
+export const TopHudPill: React.FC<
+  Pick<
+    CanvasHudControlsProps,
+    | 'currentGlobalVmax'
+    | 'onApplySpeedPreset'
+    | 'layers'
+    | 'onToggleLayer'
+    | 'obstacleCount'
+    | 'onRandomObstacles'
+    | 'onClearObstacles'
+    | 'perfLite'
+    | 'onTogglePerfLite'
+  >
+> = ({
+  currentGlobalVmax,
+  onApplySpeedPreset,
+  layers,
+  onToggleLayer,
+  obstacleCount,
+  onRandomObstacles,
+  onClearObstacles,
+  perfLite,
+  onTogglePerfLite,
+}) => {
+  const [layersOpen, setLayersOpen] = useState(false);
+  const popRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!layersOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (popRef.current && !popRef.current.contains(e.target as Node)) {
+        setLayersOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [layersOpen]);
+
+  return (
+    <div
+      ref={popRef}
+      className="hud-pill pointer-events-auto absolute top-3 left-1/2 -translate-x-1/2 z-20 px-2 py-1 flex items-center gap-1.5 select-none max-w-[calc(100%-24px)]"
+    >
+      {/* 速度档位三连 */}
+      <div className="inline-flex items-center gap-0.5 font-mono-num">
+        <Gauge className="w-3.5 h-3.5 ml-1 mr-0.5 shrink-0" style={{ color: 'var(--accent)' }} />
+        {SPEED_PRESETS.map((preset) => {
+          const isAct = currentGlobalVmax !== null && Math.abs(currentGlobalVmax - preset.vMax) < 0.005;
+          return (
+            <button
+              key={preset.id}
+              onClick={() => onApplySpeedPreset(preset.vMax)}
+              className="px-2 py-1 rounded-full text-[11px] font-medium transition-all cursor-pointer whitespace-nowrap"
+              style={{
+                backgroundColor: isAct ? 'var(--accent)' : 'transparent',
+                color: isAct ? 'var(--accent-fg)' : 'var(--text-muted)',
+                fontWeight: isAct ? 700 : 500,
+              }}
+              title={`切换全部 8 段巡航速度为 ${preset.vMax.toFixed(2)} m/s`}
+            >
+              {preset.label} {preset.vMax.toFixed(2)}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="h-4 w-px shrink-0" style={{ backgroundColor: 'var(--border-strong)' }} />
+
+      {/* 安全旋转区一键直达 */}
+      <button
+        onClick={() => onToggleLayer('showSafeRotZone', !layers.showSafeRotZone)}
+        className="px-2.5 py-1 rounded-full text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+        style={{
+          backgroundColor: layers.showSafeRotZone ? 'var(--success-soft)' : 'transparent',
+          color: layers.showSafeRotZone ? 'var(--success)' : 'var(--text-secondary)',
+        }}
+        title="显示净空 ≥ 218mm 的安全旋转区块"
+      >
+        <Shield className="w-3.5 h-3.5" />
+        <span className="hidden sm:inline">安全旋转区</span>
+      </button>
+
+      {/* 图层浮窗开关 */}
+      <div className="relative">
+        <button
+          onClick={() => setLayersOpen((v) => !v)}
+          className="px-2.5 py-1 rounded-full text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+          style={{
+            backgroundColor: layersOpen ? 'var(--accent-soft)' : 'transparent',
+            color: layersOpen ? 'var(--accent)' : 'var(--text-secondary)',
+          }}
+        >
+          <Layers className="w-3.5 h-3.5" />
+          <span>图层</span>
+        </button>
+
+        {layersOpen && (
+          <div
+            className="hud-dock hud-corners absolute right-0 top-10 w-56 rounded-2xl p-3 space-y-2 text-xs z-30"
+            style={{ borderColor: 'var(--border-strong)' }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                画布可视化图层
+              </span>
+              <span className="ef-tag">LAYERS</span>
+            </div>
+
+            <div className="space-y-1">
+              {[
+                {
+                  key: 'colorMode' as const,
+                  label: '曲率速度热力着色',
+                  active: layers.colorMode === 'velocity',
+                  toggle: () =>
+                    onToggleLayer('colorMode', layers.colorMode === 'velocity' ? 'segment' : 'velocity'),
+                },
+                {
+                  key: 'showTopology' as const,
+                  label: '9节点拓扑走廊网',
+                  active: layers.showTopology,
+                  toggle: () => onToggleLayer('showTopology', !layers.showTopology),
+                },
+                {
+                  key: 'showSafeRotZone' as const,
+                  label: '≥218mm 安全旋转区',
+                  active: layers.showSafeRotZone,
+                  toggle: () => onToggleLayer('showSafeRotZone', !layers.showSafeRotZone),
+                },
+                {
+                  key: 'showEnvelope' as const,
+                  label: '300mm 车体扫掠包络带',
+                  active: layers.showEnvelope,
+                  toggle: () => onToggleLayer('showEnvelope', !layers.showEnvelope),
+                },
+                {
+                  key: 'showDilation' as const,
+                  label: '栅格膨胀安全区',
+                  active: layers.showDilation,
+                  toggle: () => onToggleLayer('showDilation', !layers.showDilation),
+                },
+                {
+                  key: 'showTelemetryTrail' as const,
+                  label: '实车遥测轨迹尾迹',
+                  active: layers.showTelemetryTrail,
+                  toggle: () => onToggleLayer('showTelemetryTrail', !layers.showTelemetryTrail),
+                },
+              ].map((item) => (
+                <button
+                  key={item.key}
+                  onClick={item.toggle}
+                  className="w-full px-2.5 py-1.5 rounded-xl flex items-center justify-between text-[11px] transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <span>{item.label}</span>
+                  <span
+                    className="w-2.5 h-2.5 rounded-full border"
+                    style={{
+                      backgroundColor: item.active ? 'var(--accent)' : 'transparent',
+                      borderColor: item.active ? 'var(--accent)' : 'var(--border-strong)',
+                    }}
+                  />
+                </button>
+              ))}
+            </div>
+
+            <div className="pt-2 border-t flex items-center justify-between" style={{ borderColor: 'var(--border-subtle)' }}>
+              <button
+                onClick={onTogglePerfLite}
+                className="w-full px-2.5 py-1.5 rounded-xl flex items-center justify-between text-[11px] transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-secondary)' }}
+                title="在低配树莓派上关闭毛玻璃模糊与流动粒子动画以保证满帧"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  树莓派省电渲染
+                </span>
+                <span className="font-mono-num text-[10px]" style={{ color: perfLite ? 'var(--success)' : 'var(--text-muted)' }}>
+                  {perfLite ? 'ON' : 'OFF'}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="h-4 w-px shrink-0" style={{ backgroundColor: 'var(--border-strong)' }} />
+
+      {/* 随机障碍与清障 */}
+      <button
+        onClick={() => onRandomObstacles(2)}
+        className="px-2 py-1 rounded-full text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer hover:bg-[var(--bg-hover)] whitespace-nowrap"
+        style={{ color: 'var(--text-secondary)' }}
+        title="随机在合法走廊生成 2 个障碍"
+      >
+        <Dice5 className="w-3.5 h-3.5" />
+        <span className="hidden md:inline">随机2障</span>
+      </button>
+
+      {obstacleCount > 0 && (
+        <button
+          onClick={onClearObstacles}
+          className="px-2 py-1 rounded-full text-[11px] inline-flex items-center gap-1 font-mono-num transition-colors cursor-pointer"
+          style={{ backgroundColor: 'var(--danger-soft)', color: 'var(--danger)' }}
+          title="清除全部动态障碍"
+        >
+          <Trash2 className="w-3 h-3" />
+          <span>{obstacleCount}</span>
+        </button>
+      )}
+    </div>
+  );
+};
+
+export default TopHudPill;

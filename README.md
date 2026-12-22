@@ -1,507 +1,173 @@
-# 物流小车路径规划可视化系统 · 2027工创赛智能+
+# GC-2027 自主物流底盘 · 路径规划、物理仿真与遥测 HUD 工作台
 
-> **PC 端路径规划与可视化系统** — 基于 Canvas 的实时地图渲染 + A* 路径规划算法 + 串口通信，用于 2027 年中国大学生工程实践与创新能力大赛「智能+」命题物流小车赛项。
+> **2027 年中国大学生工程实践与创新能力大赛「智能+」命题物流小车上位机工作台（v2.0）**  
+> 集 **9 节点拓扑 Floyd-Warshall + 48×48 膨胀栅格 A\*** 双规划引擎、**1:1 对齐 STM32H7 固件物理轨迹与原地 S 曲线转身仿真**、**300×300mm 旋转 OBB 精确碰撞校验**、**一键导出固件 `chassis_preset_route.h`** 与 **本机 USB / 局域网 WebSocket 远程串口桥联调** 于一体的现代工程工作台。
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-blue)](https://www.typescriptlang.org/)
-[![React](https://img.shields.io/badge/React-19-61dafb)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178c6)](https://www.typescriptlang.org/)
+[![React](https://img.shields.io/badge/React-18-61dafb)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-6-646cff)](https://vitejs.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-3-38bdf8)](https://tailwindcss.com/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](CONTRIBUTING.md)
+[![PWA Ready](https://img.shields.io/badge/PWA-Installable-ffd01f)](#快速启动与打开方式)
+[![License: MIT](https://img.shields.io/badge/License-MIT-10b981)](LICENSE)
 
 ---
 
-## 🖼️ 界面预览
+## 核心特性
 
-### 整体效果
-
-![整体效果](docs/images/screenshot.png)
-
-> 深色主题完整界面：控制面板（左）+ Canvas 地图（中）+ 串口/协议面板（右）+ 浮动日志/视频面板（下）
-
-### 功能标注总览
-
-![功能标注总览](docs/images/feature-overview.png)
-
-> 三大区域标注：控制面板（路径规划 / 障碍物 / 比赛步骤）、地图区域（48×48 格栅 / 彩色分段路径 / 实时小车）、右面板（串口连接 / 协议监控 / 实时位姿）
+| 模块 | 能力说明 |
+| :--- | :--- |
+| **Endfield × SpaceX × Apple 胶囊 HUD** | 深邃碳黑遥测主舞台 + 终末地工业战术黄 `#ffd01f` + Apple 顺滑磨砂浮岛 + 精密图纸浅色模式，内置树莓派省电去模糊渲染开关 |
+| **浮岛交互画布 & 实时姿态罗盘** | 左侧竖排图标工具坞、顶部速度档位与图层胶囊、右下角 SVG 航空姿态罗盘 HUD、选中轨迹流动光粒脉冲、300×300mm 车体四轮麦轮转速矢量箭头 |
+| **1:1 对齐 STM32H7 实车运动算法** | 统一物理右手世界坐标系（`2.40×2.40m`，左下 `(0,0)`，`+X` 右，`+Y` 上，`+Yaw` CCW）；支持二阶贝塞尔圆角、2cm 弧长重采样、加减速分离（`0.88 / 0.72 m/s²`）、**窄安全窗中心定点原地 C1 S 曲线转身（分支 A）** 与 **宽区连续边走边转（分支 B）** |
+| **交互式物理波形剖析条** | 高分屏纯 SVG 同步叠加线速度 `V(t)`、角速度 `\|ω(t)\|` 与分支 A 原地转身区间，拖动波形任意位置即可实时 Seek |
+| **双模式串口联调（含局域网远程连车）** | 支持 **本机 USB (Web Serial API)** 与 **远程 WS 串口桥 (`/ws/serial`)** 一键切换；局域网内任意电脑/平板打开树莓派或主机 IP 即可免 HTTPS 直连小车串口，支持多端同时围观 10Hz `TELEMETRY` 与最高优先级 `EMERGENCY_STOP` |
+| **固件字节级导出 & 工程配置** | 一键导出可直接覆盖固件 `Task/Chassis_Motion/chassis_preset_route.h` 的 C99 头文件，以及可导入/导出的 `route_config.json`；导出/下发前自动执行 300×300mm 旋转 SAT 碰撞净空校验 |
+| **命令面板与全屏比赛监控模式** | `Ctrl+K` 全站模糊命令面板 + 专业快捷键；一键进入**全屏比赛监控 HUD 模式（`F`）**，大号呈现电压、任务码、计分与实时轨迹 |
 
 ---
 
-## 🗺️ 地图功能详解
+## 快速启动与打开方式
 
-![地图区域功能标注](docs/images/feature-map.png)
+> 前置要求：**Node.js >= 18**（建议 20 / 24 LTS），浏览器推荐 **Edge / Chrome / Chromium**。
 
-> 地图区域标注说明：48×48 格栅、启停区 / 加工台 / 暂存区 / 原料区 / 二维码区位置、8 段彩色分段路径、实时小车位姿渲染（麦轮 + 车头方向）
-
----
-
-## ✨ 功能一览
-
-| 功能 | 说明 |
-|------|------|
-| 🗺️ **48×48 格栅地图** | Canvas 高精度绘制，支持缩放与 HiDPI |
-| 🚗 **实时小车渲染** | 麦轮、车头方向、转速显示、坐标标注 |
-| 🧭 **A\* 路径规划** | 单段 / 8 段比赛流程规划，支持膨胀安全半径 |
-| 🎨 **分段彩色路径** | 8 段赛程用不同颜色区分，激活段高亮 |
-| 🟦 **启停区高亮** | 选中启停区时地图区域高亮，车体位置精确对齐 |
-| 🧱 **动态障碍物** | 可增删障碍物，自动验证所有关键路段可达性 |
-| 🔌 **串口通信** | Web Serial API，实时上报位置与状态 |
-| 🌓 **深色/浅色主题** | 一键切换 + 跟随系统 |
-| 📊 **性能监控** | 实时 FPS、平均帧率、最低帧率 |
-| 📋 **协议日志面板** | 可拖拽浮动日志面板，实时查看通信数据 |
-| 🎥 **视频预览** | 可选视频面板，支持摄像头画面叠加 |
-
----
-
-## 🚀 快速开始
-
-### 在线体验
+### 方式 1：独立应用窗口一键启动（推荐日常使用）
 
 ```bash
-# 克隆项目
 git clone https://github.com/FahuWWWWWWW/Logistics-Cart-Path-Planning-Visualization-System.git
-
-# 进入目录
 cd Logistics-Cart-Path-Planning-Visualization-System
-
-# 安装依赖
 npm install
-
-# 启动开发服务器
-npm run dev
+npm run app
 ```
 
-访问 `http://localhost:3000`（默认端口）。
+- 若尚无 `dist/` 构建产物，会自动执行 `npm run build`；
+- 自动启动本地全栈服务与 WebSocket 串口桥（默认端口 `8899`，占用自动递增），并调用本机 **Edge / Chrome / Chromium** 以无地址栏的 `--app` 原生独立窗口打开；
+- 终端会同步打印**本机地址**与**局域网 IP 地址**（如 `http://192.168.x.x:8899`），同局域网内其他电脑/平板直接用浏览器访问该地址即可自动启用远程 WS 串口桥。
 
-### 生产构建
+### 方式 2：Windows 桌面一键图标（无黑框）
+
+在 `path-planning` 目录下右键或于 PowerShell 运行一次：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\install-win-shortcut.ps1
+```
+
+将在桌面生成 **「GC-2027 物流底盘工作台」** 快捷方式，双击即可静默拉起服务并以独立应用窗口打开。
+
+### 方式 3：安装为浏览器 PWA 桌面应用
+
+运行 `npm start` 后在 Chrome / Edge 中打开 `http://localhost:8899`，点击地址栏右侧或工作台顶栏的 **「安装应用」** 按钮，即可固定到 Windows 任务栏 / 开始菜单，支持离线打开。
+
+### 方式 4：开发调试模式（热重载 + 串口桥联动）
 
 ```bash
-# 构建生产版本
-npm run build
-
-# 预览构建结果
-npm run preview
+# 同时启动 Vite 热重载前端 (3000) 与 WS 串口桥 (8899)
+npm run dev:full
 ```
 
-### 离线使用（Windows）
-
-项目提供多种离线启动方式，放在 `tools/` 目录：
-
-| 文件 | 说明 | 使用场景 |
-|------|------|----------|
-| `tools/一键启动.vbs` | 静默启动，无界面 | **推荐日常使用** |
-| `tools/启动器.hta` | 图形化启动器，可查看状态 | 需要查看日志时 |
-| `tools/启动.bat` | 命令行启动 | 调试排查 |
-
-**使用步骤**：
-
-1. 双击 `tools/一键启动.vbs`
-2. 等待几秒，浏览器自动打开
-3. 使用完毕，双击 `tools/停止.vbs` 关闭服务器
-
-> 💡 **提示**：首次使用需要运行 `npm run build` 生成 `dist/` 目录。
+浏览器打开 `http://localhost:3000`（`/api` 与 `/ws` 已自动代理至 `127.0.0.1:8899`）。
 
 ---
 
-## 🍓 树莓派部署
+## 树莓派部署与开机常驻服务
 
-项目支持在树莓派上运行，详细文档见 [`docs/README-RaspberryPi.md`](docs/README-RaspberryPi.md)。
-
-### 快速部署
+树莓派上推荐使用自带的 `systemd --user` 常驻服务：开机自动在后台提供 Web 工作台与 `/ws/serial` 串口桥，既可在树莓派屏幕上以 Chromium `--app` 打开，也方便你用笔记本电脑通过局域网直连插在树莓派上的 STM32H7。
 
 ```bash
-# 1. 克隆项目
-git clone https://github.com/FahuWWWWWWW/Logistics-Cart-Path-Planning-Visualization-System.git
-cd Logistics-Cart-Path-Planning-Visualization-System
-
-# 2. 赋予脚本执行权限
+cd path-planning
 chmod +x scripts/*.sh
 
-# 3. 一键部署（自动安装依赖、构建、启动）
+# 一键完成依赖安装 + 前端构建 + systemd --user 开机自启 + 桌面快捷方式写入
 ./scripts/deploy-rpi.sh
 ```
 
-### 日常使用
+常用运维命令：
 
 ```bash
-# 快速启动
-./scripts/start-rpi.sh
-
-# 停止服务器
-./scripts/stop-rpi.sh
+./scripts/start-rpi.sh                         # 打开树莓派本机独立窗口（若服务未启会自动拉起）
+./scripts/stop-rpi.sh                          # 停止服务
+./scripts/deploy-rpi.sh status                 # 查看健康状态与串口桥驱动
+journalctl --user -u gc-path-workbench -f      # 查看实时运行日志
 ```
 
-### 串口权限配置
-
-```bash
-# 将当前用户加入 dialout 组（串口访问权限）
-sudo usermod -a -G dialout $USER
-
-# 重启后生效
-sudo reboot
-```
-
-> ⚠️ **注意**：Web Serial API 只能在 `localhost` 下使用，远程访问时无法使用串口（浏览器安全限制）。
+> **树莓派串口权限**：若提示无权限访问 `/dev/ttyACM0` / `/dev/ttyUSB0`，执行 `sudo usermod -a -G dialout $USER && sudo reboot` 后即生效。  
+> **低配省电提示**：在树莓派上若想进一步降低 GPU 占用，可在顶部胶囊「图层 → 树莓派省电渲染」或 `Ctrl+K` 中一键开启省电模式（关闭毛玻璃模糊与轨迹光粒动画）。
 
 ---
 
-## 🏟️ 场地规格（2027 工创赛标准）
+## 快捷键与效率操作
 
-| 元素 | 实际尺寸 | 网格尺寸 | 位置描述 |
-|------|---------|---------|----------|
-| 比赛场地 | 2400×2400mm | 48×48 格 | 每格 50×50mm |
-| 智能小车 | 300×300mm | 6×6 格 | 安全膨胀半径 150mm（3 格） |
-| 启停区 ×2 | 300×300mm | 6×6 格 | 右上角 (44,3)、右下角 (44,44) |
-| 加工台 ×4 | 450×450mm | 9×9 格 | 四角分布（中央留十字通道） |
-| 二维码区 | 400×1400mm | 8×28 格 | 右侧纵向区域（车体可驶入） |
-| 原料区 | 400×200mm | 6×2 格 | 顶部中央（含 φ300mm 转盘） |
-| 暂存区 | 200×1000mm | 3×12 格 | 左侧垂直居中 |
-| 粗加工区 | 600×200mm | 12×3 格 | 底部中央 |
-| 障碍物 | φ50×100mm | 1 格 | 通道中央候选位置 |
-
----
-
-## 🏁 比赛流程（8 段路径）
-
-```
-启停区 ─→ 二维码区 ─→ 原料区 ─→ 粗加工区 ─→ 暂存区
-  ↑                                                │
-  └────────────────────────────────────────────────┘
-                    重复第 2 轮
-```
-
-| 步骤 | 路径 | 动作 |
-|------|------|------|
-| ① | 启停区→二维码区 | 读取任务码 |
-| ② | 二维码区→原料区 | 抓取第一批物料 |
-| ③ | 原料区→粗加工区 | 运送第一批物料 |
-| ④ | 粗加工区→暂存区 | 转运第一批物料 |
-| ⑤ | 暂存区→原料区 | 抓取第二批物料 |
-| ⑥ | 原料区→粗加工区 | 运送第二批物料 |
-| ⑦ | 粗加工区→暂存区 | 码垛第二批物料 |
-| ⑧ | 暂存区→启停区 | 完成任务返回 |
+| 快捷键 | 功能 |
+| :--- | :--- |
+| `Ctrl + K` / `Cmd + K` | 打开全局快速命令面板（模糊搜索一切操作与分段） |
+| `Space` | 播放 / 暂停物理轨迹仿真 |
+| `1` ~ `5` | 切换画布工具：拖拽拐点 / 封锁走廊 / 放障碍 / 擦除 / 单点直达 |
+| `R` | 按当前引擎重算全部 8 段路径 |
+| `F` | 切换全屏比赛监控 HUD 模式（`Esc` 退出） |
+| `L` | 展开 / 折叠底部串口原始日志抽屉 |
+| `[` / `]` | 切换上一赛程段 / 下一赛程段 |
+| `Shift` + 拖拽拐点 | 吸附到 `50mm` 格点；双击线段插点；右键拐点删点 |
 
 ---
 
-## 🧠 技术架构
+## 场地坐标与实车动力学参数（与下位机 1:1 对齐）
 
-### 前端栈
+- **世界坐标系**：`2.40m × 2.40m`（`48×48` 格，`50mm/格`），原点 `(0, 0)` 在左下角，`+X` 向右，`+Y` 向上，`+Yaw` 逆时针；
+- **发车位姿**：
+  - 启停区 1（右上）：`(2.200m, 2.250m, -90°)`
+  - 启停区 2（右下）：`(2.200m, 0.200m, +90°)`
+- **高速竞赛档默认参数**（支持顶栏快捷切换 `稳健 0.55 / 爽快 0.72 / 高速 0.85 m/s`）：
+  - 最大巡航线速度：`0.85 m/s`；拐角贝塞尔圆角半径：`0.150 m`
+  - 切向加速 / 减速分离：`0.88 m/s²` / `0.72 m/s²`；向心加速度上限：`0.68 m/s²`
+  - 宽区边走边转角速度上限：`2.30 rad/s`；窄窗中心原地 C1 S 曲线转身峰值：`2.65 rad/s`
+  - 车体包络：`300 × 300mm`；安全旋转最小净空：`218mm`（`0.218m`）
 
-- **React 19** + **TypeScript 5.7**
-- **Vite 6** 构建工具
-- **Canvas 2D API** 地图渲染
-- **Tailwind CSS 3** 界面样式
-- **Web Serial API** 串口通信
+---
 
-### 路径规划（`src/utils/astar.ts`）
+## 项目目录结构
 
-- **A\* 算法**：曼哈顿距离启发式，支持对角线穿墙检测
-- **网格膨胀**：小车 300×300mm 映射为 3 格安全半径
-- **三级鲁棒回退**：直接规划 → 调整终点 → 调整起点+终点
-- **螺旋搜索**：`findNearestPassableCell()` 找最近可达点
-- **障碍物验证**：自动验证所有关键路径点之间的可达性
-
-### 项目结构
-
-```
-Logistics-Cart-Path-Planning-Visualization-System/
-├── src/                          # 源代码
-│   ├── App.tsx                   # 主应用（状态管理 + 逻辑编排）
-│   ├── components/               # React 组件
-│   │   ├── GridMap.tsx          # Canvas 网格地图引擎
-│   │   ├── ControlPanel.tsx     # 控制面板（起点选择、路径规划、比赛步骤）
-│   │   ├── SerialPanel.tsx      # 串口通信面板
-│   │   ├── ProtocolPanel.tsx    # 协议收发面板
-│   │   ├── LogPanel.tsx         # 运行日志面板
-│   │   ├── FloatingPanel.tsx    # 可拖拽浮动面板容器
-│   │   ├── FloatingLogPanel.tsx # 浮动日志面板
-│   │   ├── VideoPanel.tsx       # 视频预览面板
-│   │   └── FPSMonitor.tsx      # 性能监控浮窗
-│   ├── utils/                   # 工具函数
-│   │   ├── astar.ts            # A* 算法 + 膨胀 + 鲁棒规划
-│   │   ├── serial.ts           # Web Serial API 封装
-│   │   └── taskCode.ts        # 任务码解析与评分
-│   ├── types/                   # TypeScript 类型定义
-│   │   └── index.ts
-│   └── index.css               # 全局样式 + 微交互动画
-├── public/                       # 静态资源
-├── docs/                        # 文档
-│   ├── learning/               # 学习文档（适合 0 基础）
-│   │   ├── 01-前端开发零基础入门.md
-│   │   ├── 02-React+TypeScript实战指南.md
-│   │   ├── 03-串口通信与Web Serial API入门.md
-│   │   ├── 04-路径规划算法(AStar)入门.md
-│   │   ├── 05-Canvas API详解与地图绘制实战.md
-│   │   ├── 06-Tailwind CSS快速入门.md
-│   │   └── 07-Git版本控制入门.md
-│   └── README-RaspberryPi.md  # 树莓派部署文档
-├── tools/                       # Windows 启动工具
-│   ├── 一键启动.vbs            # 静默启动脚本
-│   ├── 启动器.hta              # 图形化启动器
-│   ├── 启动.bat                # 命令行启动
-│   ├── 停止.vbs                # 停止脚本
-│   └── README.md               # 使用说明
-├── scripts/                     # 部署脚本
-│   ├── deploy-rpi.sh           # 树莓派部署脚本
-│   ├── start-rpi.sh            # 启动脚本
-│   └── stop-rpi.sh            # 停止脚本
-├── server.cjs                   # Node.js 静态文件服务器
-├── dist/                       # 构建输出（git ignored）
-├── README.md                    # 项目说明
-├── LICENSE                      # MIT 许可证
-├── package.json                 # 项目配置
-├── tsconfig.json                # TypeScript 配置
-├── vite.config.ts               # Vite 配置
-└── tailwind.config.js           # Tailwind 配置
+```text
+path-planning/
+├── server/                        # 现代跨平台统一服务与远程串口桥
+│   ├── index.mjs                  # 静态托管 + PWA + REST API + --app 窗口拉起
+│   ├── serialBridge.mjs           # /ws/serial 串口桥（serialport + Linux 原生 stty 双驱动）
+│   └── dev.mjs                    # 开发态并发拉起 Vite 与串口桥
+├── public/                        # PWA 资产（icon.svg / manifest.webmanifest / sw.js）
+├── scripts/                       # 跨平台自动化部署与快捷方式脚本
+│   ├── deploy-rpi.sh              # 树莓派一键构建与服务安装
+│   ├── install-rpi-service.sh     # systemd --user 开机常驻 + .desktop 图标生成
+│   ├── start-rpi.sh / stop-rpi.sh # 树莓派启停脚本
+│   └── install-win-shortcut.ps1   # Windows 无黑框桌面快捷方式生成器
+├── src/
+│   ├── core/                      # 纯物理与算法内核（与 STM32H7 1:1 对齐）
+│   │   ├── constants.ts           # 场地几何、FW_CFG 参数、9节点拓扑与默认 8 段模板
+│   │   ├── coords.ts              # 唯一坐标投影边界（世界米制 ↔ Canvas）
+│   │   ├── topology.ts            # 9 节点 Floyd-Warshall + 36 状态转弯惩罚最短路
+│   │   ├── astar.ts               # 48×48 膨胀栅格 A* + 任意角度 LOS 抽稀
+│   │   ├── trajectory.ts          # 贝塞尔圆角、2cm 重采样、分支 A/B 局部旋转与麦轮逆解
+│   │   ├── collision.ts           # 300×300mm 旋转 OBB SAT 精确净空扫描
+│   │   ├── exporter.ts            # route_config.json 与 chassis_preset_route.h 生成器
+│   │   └── serialProtocol.ts      # 双模式串口客户端（Web Serial + WS Bridge）
+│   ├── hooks/                     # 状态编排（路线规划 / 物理回放 / 串口会话 / 主题 / 计分）
+│   ├── components/
+│   │   ├── canvas/                # FieldCanvas、fieldRenderer、浮岛工具、罗盘 HUD、物理波形条
+│   │   ├── layout/                # TopBar、BottomLogDrawer
+│   │   ├── workbench/             # 可调宽 RightWorkbench、SegmentList/Editor、SerialTelemetryTab、FieldExportTab
+│   │   └── modals/                # CommandPalette (Ctrl+K)、TaskScore、Protocol、CollisionConfirm
+│   └── types/                     # 路线与 STM32H7 协议类型定义
+└── docs/                          # 学习文档与协议规范
 ```
 
 ---
 
-## 🔌 串口通信协议
+## USB-CDC JSON 通信协议速览
 
-上位机与下位机之间通过 **JSON 文本协议** 通信，每帧以 `\n` 结尾。
+与下位机 `Task/T5_Comm/json_protocol_dispatch.c` & `T0_VMS.c` 严格一致，行分隔（`\n` 结尾，单行 `< 2048B`）：
 
-### 通用帧格式
-
-```json
-{"ver":"1.0.0","type":"FRAME_TYPE","seq":1,"ts":1000,"data":{...}}
-```
-
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `ver` | string | 协议版本号，当前为 `1.0.0` |
-| `type` | string | 帧类型（见下方帧类型表） |
-| `seq` | number | 帧序号，每发送一帧递增 |
-| `ts` | number | 发送时时间戳（ms） |
-| `data` | object | 帧数据负载，各帧类型不同 |
-
-### 上位机 → 下位机（发送帧）
-
-| 帧类型 `type` | 说明 | `data` 关键字段 |
-|---------------|------|----------------|
-| `START` | 启动指令 | `parking`: 1\|2，`task_mode`: auto/manual |
-| `SET_TARGET` | 设置目标坐标 | `x`, `y`，可选 `zone` |
-| `SET_PATH` | 下发规划路径 | `path`: 坐标数组，`step_index`，`step_name` |
-| `REQ_PATH` | 请求下位机规划 | `start`，`end`，`obstacles` |
-| `SET_OBSTACLES` | 设置障碍物 | `obs`: 坐标数组，`count`，`diameter_mm` |
-| `REQ_STATUS` | 请求状态上报 | （无附加数据） |
-| `EMERGENCY_STOP` | 紧急停止 | （无附加数据） |
-| `SET_SPEED` | 设置速度 | `speed`(mm/s)，`turn_speed`(°/s) |
-| `HEARTBEAT` | 心跳包（1s 周期） | （无附加数据） |
-| `QR_READ` | 指令读取二维码 | `parking_zone`: 1\|2 |
-| `GRAB` | 抓取物料 | `material_id`，`color`，`from_zone` |
-| `PLACE` | 放置物料 | `material_id`，`color`，`to_zone`，`slot`，`is_stack` |
-| `SET_PARKING` | 设置启停区 | `parking`: 1\|2，`x`，`y` |
-| `RESET` | 复位指令 | （无附加数据） |
-| `SET_TASK` | 设置任务参数 | `task_id`，`colors`[]，`order`[] |
-
-**示例：设置目标坐标**
-```json
-{"ver":"1.0.0","type":"SET_TARGET","seq":2,"ts":2000,"data":{"x":44,"y":24,"zone":"qrcode"}}
-```
-
-**示例：启动指令**
-```json
-{"ver":"1.0.0","type":"START","seq":1,"ts":1000,"data":{"parking":1,"task_mode":"auto"}}
-```
-
-**示例：紧急停止**
-```json
-{"ver":"1.0.0","type":"EMERGENCY_STOP","seq":7,"ts":7000,"data":{}}
-```
-
-### 下位机 → 上位机（接收帧）
-
-| 帧类型 `type` | 说明 | `data` 关键字段 |
-|---------------|------|----------------|
-| `STATUS` | 状态上报（200ms 周期） | `x`, `y`, `angle`, `speed`, `status`, `step`, `uptime` |
-| `OBSTACLE` | 障碍物检测上报 | `obs`[]，`source`，`confidence` |
-| `PATH_RESULT` | 下位机规划结果 | `path`[]，`length_mm`，`node_count`，`time_cost` |
-| `QR_TASK` | 二维码任务内容 | `task_id`，`colors`[]，`batch1_order`[]，`batch2_order`[] |
-| `TASK_CODE` | 任务码原始内容 | `raw`: 如 `"156+123+516+231"`，`source` |
-| `GRABBED` | 抓取成功上报（新版） | `batch`，`material_idx`，`color_id`，`success` |
-| `PLACED` | 放置成功上报（新版） | `batch`，`ring_level`，`ring_score`，`color_id`，`success` |
-| `GRAB_RESULT` | 抓取结果（旧版兼容） | `success`，`material_id`，`color`，`confidence` |
-| `PLACE_RESULT` | 放置结果（旧版兼容） | `success`，`zone`，`slot`，`score` |
-| `ACK` | 通用应答 | `req_seq`，`req_type`，`result`: ok/fail |
-| `HEARTBEAT_ACK` | 心跳应答 | （无附加数据） |
-| `ERROR` | 错误上报 | `code`，`msg`，`detail` |
-| `ARRIVED` | 到达目标通知 | `x`，`y`，`zone`，`step` |
-| `BATTERY` | 电池状态 | `voltage`，`percentage`，`is_charging` |
-| `SENSOR_DATA` | 传感器原始数据 | `lidar`[]，`ir_front`，`ir_left`，`ir_right` |
-
-**示例：状态上报**
-```json
-{"ver":"1.0.0","type":"STATUS","seq":1,"ts":1000,"data":{"x":24.5,"y":15.0,"angle":90,"speed":500,"status":"moving","step":2,"uptime":5000}}
-```
-
-**示例：错误上报**
-```json
-{"ver":"1.0.0","type":"ERROR","seq":9,"ts":9000,"data":{"code":101,"msg":"路径规划失败","detail":"目标不可达"}}
-```
-
-> 📋 **完整协议定义**见源代码 [`src/types/index.ts`](src/types/index.ts) 中的 `PROTOCOL_DESC` 常量，包含每个帧类型的字段说明和示例。
+- **TX（上位机 → 下位机）**：`SET_PATH`（米制 `waypoints: [{x, y, theta?}]`、`corner_radius`、`max_speed`）、`SET_TARGET`、`START({parking: 1|2})`、`REQ_STATUS`、`RESET`、`HEARTBEAT`（1Hz）、`EMERGENCY_STOP`（最高优先级插队）
+- **RX（下位机 → 上位机）**：`TELEMETRY`（10Hz `vol / match_phase / picked / placed / odom_x / odom_y / yaw`）、`ACK`、`ARRIVED`（自动驱动整圈串行状态机续发下一段）、`STATUS`、`TASK_CODE / QR_RESULT`、`GRABBED`、`PLACED`
 
 ---
 
-## 🖥️ 界面布局
+## 开源协议
 
-```
-┌─────────────┬──────────────────┬──────────────┐
-│  控制面板    │    地图区域      │  串口/协议   │
-│  ─────────  │  ─────────────  │  ──────────  │
-│ · 启停区选择 │  Canvas 渲染    │ · 串口连接   │
-│ · 路径规划   │  48×48 格栅     │ · 协议收发   │
-│ · 障碍物设置 │  彩色分段路径   │ · 协议详情   │
-│ · 比赛步骤   │  实时小车动画   │              │
-│ · 统计数据   │                 │              │
-├─────────────┴──────────────────┴──────────────┤
-│             可拖拽浮动面板                      │
-│  日志面板  ·  视频面板                          │
-└───────────────────────────────────────────────┘
-```
-
-三列独立滚动，左右面板可折叠，日志和视频支持浮动拖拽。
-
-### 控制面板功能标注
-
-![控制面板功能标注](docs/images/feature-control.png)
-
-> 控制面板功能详解：启停区选择、A* 路径规划（含安全膨胀）、障碍物设置、比赛步骤控制、统计数据、主题切换
-
----
-
-## 📚 学习资源（0 基础入门）
-
-本项目提供完整的学习文档，适合 **0 基础小白** 从零开始学习前端开发。
-
-👉 **[前往 `docs/learning/` 目录阅读所有学习文档](docs/learning/)**
-
-### 学习路径
-
-**第一阶段：基础入门**
-
-1. [前端开发零基础入门](docs/learning/01-前端开发零基础入门.md) — HTML/CSS/JavaScript 基础
-2. [Tailwind CSS 快速入门](docs/learning/06-Tailwind%20CSS快速入门.md) — 样式开发
-3. [Git 版本控制入门](docs/learning/07-Git版本控制入门.md) — 代码管理
-
-**第二阶段：框架实战**
-
-4. [React+TypeScript 实战指南](docs/learning/02-React+TypeScript实战指南.md) — React 和 TypeScript
-5. [Canvas API 详解与地图绘制实战](docs/learning/05-Canvas%20API详解与地图绘制实战.md) — 地图绘制核心
-
-**第三阶段：高级主题**
-
-6. [串口通信与 Web Serial API 入门](docs/learning/03-串口通信与Web%20Serial%20API入门.md) — 硬件交互
-7. [路径规划算法(AStar)入门](docs/learning/04-路径规划算法(AStar)入门.md) — 算法原理
-
----
-
-## 🛠️ 开发指南
-
-### 环境要求
-
-- Node.js ≥ 18
-- npm ≥ 9
-
-### 开发命令
-
-```bash
-# 安装依赖
-npm install
-
-# 启动开发服务器（热更新）
-npm run dev
-
-# 类型检查
-npx tsc --noEmit
-
-# 构建生产版本
-npm run build
-
-# 预览构建结果
-npm run preview
-```
-
-### 代码规范
-
-- 使用 TypeScript 进行类型检查
-- 提交信息遵循 [Conventional Commits](https://www.conventionalcommits.org/) 规范：
-  - `feat:` 新功能
-  - `fix:` 修复 bug
-  - `docs:` 文档修改
-  - `style:` 代码格式（不影响功能）
-  - `refactor:` 重构
-  - `test:` 测试相关
-
----
-
-## 🤝 贡献指南
-
-欢迎贡献！请阅读 [贡献指南](CONTRIBUTING.md) 了解详情。
-
-### 贡献步骤
-
-1. Fork 本项目
-2. 创建功能分支 (`git checkout -b feature/AmazingFeature`)
-3. 提交更改 (`git commit -m 'feat: 添加 AmazingFeature'`)
-4. 推送到分支 (`git push origin feature/AmazingFeature`)
-5. 创建 Pull Request
-
----
-
-## 🐛 问题排查
-
-### 常见问题
-
-**Q: `npm install` 失败**
-- 检查 Node.js 版本是否 ≥ 18
-- 尝试清除缓存：`npm cache clean --force`
-
-**Q: 启动后页面空白**
-- 检查 `dist/` 目录是否存在
-- 运行 `npm run build` 重新构建
-
-**Q: 串口无法连接**
-- 确认浏览器支持 Web Serial API（Chrome/Edge 89+）
-- 确认小车通过串口正确连接
-- 检查用户是否有权限访问串口（Linux/macOS）
-
-**Q: 树莓派上无法启动**
-- 确认已安装 Chromium 浏览器
-- 检查脚本是否有执行权限（`chmod +x scripts/*.sh`）
-- 查看日志：`cat server.log`
-
----
-
-## 📝 更新日志
-
-详见 [CHANGELOG.md](CHANGELOG.md)。
-
----
-
-## 📄 许可证
-
-MIT © 2026 FahuWWWWWWW
-
----
-
-## 🙏 致谢
-
-- [React](https://react.dev/) — UI 框架
-- [Vite](https://vitejs.dev/) — 构建工具
-- [Tailwind CSS](https://tailwindcss.com/) — 样式框架
-- [Canvas API](https://developer.mozilla.org/zh-CN/docs/Web/API/Canvas_API) — 地图渲染
-
----
-
-## 📧 联系方式
-
-- GitHub Issues: [提交问题](https://github.com/FahuWWWWWWW/Logistics-Cart-Path-Planning-Visualization-System/issues)
-- Email: fahu.041216@gmail.com
-
----
-
-<p align="center">
-  ⭐ 如果这个项目对你有帮助，请给它一个 Star！
-</p>
+本项目基于 [MIT License](LICENSE) 开源。

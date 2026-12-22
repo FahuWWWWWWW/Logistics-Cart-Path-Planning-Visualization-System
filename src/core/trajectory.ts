@@ -1,0 +1,703 @@
+import {
+  BuiltSegmentTrajectory,
+  DynamicObstacle,
+  RouteSegmentConfig,
+  TrajectoryPivotInfo,
+  TrajectorySample,
+  WorldWaypoint,
+} from '../types';
+import { FIELD_SIZE_M, FW_CFG, WORLD_ZONES } from './constants';
+import { clamp, degToRad, dist2d, radToDeg, wrapRad } from './coords';
+
+const OBSTACLE_ZONES = WORLD_ZONES.filter((z) => z.isObstacle);
+
+/** 点到轴对齐矩形 AABB 的欧氏距离 (m) — 对齐 chassis_path_planner.c:dist_point_to_aabb */
+function distPointToAabb(
+  x: number,
+  y: number,
+  b: { xMin: number; xMax: number; yMin: number; yMax: number }
+): number {
+  let dx = 0;
+  if (x < b.xMin) dx = b.xMin - x;
+  else if (x > b.xMax) dx = x - b.xMax;
+
+  let dy = 0;
+  if (y < b.yMin) dy = b.yMin - y;
+  else if (y > b.yMax) dy = y - b.yMax;
+
+  return Math.hypot(dx, dy);
+}
+
+/**
+ * 1:1 复现固件 chassis_path_planner.c -> ChassisPath_IsSafeRotationPoint()
+ * 判定 (xM, yM) 距场地四壁 + 4 加工台 + 3 功能区 (+ 动态圆柱障碍) 最小欧氏净空 >= 218mm
+ */
+export function isSafeRotationPoint(
+  xM: number,
+  yM: number,
+  obstacles: DynamicObstacle[] = []
+): boolean {
+  const wallMin = Math.min(xM, FIELD_SIZE_M - xM, yM, FIELD_SIZE_M - yM);
+  if (wallMin < FW_CFG.ROT_SAFE_CLEARANCE_M) {
+    return false;
+  }
+
+  for (let i = 0; i < OBSTACLE_ZONES.length; i++) {
+    if (distPointToAabb(xM, yM, OBSTACLE_ZONES[i]) < FW_CFG.ROT_SAFE_CLEARANCE_M) {
+      return false;
+    }
+  }
+
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
+    const r = (obs.diameterM || 0.05) * 0.5;
+    if (dist2d(xM, yM, obs.x, obs.y) - r < FW_CFG.ROT_SAFE_CLEARANCE_M) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * 麦轮逆运动学（世界系速度 -> 车体系速度 -> 四轮理论 RPM）
+ * 严格对齐 chassis_motion_cfg.h：L=0.108, W=0.115, R=0.050, K_XX=0.992, K_YY=0.958
+ */
+export function computeMecanumWheelRpm(
+  vxWorld: number,
+  vyWorld: number,
+  omegaRad: number,
+  yawRad: number
+): [number, number, number, number] {
+  const c = Math.cos(yawRad);
+  const s = Math.sin(yawRad);
+  // 世界系 -> 车体系旋转投影（对齐 chassis_pure_pursuit.c:430-433）
+  const vxBody = (vxWorld * c + vyWorld * s) / FW_CFG.K_XX;
+  const vyBody = (-vxWorld * s + vyWorld * c) / FW_CFG.K_YY;
+  const wz = (omegaRad * FW_CFG.L_PLUS_W_M) / FW_CFG.K_WW;
+
+  const vFL = vxBody - vyBody - wz;
+  const vFR = vxBody + vyBody + wz;
+  const vRL = vxBody + vyBody - wz;
+  const vRR = vxBody - vyBody + wz;
+
+  const factor = 60 / (2 * Math.PI * FW_CFG.WHEEL_RADIUS_M);
+  return [
+    Math.round(vFL * factor),
+    Math.round(vFR * factor),
+    Math.round(vRL * factor),
+    Math.round(vRR * factor),
+  ];
+}
+
+/**
+ * 1:1 复现 chassis_path_planner.c:38-89 的共线点与重合点抽稀
+ */
+function simplifyWaypoints(
+  input: WorldWaypoint[],
+  cap: number = FW_CFG.MAX_INPUT_WPS
+): WorldWaypoint[] {
+  if (input.length === 0 || cap === 0) return [];
+  const out: WorldWaypoint[] = [{ ...input[0] }];
+
+  for (let i = 1; i < input.length; i++) {
+    const prev = out[out.length - 1];
+    const cur = input[i];
+    const d = dist2d(prev.x, prev.y, cur.x, cur.y);
+    if (d < 0.005 && i < input.length - 1) {
+      continue;
+    }
+
+    if (out.length >= 2) {
+      const p0 = out[out.length - 2];
+      const p1 = out[out.length - 1];
+      const p2 = cur;
+
+      const v1x = p1.x - p0.x;
+      const v1y = p1.y - p0.y;
+      const v2x = p2.x - p1.x;
+      const v2y = p2.y - p1.y;
+      const l1 = Math.hypot(v1x, v1y);
+      const l2 = Math.hypot(v2x, v2y);
+
+      if (l1 > 1e-4 && l2 > 1e-4) {
+        const crossNorm = Math.abs((v1x * v2y - v1y * v2x) / (l1 * l2));
+        const dotNorm = (v1x * v2x + v1y * v2y) / (l1 * l2);
+        const yawKeepsPt = p1.hasYaw && Math.abs(wrapRad(p1.yawRad - p0.yawRad)) > 0.08;
+        if (crossNorm < 0.01 && dotNorm > 0.99 && !yawKeepsPt) {
+          out[out.length - 1] = { ...p2 };
+          continue;
+        }
+      }
+    }
+
+    if (out.length < cap) {
+      out.push({ ...cur });
+    } else {
+      out[cap - 1] = { ...cur };
+    }
+  }
+  return out;
+}
+
+interface YawKeyframe {
+  sampleIdx: number;
+  yawRad: number;
+}
+
+/** 计算定点原地 C1 S 曲线转身在尾段 (u >= 0.88 && 残余误差 <= 4°) 提前出区的精确进度 u_exit */
+function solvePivotBlendExitU(absDeltaYawRad: number): number {
+  const absDeg = radToDeg(absDeltaYawRad);
+  if (absDeg <= FW_CFG.PIVOT_EARLY_BLEND_ERR_DEG) {
+    return FW_CFG.PIVOT_EARLY_BLEND_U;
+  }
+  // 步进 0.005 精确求取满足 u >= 0.88 且 (1 - (3u^2 - 2u^3)) * absDeg <= 4.0° 的最小 u
+  for (let u = FW_CFG.PIVOT_EARLY_BLEND_U; u <= 1.0 + 1e-6; u += 0.005) {
+    const cu = Math.min(1, u);
+    const smoothU = cu * cu * (3 - 2 * cu);
+    if ((1 - smoothU) * absDeg <= FW_CFG.PIVOT_EARLY_BLEND_ERR_DEG) {
+      return cu;
+    }
+  }
+  return 1.0;
+}
+
+/**
+ * 1:1 复现固件 chassis_path_planner.c -> ChassisPath_Build() 与 chassis_pure_pursuit.c 阶段 A0
+ * 支持：
+ * - 分支 A：窄安全窗 (< 0.45m) 且大转角 (>= 110°) -> 中心定点纯原地时间域 C1 S 曲线转身（停顿 20ms + T_rot + 尾段提前衔接）
+ * - 分支 B：宽安全区或中小转角 -> 弧长域 C1 S 曲线 (3r^2 - 2r^3) 连续边走边转不停车 + 2.30 rad/s 耦合限速
+ * - 加减速分离：前向加速 0.88 m/s² / 后向减速 0.72 m/s²
+ */
+export function buildSegmentTrajectory(
+  segment: RouteSegmentConfig,
+  startYawDeg: number,
+  obstacles: DynamicObstacle[] = []
+): BuiltSegmentTrajectory {
+  const startYawRad = wrapRad(degToRad(startYawDeg));
+  const goalYawRad = wrapRad(degToRad(segment.goalYawDeg));
+  const cornerRadiusM =
+    segment.cornerRadiusM > 0 ? segment.cornerRadiusM : FW_CFG.DEFAULT_RADIUS_M;
+  const maxVelMps =
+    segment.maxVelMps > 0 ? segment.maxVelMps : FW_CFG.DEFAULT_VMAX_MPS;
+
+  const rawWps: WorldWaypoint[] = segment.waypoints.map((pt, idx) => ({
+    x: pt.x,
+    y: pt.y,
+    yawRad: idx === 0 ? startYawRad : idx === segment.waypoints.length - 1 ? goalYawRad : startYawRad,
+    hasYaw: idx === 0 || idx === segment.waypoints.length - 1,
+  }));
+
+  if (rawWps.length < 2) {
+    return {
+      segmentId: segment.id,
+      samples: [],
+      totalLengthM: 0,
+      travelTimeS: 0,
+      totalTimeS: segment.dwellMs / 1000,
+      maxVelocityMps: 0,
+      maxCurvature: 0,
+      pureRotation: false,
+      pivot: null,
+      valid: false,
+      truncatedWaypoints: false,
+    };
+  }
+
+  const truncatedWaypoints = rawWps.length > FW_CFG.MAX_INPUT_WPS;
+  const clamped = rawWps.slice(0, FW_CFG.MAX_INPUT_WPS);
+  const simp = simplifyWaypoints(clamped, FW_CFG.MAX_INPUT_WPS);
+
+  if (simp.length < 2) {
+    return {
+      segmentId: segment.id,
+      samples: [],
+      totalLengthM: 0,
+      travelTimeS: 0,
+      totalTimeS: segment.dwellMs / 1000,
+      maxVelocityMps: 0,
+      maxCurvature: 0,
+      pureRotation: false,
+      pivot: null,
+      valid: false,
+      truncatedWaypoints,
+    };
+  }
+
+  // 检查原地纯转向任务（总弦长 < 1.5cm）
+  let totalChord = 0;
+  for (let i = 1; i < simp.length; i++) {
+    totalChord += dist2d(simp[i - 1].x, simp[i - 1].y, simp[i].x, simp[i].y);
+  }
+
+  if (totalChord < FW_CFG.PURE_ROT_CHORD_M) {
+    const goalPt = simp[simp.length - 1];
+    const safeRot = isSafeRotationPoint(goalPt.x, goalPt.y, obstacles);
+    const signedDyaw = wrapRad(goalYawRad - startYawRad);
+    const dyaw = Math.abs(signedDyaw);
+    const estRotTime = Math.max((1.5 * dyaw) / FW_CFG.PIVOT_MAX_YAW_RATE_RADPS, FW_CFG.PIVOT_MIN_ROT_TIME_S);
+    const steps = Math.max(4, Math.ceil(estRotTime / 0.02));
+    const samples: TrajectorySample[] = [];
+
+    for (let k = 0; k <= steps; k++) {
+      const u = k / steps;
+      const smoothU = u * u * (3 - 2 * u);
+      const dsmoothDu = 6 * u * (1 - u);
+      const yaw = wrapRad(startYawRad + smoothU * signedDyaw);
+      const omega = u < 1 ? (dsmoothDu / estRotTime) * signedDyaw : 0;
+      const isRot = k < steps && dyaw > 1e-4;
+      samples.push({
+        x: goalPt.x,
+        y: goalPt.y,
+        yawRad: yaw,
+        s: 0,
+        t: u * estRotTime,
+        vRef: 0,
+        curvature: 0,
+        vxWorld: 0,
+        vyWorld: 0,
+        omegaRad: isRot ? omega : 0,
+        safeRot,
+        isRotating: isRot,
+        wheelRpm: isRot ? computeMecanumWheelRpm(0, 0, omega, yaw) : [0, 0, 0, 0],
+      });
+    }
+
+    return {
+      segmentId: segment.id,
+      samples,
+      totalLengthM: 0,
+      travelTimeS: estRotTime,
+      totalTimeS: estRotTime + segment.dwellMs / 1000,
+      maxVelocityMps: 0,
+      maxCurvature: 0,
+      pureRotation: true,
+      pivot: null,
+      valid: true,
+      truncatedWaypoints,
+    };
+  }
+
+  // 生成分段直线 + 拐角二次贝塞尔圆角采样点，并同步标记 safeRot 与显式 hasYaw 关键帧
+  interface RawPt {
+    x: number;
+    y: number;
+    s: number;
+    safeRot: boolean;
+  }
+  const pts: RawPt[] = [];
+  const kfs: YawKeyframe[] = [];
+
+  const appendSample = (x: number, y: number): boolean => {
+    if (pts.length >= FW_CFG.MAX_SAMPLES) return false;
+    let s = 0;
+    if (pts.length > 0) {
+      const prev = pts[pts.length - 1];
+      const ds = dist2d(prev.x, prev.y, x, y);
+      if (ds < 1e-4) return true;
+      s = prev.s + ds;
+    }
+    pts.push({
+      x,
+      y,
+      s,
+      safeRot: isSafeRotationPoint(x, y, obstacles),
+    });
+    return true;
+  };
+
+  const sampleLine = (x0: number, y0: number, x1: number, y1: number) => {
+    const len = dist2d(x0, y0, x1, y1);
+    if (len < 1e-4) return;
+    const steps = Math.max(1, Math.ceil(len / FW_CFG.SAMPLE_STEP_M));
+    for (let k = 1; k <= steps; k++) {
+      const t = k / steps;
+      if (!appendSample(x0 + t * (x1 - x0), y0 + t * (y1 - y0))) break;
+    }
+  };
+
+  const sampleQuadBezier = (
+    ax: number, ay: number,
+    px: number, py: number,
+    bx: number, by: number
+  ) => {
+    const approxLen =
+      0.5 * (dist2d(ax, ay, px, py) + dist2d(px, py, bx, by) + dist2d(ax, ay, bx, by));
+    if (approxLen < 1e-4) return;
+    const steps = Math.max(4, Math.ceil(approxLen / FW_CFG.SAMPLE_STEP_M));
+    for (let k = 1; k <= steps; k++) {
+      const t = k / steps;
+      const mt = 1 - t;
+      const x = mt * mt * ax + 2 * mt * t * px + t * t * bx;
+      const y = mt * mt * ay + 2 * mt * t * py + t * t * by;
+      if (!appendSample(x, y)) break;
+    }
+  };
+
+  appendSample(simp[0].x, simp[0].y);
+  kfs.push({ sampleIdx: 0, yawRad: wrapRad(startYawRad) });
+
+  let curX = simp[0].x;
+  let curY = simp[0].y;
+
+  for (let i = 1; i < simp.length - 1; i++) {
+    const px = simp[i].x;
+    const py = simp[i].y;
+    const nx = simp[i + 1].x;
+    const ny = simp[i + 1].y;
+
+    const lIn = dist2d(curX, curY, px, py);
+    const lOut = dist2d(px, py, nx, ny);
+    if (lIn < 1e-4 || lOut < 1e-4) continue;
+
+    let dTrim = cornerRadiusM;
+    if (dTrim > 0.40 * lIn) dTrim = 0.40 * lIn;
+    if (dTrim > 0.40 * lOut) dTrim = 0.40 * lOut;
+
+    const uxIn = (px - curX) / lIn;
+    const uyIn = (py - curY) / lIn;
+    const uxOut = (nx - px) / lOut;
+    const uyOut = (ny - py) / lOut;
+
+    const ax = px - dTrim * uxIn;
+    const ay = py - dTrim * uyIn;
+    const bx = px + dTrim * uxOut;
+    const by = py + dTrim * uyOut;
+
+    sampleLine(curX, curY, ax, ay);
+    const bezStartIdx = pts.length > 0 ? pts.length - 1 : 0;
+    sampleQuadBezier(ax, ay, px, py, bx, by);
+    const bezEndIdx = pts.length > 0 ? pts.length - 1 : 0;
+
+    if (simp[i].hasYaw && kfs.length < FW_CFG.MAX_INPUT_WPS - 1) {
+      const midIdx = Math.floor((bezStartIdx + bezEndIdx) / 2);
+      if (midIdx > kfs[kfs.length - 1].sampleIdx) {
+        kfs.push({ sampleIdx: midIdx, yawRad: wrapRad(simp[i].yawRad) });
+      }
+    }
+
+    curX = bx;
+    curY = by;
+  }
+
+  const goal = simp[simp.length - 1];
+  sampleLine(curX, curY, goal.x, goal.y);
+  if (pts.length > 0) {
+    const last = pts[pts.length - 1];
+    if (dist2d(last.x, last.y, goal.x, goal.y) > 1e-3) {
+      appendSample(goal.x, goal.y);
+    }
+  }
+
+  const n = pts.length;
+  if (n < 2) {
+    return {
+      segmentId: segment.id,
+      samples: [],
+      totalLengthM: 0,
+      travelTimeS: 0,
+      totalTimeS: segment.dwellMs / 1000,
+      maxVelocityMps: 0,
+      maxCurvature: 0,
+      pureRotation: false,
+      pivot: null,
+      valid: false,
+      truncatedWaypoints,
+    };
+  }
+
+  kfs.push({ sampleIdx: n - 1, yawRad: wrapRad(goalYawRad) });
+
+  const totalLen = pts[n - 1].s;
+  const yawArr = new Float64Array(n);
+  const kappaArr = new Float64Array(n);
+  const vRefArr = new Float64Array(n);
+
+  let pivotIdx = -1;
+  let pivotStartYawRad = 0;
+  let pivotDeltaYawRad = 0;
+
+  // ==================== 1. 两分支航向规划（1:1 对齐 chassis_path_planner.c:236-312） ====================
+  yawArr[0] = wrapRad(kfs[0].yawRad);
+  for (let segIdx = 0; segIdx + 1 < kfs.length; segIdx++) {
+    const idxA = Math.min(kfs[segIdx].sampleIdx, n - 1);
+    const idxB = Math.min(kfs[segIdx + 1].sampleIdx, n - 1);
+    if (idxB <= idxA) continue;
+
+    const yawA = wrapRad(kfs[segIdx].yawRad);
+    const yawB = wrapRad(kfs[segIdx + 1].yawRad);
+    const dyaw = wrapRad(yawB - yawA);
+
+    if (Math.abs(dyaw) < 0.0087) {
+      for (let i = idxA; i <= idxB; i++) {
+        yawArr[i] = yawA;
+      }
+      continue;
+    }
+
+    // 寻找子区间内「单块最长连续安全旋转区」[bestA .. bestB]
+    let bestA = idxA;
+    let bestB = idxA;
+    let bestLen = 0;
+    let curA = idxA;
+    let inRun = false;
+
+    for (let i = idxA; i <= idxB; i++) {
+      if (pts[i].safeRot) {
+        if (!inRun) {
+          curA = i;
+          inRun = true;
+        }
+        const runLen = pts[i].s - pts[curA].s;
+        if (runLen > bestLen) {
+          bestLen = runLen;
+          bestA = curA;
+          bestB = i;
+        }
+      } else {
+        inRun = false;
+      }
+    }
+
+    if (bestLen > 1e-3) {
+      // 分支 A：窄安全窗 (< 0.45m) 且大转角 (>= 110° / 1.92 rad) -> 中心定点纯原地 S 曲线转身
+      if (
+        pivotIdx === -1 &&
+        Math.abs(dyaw) >= FW_CFG.PIVOT_MIN_DYAW_RAD &&
+        bestLen < FW_CFG.PIVOT_WINDOW_MAX_LEN_M
+      ) {
+        const mid = Math.floor((bestA + bestB) / 2);
+        pivotIdx = mid;
+        pivotStartYawRad = yawA;
+        pivotDeltaYawRad = dyaw;
+        for (let i = idxA; i <= idxB; i++) {
+          yawArr[i] = i < mid ? yawA : yawB;
+        }
+      } else {
+        // 分支 B：宽安全区或中小转角 -> 弧长域 C1 S 曲线 (3r^2 - 2r^3) 连续边走边转不停车
+        for (let i = idxA; i <= idxB; i++) {
+          if (i <= bestA) {
+            yawArr[i] = yawA;
+          } else if (i >= bestB) {
+            yawArr[i] = yawB;
+          } else {
+            const r = clamp((pts[i].s - pts[bestA].s) / bestLen, 0, 1);
+            const smoothR = r * r * (3 - 2 * r);
+            yawArr[i] = wrapRad(yawA + smoothR * dyaw);
+          }
+        }
+      }
+    } else {
+      // 特例：整段均无宽阔安全区，沿途锁死起始朝向，仅终点精对齐
+      for (let i = idxA; i < idxB; i++) {
+        yawArr[i] = yawA;
+      }
+      yawArr[idxB] = yawB;
+    }
+  }
+
+  // ==================== 2. 曲率限速 + 旋转角速度耦合限速（1:1 对齐 chassis_path_planner.c:314-365） ====================
+  for (let i = 0; i < n; i++) {
+    let kappa = 0;
+    if (i > 0 && i + 1 < n) {
+      const x0 = pts[i - 1].x, y0 = pts[i - 1].y;
+      const x1 = pts[i].x,     y1 = pts[i].y;
+      const x2 = pts[i + 1].x, y2 = pts[i + 1].y;
+      const d1 = dist2d(x0, y0, x1, y1);
+      const d2 = dist2d(x1, y1, x2, y2);
+      const d3 = dist2d(x0, y0, x2, y2);
+      const denom = d1 * d2 * d3;
+      if (denom > 1e-7) {
+        const area2 = Math.abs((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0));
+        kappa = (2 * area2) / denom;
+      }
+    }
+    kappaArr[i] = kappa;
+
+    // 定点原地转身点：速度置 0，交由前后向加减速扫描自然生成平滑双梯形速度曲线
+    if (i === pivotIdx) {
+      vRefArr[i] = 0;
+      continue;
+    }
+
+    let vCap = kappa > 1e-3 ? Math.sqrt(FW_CFG.MAX_LAT_ACCEL_MPS2 / kappa) : maxVelMps;
+
+    // 旋转角速度耦合限速（跳过定点转身处的航向阶跃边）
+    let maxDpsiDs = 0;
+    if (i > 0 && i !== pivotIdx && i - 1 !== pivotIdx) {
+      const ds = pts[i].s - pts[i - 1].s;
+      if (ds > 1e-4) {
+        const rate = Math.abs(wrapRad(yawArr[i] - yawArr[i - 1])) / ds;
+        if (rate > maxDpsiDs) maxDpsiDs = rate;
+      }
+    }
+    if (i + 1 < n && i !== pivotIdx && i + 1 !== pivotIdx) {
+      const ds = pts[i + 1].s - pts[i].s;
+      if (ds > 1e-4) {
+        const rate = Math.abs(wrapRad(yawArr[i + 1] - yawArr[i])) / ds;
+        if (rate > maxDpsiDs) maxDpsiDs = rate;
+      }
+    }
+    if (maxDpsiDs > 1e-3) {
+      const vYaw = FW_CFG.MAX_YAW_RATE_RADPS / maxDpsiDs;
+      if (vYaw < vCap) vCap = vYaw;
+    }
+
+    vRefArr[i] = clamp(vCap, FW_CFG.MIN_V_MPS, maxVelMps);
+  }
+
+  // ==================== 3. 前向加速扫描（MAX_ACCEL = 0.88 m/s²） ====================
+  vRefArr[0] = Math.min(vRefArr[0], FW_CFG.MIN_V_MPS * 1.5);
+  for (let i = 1; i < n; i++) {
+    const ds = Math.max(0, pts[i].s - pts[i - 1].s);
+    const vPrev = vRefArr[i - 1];
+    const vAcc = Math.sqrt(vPrev * vPrev + 2 * FW_CFG.MAX_ACCEL_MPS2 * ds);
+    if (vRefArr[i] > vAcc) vRefArr[i] = vAcc;
+  }
+
+  // ==================== 4. 后向减速扫描（独立减速度 MAX_DECEL = 0.72 m/s²） ====================
+  vRefArr[n - 1] = 0;
+  for (let i = n - 2; i >= 0; i--) {
+    const ds = Math.max(0, pts[i + 1].s - pts[i].s);
+    const vNext = vRefArr[i + 1];
+    const vDec = Math.sqrt(vNext * vNext + 2 * FW_CFG.MAX_DECEL_MPS2 * ds);
+    if (vRefArr[i] > vDec) vRefArr[i] = vDec;
+  }
+
+  // ==================== 5. 物理时间积分（含分支 A 定点原地转身时长） ====================
+  let pivotInfo: TrajectoryPivotInfo | null = null;
+  let pivotExtraTimeS = 0;
+  if (pivotIdx >= 0 && pivotIdx < n) {
+    const absDyaw = Math.abs(pivotDeltaYawRad);
+    const nominalRotTimeS = Math.max(
+      (1.5 * absDyaw) / FW_CFG.PIVOT_MAX_YAW_RATE_RADPS,
+      FW_CFG.PIVOT_MIN_ROT_TIME_S
+    );
+    const blendExitU = solvePivotBlendExitU(absDyaw);
+    const pauseTimeS = FW_CFG.PIVOT_PAUSE_S;
+    const effectiveTimeS = pauseTimeS + blendExitU * nominalRotTimeS;
+    pivotExtraTimeS = effectiveTimeS;
+    pivotInfo = {
+      sampleIdx: pivotIdx,
+      x: pts[pivotIdx].x,
+      y: pts[pivotIdx].y,
+      startYawRad: pivotStartYawRad,
+      deltaYawRad: pivotDeltaYawRad,
+      endYawRad: wrapRad(pivotStartYawRad + pivotDeltaYawRad),
+      pauseTimeS,
+      nominalRotTimeS,
+      blendExitU,
+      effectiveTimeS,
+      enterTimeS: 0,
+      exitTimeS: 0,
+    };
+  }
+
+  const tArr = new Float64Array(n);
+  tArr[0] = 0;
+  for (let i = 1; i < n; i++) {
+    const ds = Math.max(0, pts[i].s - pts[i - 1].s);
+    const vAvg = Math.max(0.5 * (vRefArr[i - 1] + vRefArr[i]), FW_CFG.MIN_V_MPS * 0.5);
+    tArr[i] = tArr[i - 1] + ds / vAvg;
+    if (pivotInfo && i === pivotIdx) {
+      pivotInfo.enterTimeS = tArr[i];
+      pivotInfo.exitTimeS = tArr[i] + pivotExtraTimeS;
+      // 离开 pivot_idx 后的采样点时间叠加原地转身实际耗时
+      tArr[i] = pivotInfo.exitTimeS;
+    }
+  }
+
+  const samples: TrajectorySample[] = [];
+  let maxVel = 0;
+  let maxKappa = 0;
+
+  for (let i = 0; i < n; i++) {
+    const v = vRefArr[i];
+    const kappa = kappaArr[i];
+    if (v > maxVel) maxVel = v;
+    if (kappa > maxKappa) maxKappa = kappa;
+
+    const prevIdx = Math.max(0, i - 1);
+    const nextIdx = Math.min(n - 1, i + 1);
+    const tx = pts[nextIdx].x - pts[prevIdx].x;
+    const ty = pts[nextIdx].y - pts[prevIdx].y;
+    const tLen = Math.hypot(tx, ty);
+    const vxWorld = tLen > 1e-6 ? v * (tx / tLen) : 0;
+    const vyWorld = tLen > 1e-6 ? v * (ty / tLen) : 0;
+
+    // 跳过定点转身处的航向阶跃边（分支 A 由 Pivot Marker + 原地转身阶段处理，不混入边走边转弧）
+    const prevIsPivotStep = i === pivotIdx;
+    const nextIsPivotStep = i + 1 === pivotIdx;
+
+    const dYawPrev = i > 0 && !prevIsPivotStep ? wrapRad(yawArr[i] - yawArr[i - 1]) : 0;
+    const dYawNext = i + 1 < n && !nextIsPivotStep ? wrapRad(yawArr[i + 1] - yawArr[i]) : 0;
+    const hasPrevRot = Math.abs(dYawPrev) > 1e-4;
+    const hasNextRot = Math.abs(dYawNext) > 1e-4;
+    const isRotating = hasPrevRot || hasNextRot;
+
+    let omegaRad = 0;
+    if (isRotating && i < n - 1 && i !== pivotIdx) {
+      if (hasPrevRot && hasNextRot) {
+        const dt = tArr[i + 1] - tArr[i - 1];
+        if (dt > 1e-4) omegaRad = wrapRad(yawArr[i + 1] - yawArr[i - 1]) / dt;
+      } else if (hasNextRot) {
+        const dt = tArr[i + 1] - tArr[i];
+        if (dt > 1e-4) omegaRad = dYawNext / dt;
+      } else if (hasPrevRot) {
+        const dt = tArr[i] - tArr[i - 1];
+        if (dt > 1e-4) omegaRad = dYawPrev / dt;
+      }
+    }
+
+    samples.push({
+      x: pts[i].x,
+      y: pts[i].y,
+      yawRad: yawArr[i],
+      s: pts[i].s,
+      t: tArr[i],
+      vRef: v,
+      curvature: kappa,
+      vxWorld,
+      vyWorld,
+      omegaRad,
+      safeRot: pts[i].safeRot,
+      isRotating,
+      wheelRpm:
+        i === n - 1 || i === pivotIdx
+          ? [0, 0, 0, 0]
+          : computeMecanumWheelRpm(vxWorld, vyWorld, omegaRad, yawArr[i]),
+    });
+  }
+
+  const travelTimeS = tArr[n - 1];
+  return {
+    segmentId: segment.id,
+    samples,
+    totalLengthM: totalLen,
+    travelTimeS,
+    totalTimeS: travelTimeS + segment.dwellMs / 1000,
+    maxVelocityMps: maxVel,
+    maxCurvature: maxKappa,
+    pureRotation: false,
+    pivot: pivotInfo,
+    valid: true,
+    truncatedWaypoints,
+  };
+}
+
+/** 速度映射热力色（低速琥珀/红 -> 中速青 -> 高速翠绿） */
+export function velocityToColor(v: number, vMax: number): string {
+  const ratio = clamp(vMax > 1e-3 ? v / vMax : 0, 0, 1);
+  if (ratio < 0.5) {
+    const t = ratio / 0.5;
+    const r = Math.round(245 + (6 - 245) * t);
+    const g = Math.round(158 + (182 - 158) * t);
+    const b = Math.round(11 + (212 - 11) * t);
+    return `rgb(${r},${g},${b})`;
+  }
+  const t = (ratio - 0.5) / 0.5;
+  const r = Math.round(6 + (34 - 6) * t);
+  const g = Math.round(182 + (197 - 182) * t);
+  const b = Math.round(212 + (94 - 212) * t);
+  return `rgb(${r},${g},${b})`;
+}

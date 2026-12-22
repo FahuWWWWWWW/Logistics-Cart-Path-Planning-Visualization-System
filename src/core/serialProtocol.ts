@@ -1,0 +1,635 @@
+import {
+  BridgeMeta,
+  BridgePortInfo,
+  LogEntry,
+  PROTOCOL_VERSION,
+  ProtocolFrame,
+  SerialConfig,
+  SerialTransportMode,
+  TxFrameType,
+  WorldPoint,
+} from '../types';
+import { FW_CFG } from './constants';
+import { degToRad } from './coords';
+
+/**
+ * STM32H7 USB-CDC 串口协议管理器（双传输模式：Web Serial 本机直连 + WebSocket 远程串口桥）
+ * 严格对齐 firmware/gcLogisticCar_h7/Task/T5_Comm/json_protocol_dispatch.c
+ */
+export class H7SerialClient {
+  // Web Serial 状态
+  private port: any = null;
+  private reader: any = null;
+  private writer: any = null;
+  private isReading = false;
+
+  // WebSocket 串口桥状态
+  private ws: WebSocket | null = null;
+  private wsBridgeConnected = false;
+  private activeMode: SerialTransportMode | null = null;
+  private reqCounter = 0;
+  private pendingReqs = new Map<
+    number,
+    { resolve: (msg: any) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }
+  >();
+
+  private seqCounter = 0;
+  private logIdCounter = 0;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+
+  private writeQueue: Array<{
+    data: Uint8Array;
+    resolve: () => void;
+    reject: (err: unknown) => void;
+  }> = [];
+  private isWriting = false;
+
+  private onFrameCb: ((frame: ProtocolFrame) => void) | null = null;
+  private onLogCb: ((entry: LogEntry) => void) | null = null;
+  private onConnCb: ((connected: boolean) => void) | null = null;
+  private onBridgeMetaCb: ((meta: BridgeMeta) => void) | null = null;
+
+  static isWebSerialSupported(): boolean {
+    return typeof navigator !== 'undefined' && 'serial' in navigator;
+  }
+
+  static isSupported(): boolean {
+    return H7SerialClient.isWebSerialSupported();
+  }
+
+  static getDefaultBridgeUrl(): string {
+    if (typeof window === 'undefined') return 'ws://localhost:8899/ws/serial';
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}/ws/serial`;
+  }
+
+  static bridgeHttpOrigin(wsUrl: string): string {
+    try {
+      const u = new URL(wsUrl);
+      const httpProto = u.protocol === 'wss:' ? 'https:' : 'http:';
+      return `${httpProto}//${u.host}`;
+    } catch {
+      return typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8899';
+    }
+  }
+
+  static shouldPreferBridge(): boolean {
+    if (typeof window === 'undefined') return false;
+    // 局域网非 localhost 访问或浏览器无 Web Serial 时优先启用远程 WS 桥接
+    const host = window.location.hostname;
+    const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+    return !H7SerialClient.isWebSerialSupported() || !isLocal;
+  }
+
+  getActiveMode(): SerialTransportMode | null {
+    return this.activeMode;
+  }
+
+  isConnected(): boolean {
+    if (this.activeMode === 'webserial') {
+      return this.port !== null && this.isReading;
+    }
+    if (this.activeMode === 'ws-bridge') {
+      return this.ws !== null && this.ws.readyState === WebSocket.OPEN && this.wsBridgeConnected;
+    }
+    return false;
+  }
+
+  /** 通过 REST 接口查询远程串口桥的可用串口列表 */
+  static async fetchBridgePorts(wsUrl: string): Promise<{
+    ports: BridgePortInfo[];
+    driver: string;
+    open: boolean;
+    port: string | null;
+    clients: number;
+  }> {
+    const origin = H7SerialClient.bridgeHttpOrigin(wsUrl);
+    const [portsRes, statusRes] = await Promise.all([
+      fetch(`${origin}/api/serial/ports`, { cache: 'no-store' }),
+      fetch(`${origin}/api/serial/status`, { cache: 'no-store' }).catch(() => null),
+    ]);
+    if (!portsRes.ok) {
+      throw new Error(`串口桥接口 HTTP ${portsRes.status}`);
+    }
+    const portsJson = await portsRes.json();
+    const statusJson = statusRes && statusRes.ok ? await statusRes.json() : null;
+    return {
+      ports: Array.isArray(portsJson.ports) ? portsJson.ports : [],
+      driver: String(portsJson.driver ?? statusJson?.driver ?? 'unknown'),
+      open: Boolean(statusJson?.open),
+      port: statusJson?.port ?? null,
+      clients: Number(statusJson?.clients ?? 0),
+    };
+  }
+
+  /** 模式 1：本机 Web Serial 直连 */
+  async connect(config: SerialConfig): Promise<void> {
+    if (!H7SerialClient.isWebSerialSupported()) {
+      throw new Error('当前环境不支持 Web Serial API，请切换至「远程桥接 (WS Bridge)」或使用本地 Chrome / Edge');
+    }
+    if (this.activeMode !== null) {
+      await this.disconnect();
+      await new Promise((r) => setTimeout(r, 150));
+    }
+
+    try {
+      this.port = await (navigator as any).serial.requestPort();
+      await this.port.open({
+        baudRate: config.baudRate,
+        dataBits: config.dataBits,
+        stopBits: config.stopBits,
+        parity: config.parity,
+      });
+
+      this.writer = this.port.writable?.getWriter() ?? null;
+      this.reader = this.port.readable?.getReader() ?? null;
+      this.activeMode = 'webserial';
+      this.seqCounter = 0;
+      this.startReading();
+      this.startHeartbeat();
+      this.onConnCb?.(true);
+      this.emitLog(
+        'SYS',
+        `[本机 USB] 已连接 (${config.baudRate} ${config.dataBits}${config.parity[0].toUpperCase()}${config.stopBits})`,
+        'CONNECTED'
+      );
+    } catch (err) {
+      await this.disconnect();
+      throw err;
+    }
+  }
+
+  /** 模式 2：WebSocket 远程串口桥连接（支持新建打开或围观已打开的远程串口） */
+  async connectBridge(
+    wsUrl: string,
+    portPath: string,
+    config: SerialConfig,
+    options?: { attachIfOpen?: boolean }
+  ): Promise<void> {
+    if (this.activeMode !== null) {
+      await this.disconnect(false);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+
+    const ws = await new Promise<WebSocket>((resolve, reject) => {
+      const sock = new WebSocket(wsUrl);
+      const timer = setTimeout(() => {
+        try { sock.close(); } catch { /* ignore */ }
+        reject(new Error(`连接串口桥超时: ${wsUrl}`));
+      }, 5000);
+
+      sock.onopen = () => {
+        clearTimeout(timer);
+        resolve(sock);
+      };
+      sock.onerror = () => {
+        clearTimeout(timer);
+        reject(new Error(`无法连接到串口桥 ${wsUrl}，请确认服务端已运行`));
+      };
+    });
+
+    this.ws = ws;
+    this.activeMode = 'ws-bridge';
+    this.seqCounter = 0;
+
+    // 绑定收包处理
+    let welcomeMeta: any = null;
+    const welcomePromise = new Promise<any>((resolve) => {
+      const fallback = setTimeout(() => resolve(null), 1200);
+      const origOnMsg = (ev: MessageEvent) => {
+        this.handleBridgeMessage(ev.data, (w) => {
+          clearTimeout(fallback);
+          welcomeMeta = w;
+          resolve(w);
+        });
+      };
+      ws.onmessage = origOnMsg;
+    });
+
+    ws.onclose = () => {
+      if (this.ws === ws) {
+        this.clearPendingBridgeReqs('WebSocket 串口桥连接已断开');
+        this.ws = null;
+        this.wsBridgeConnected = false;
+        this.activeMode = null;
+        this.stopHeartbeat();
+        this.onConnCb?.(false);
+        this.emitLog('SYS', '[远程桥接] WebSocket 连接已断开', 'WS_CLOSED');
+      }
+    };
+
+    await welcomePromise;
+
+    try {
+      const alreadyOpenSame =
+        options?.attachIfOpen &&
+        welcomeMeta?.open &&
+        (!portPath || portPath === '__attach__' || welcomeMeta.port === portPath);
+
+      if (!alreadyOpenSame) {
+        if (!portPath || portPath === '__attach__') {
+          throw new Error('请先选择远程主机上的串口设备');
+        }
+        await this.sendBridgeControl('open', { path: portPath, config });
+      }
+
+      this.wsBridgeConnected = true;
+      this.startHeartbeat();
+      this.onConnCb?.(true);
+      this.emitLog(
+        'SYS',
+        alreadyOpenSame
+          ? `[远程桥接] 已接入围观 ${welcomeMeta.port} (${welcomeMeta.driver})`
+          : `[远程桥接] 已打开 ${portPath} @ ${config.baudRate}`,
+        'WS_CONNECTED'
+      );
+    } catch (err) {
+      await this.disconnect(false);
+      throw err;
+    }
+  }
+
+  private sendBridgeControl(kind: string, payload: Record<string, unknown> = {}): Promise<any> {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error('WebSocket 串口桥未连接'));
+    }
+    const reqId = ++this.reqCounter;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingReqs.delete(reqId);
+        reject(new Error(`串口桥响应超时 (${kind})`));
+      }, 6000);
+      this.pendingReqs.set(reqId, { resolve, reject, timer });
+      this.ws!.send(JSON.stringify({ kind, reqId, ...payload }));
+    });
+  }
+
+  private clearPendingBridgeReqs(reason: string): void {
+    for (const [, p] of this.pendingReqs) {
+      clearTimeout(p.timer);
+      p.reject(new Error(reason));
+    }
+    this.pendingReqs.clear();
+  }
+
+  private handleBridgeMessage(raw: any, onWelcome?: (msg: any) => void): void {
+    let msg: any;
+    try {
+      msg = JSON.parse(String(raw));
+    } catch {
+      return;
+    }
+
+    if (msg.reqId !== undefined && this.pendingReqs.has(msg.reqId)) {
+      const pending = this.pendingReqs.get(msg.reqId)!;
+      this.pendingReqs.delete(msg.reqId);
+      clearTimeout(pending.timer);
+      if (msg.kind === 'error') {
+        pending.reject(new Error(String(msg.message || '桥接操作失败')));
+      } else {
+        pending.resolve(msg);
+      }
+    }
+
+    switch (msg.kind) {
+      case 'welcome':
+        this.onBridgeMetaCb?.({
+          driver: String(msg.driver ?? 'unknown'),
+          remoteOpen: Boolean(msg.open),
+          remotePort: msg.port ?? null,
+          clients: Number(msg.clients ?? 1),
+        });
+        onWelcome?.(msg);
+        break;
+
+      case 'status':
+        this.onBridgeMetaCb?.({
+          driver: String(msg.driver ?? 'unknown'),
+          remoteOpen: Boolean(msg.open),
+          remotePort: msg.port ?? null,
+          clients: Number(msg.clients ?? 1),
+        });
+        if (!msg.open && this.wsBridgeConnected) {
+          this.wsBridgeConnected = false;
+          this.stopHeartbeat();
+          this.onConnCb?.(false);
+          this.emitLog('SYS', `[远程桥接] ${msg.reason || '远程串口已关闭'}`, 'REMOTE_CLOSED');
+        }
+        break;
+
+      case 'clients':
+        this.onBridgeMetaCb?.({
+          driver: '',
+          remoteOpen: this.wsBridgeConnected,
+          remotePort: null,
+          clients: Number(msg.count ?? 1),
+        });
+        break;
+
+      case 'rx':
+        if (typeof msg.line === 'string' && msg.line.trim()) {
+          this.handleIncomingLine(msg.line.trim());
+        }
+        break;
+
+      case 'tx_echo':
+        if (typeof msg.line === 'string' && msg.line.trim()) {
+          this.emitLog('TX', `[他端] ${msg.line.trim()}`, msg.line.trim(), 'ECHO');
+        }
+        break;
+
+      case 'error':
+        if (msg.reqId === undefined) {
+          this.emitLog('SYS', `[远程桥接错误] ${msg.message}`, String(msg.message));
+        }
+        break;
+    }
+  }
+
+  async disconnect(closeRemotePort = true): Promise<void> {
+    const prevMode = this.activeMode;
+    this.isReading = false;
+    this.stopHeartbeat();
+    this.writeQueue = [];
+
+    if (prevMode === 'ws-bridge') {
+      if (closeRemotePort && this.ws && this.ws.readyState === WebSocket.OPEN && this.wsBridgeConnected) {
+        try {
+          await this.sendBridgeControl('close');
+        } catch {
+          // ignore
+        }
+      }
+      this.clearPendingBridgeReqs('已主动断开');
+      if (this.ws) {
+        const sock = this.ws;
+        this.ws = null;
+        try { sock.close(); } catch { /* ignore */ }
+      }
+      this.wsBridgeConnected = false;
+      this.activeMode = null;
+      this.onConnCb?.(false);
+      this.emitLog('SYS', closeRemotePort ? '[远程桥接] 已断开并关闭远程串口' : '[远程桥接] 已退出围观（远程串口保持运行）', 'DISCONNECTED');
+      return;
+    }
+
+    if (this.reader) {
+      try { await this.reader.cancel(); } catch { /* ignore */ }
+      try { this.reader.releaseLock(); } catch { /* ignore */ }
+      this.reader = null;
+    }
+    if (this.writer) {
+      try { await this.writer.close(); } catch { /* ignore */ }
+      try { this.writer.releaseLock(); } catch { /* ignore */ }
+      this.writer = null;
+    }
+    if (this.port) {
+      try {
+        await new Promise((r) => setTimeout(r, 80));
+        await this.port.close();
+      } catch { /* ignore */ }
+      this.port = null;
+    }
+
+    this.activeMode = null;
+    this.onConnCb?.(false);
+    this.emitLog('SYS', '串口已断开', 'DISCONNECTED');
+  }
+
+  async sendRaw(line: string, priority = false): Promise<void> {
+    const payload = line.endsWith('\n') ? line : `${line}\n`;
+    const encoded = new TextEncoder().encode(payload);
+    if (encoded.byteLength >= FW_CFG.JSON_LINE_MAX_LEN) {
+      throw new Error(`单帧长度 ${encoded.byteLength}B 超出固件上限 ${FW_CFG.JSON_LINE_MAX_LEN}B`);
+    }
+
+    if (this.activeMode === 'ws-bridge') {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.wsBridgeConnected) {
+        throw new Error('远程串口桥未连接');
+      }
+      await this.sendBridgeControl('tx', { line: payload.trim(), priority });
+      return;
+    }
+
+    if (!this.writer) {
+      throw new Error('串口未连接');
+    }
+
+    return new Promise((resolve, reject) => {
+      const item = { data: encoded, resolve, reject };
+      if (priority) {
+        this.writeQueue.unshift(item);
+      } else {
+        this.writeQueue.push(item);
+      }
+      this.flushWriteQueue();
+    });
+  }
+
+  private async flushWriteQueue(): Promise<void> {
+    if (this.isWriting || this.writeQueue.length === 0) return;
+    this.isWriting = true;
+    while (this.writeQueue.length > 0) {
+      const item = this.writeQueue.shift()!;
+      try {
+        if (!this.writer) throw new Error('串口已断开');
+        await this.writer.write(item.data);
+        item.resolve();
+      } catch (e) {
+        item.reject(e);
+      }
+    }
+    this.isWriting = false;
+  }
+
+  async sendFrame(
+    type: TxFrameType,
+    data: Record<string, unknown>,
+    options?: { priority?: boolean; silent?: boolean }
+  ): Promise<number> {
+    const seq = ++this.seqCounter;
+    const frame: ProtocolFrame = {
+      ver: PROTOCOL_VERSION,
+      type,
+      seq,
+      ts: Date.now(),
+      data,
+    };
+    const raw = JSON.stringify(frame);
+    await this.sendRaw(raw, options?.priority);
+    if (!options?.silent) {
+      this.emitLog('TX', raw, raw, type);
+    }
+    return seq;
+  }
+
+  async sendMetricPath(params: {
+    waypoints: WorldPoint[];
+    goalYawDeg: number;
+    cornerRadiusM: number;
+    maxSpeedMps: number;
+    stepIndex: number;
+    stepName: string;
+    includeStart?: boolean;
+  }): Promise<number> {
+    const pts =
+      params.includeStart || params.waypoints.length <= 1
+        ? params.waypoints
+        : params.waypoints.slice(1);
+    if (pts.length === 0) {
+      throw new Error('路径航点为空');
+    }
+    if (pts.length > FW_CFG.MAX_INPUT_WPS - 1) {
+      throw new Error(`航点数 (${pts.length}) 超出固件上限 ${FW_CFG.MAX_INPUT_WPS - 1}`);
+    }
+
+    const goalTheta = Number(degToRad(params.goalYawDeg).toFixed(4));
+    const waypoints = pts.map((p, idx) => {
+      const base: { x: number; y: number; theta?: number } = {
+        x: Number(p.x.toFixed(3)),
+        y: Number(p.y.toFixed(3)),
+      };
+      if (idx === pts.length - 1) {
+        base.theta = goalTheta;
+      }
+      return base;
+    });
+
+    return this.sendFrame('SET_PATH', {
+      waypoints,
+      corner_radius: Number(params.cornerRadiusM.toFixed(3)),
+      max_speed: Number(params.maxSpeedMps.toFixed(3)),
+      step_index: params.stepIndex,
+      step_name: params.stepName,
+    });
+  }
+
+  async sendTargetPose(x: number, y: number, yawDeg?: number): Promise<number> {
+    const data: Record<string, number> = {
+      x: Number(x.toFixed(3)),
+      y: Number(y.toFixed(3)),
+    };
+    if (yawDeg !== undefined) {
+      data.theta = Number(degToRad(yawDeg).toFixed(4));
+    }
+    return this.sendFrame('SET_TARGET', data);
+  }
+
+  async sendEmergencyStop(): Promise<number> {
+    return this.sendFrame('EMERGENCY_STOP', {}, { priority: true });
+  }
+
+  async sendStart(parking: 1 | 2): Promise<number> {
+    return this.sendFrame('START', { parking, task_mode: 'auto' });
+  }
+
+  async sendReqStatus(): Promise<number> {
+    return this.sendFrame('REQ_STATUS', {});
+  }
+
+  async sendReset(): Promise<number> {
+    return this.sendFrame('RESET', {});
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    this.heartbeatTimer = setInterval(() => {
+      if (this.isConnected()) {
+        this.sendFrame('HEARTBEAT', {}, { silent: true }).catch(() => {});
+      }
+    }, 1000);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private async startReading(): Promise<void> {
+    if (!this.reader) return;
+    this.isReading = true;
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    try {
+      while (this.isReading && this.reader) {
+        const { value, done } = await this.reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          this.handleIncomingLine(trimmed);
+        }
+      }
+    } catch (err: any) {
+      if (this.isReading && err?.name !== 'InterruptedError') {
+        this.emitLog('SYS', `串口读取异常: ${err?.message ?? err}`, String(err));
+        this.isReading = false;
+        this.activeMode = null;
+        this.onConnCb?.(false);
+      }
+    } finally {
+      this.isReading = false;
+    }
+  }
+
+  private handleIncomingLine(line: string): void {
+    try {
+      const parsed = JSON.parse(line);
+      const frame: ProtocolFrame = {
+        ver: parsed.ver ?? PROTOCOL_VERSION,
+        type: String(parsed.type ?? 'RAW'),
+        seq: Number(parsed.seq ?? 0),
+        ts: Number(parsed.ts ?? Date.now()),
+        data: parsed.data ?? parsed,
+      };
+      this.emitLog('RX', line, line, frame.type);
+      this.onFrameCb?.(frame);
+    } catch {
+      this.emitLog('RX', line, line, 'RAW');
+    }
+  }
+
+  private emitLog(direction: 'RX' | 'TX' | 'SYS', summary: string, raw: string, frameType?: string): void {
+    if (!this.onLogCb) return;
+    const ts = new Date().toLocaleTimeString('zh-CN', {
+      hour12: false,
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    this.onLogCb({
+      id: ++this.logIdCounter,
+      timestamp: ts,
+      direction,
+      frameType,
+      summary: summary.length > 180 ? `${summary.slice(0, 180)}…` : summary,
+      raw,
+    });
+  }
+
+  onFrame(cb: (frame: ProtocolFrame) => void): () => void {
+    this.onFrameCb = cb;
+    return () => { this.onFrameCb = null; };
+  }
+
+  onLog(cb: (entry: LogEntry) => void): () => void {
+    this.onLogCb = cb;
+    return () => { this.onLogCb = null; };
+  }
+
+  onConnectionChange(cb: (connected: boolean) => void): () => void {
+    this.onConnCb = cb;
+    return () => { this.onConnCb = null; };
+  }
+
+  onBridgeMeta(cb: (meta: BridgeMeta) => void): () => void {
+    this.onBridgeMetaCb = cb;
+    return () => { this.onBridgeMetaCb = null; };
+  }
+}

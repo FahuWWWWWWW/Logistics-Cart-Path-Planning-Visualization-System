@@ -1,0 +1,550 @@
+import React, { useRef, useEffect, useState, useCallback } from 'react';
+import {
+  BuiltSegmentTrajectory,
+  CanvasLayerVisibility,
+  CanvasToolMode,
+  DynamicObstacle,
+  ParkingId,
+  PlannerEngine,
+  RouteSegmentConfig,
+  SegmentCollisionReport,
+  StationId,
+  TelemetryState,
+  TopoEdgeId,
+  WorldPoint,
+} from '../../types';
+import { CAR_HALF_M, FIELD_SIZE_M, TOPO_EDGES } from '../../core/constants';
+import { canvasToWorld, clamp, dist2d, worldToCanvas, worldToGrid } from '../../core/coords';
+import { PlaybackPose } from '../../hooks/usePlayback';
+import { ParsedTaskCode } from '../../utils/taskCode';
+import { RaceStats } from '../../hooks/useRaceStats';
+import { renderFieldCanvas } from './fieldRenderer';
+import { LeftToolDock, TopHudPill } from './CanvasToolbar';
+import { AttitudeCompassHud, MonitorModeHud } from './HudOverlays';
+
+interface FieldCanvasProps {
+  theme: 'light' | 'dark';
+  monitorMode: boolean;
+  perfLite: boolean;
+  onTogglePerfLite: () => void;
+  toolMode: CanvasToolMode;
+  onToolModeChange: (mode: CanvasToolMode) => void;
+  plannerEngine: PlannerEngine;
+  onPlannerEngineChange: (engine: PlannerEngine) => void;
+  currentGlobalVmax: number | null;
+  onApplySpeedPreset: (vMax: number) => void;
+  startParking: ParkingId;
+  qrBoardYGrid: number;
+  stations: Record<StationId, WorldPoint>;
+  obstacles: DynamicObstacle[];
+  occupancyGrid: number[][];
+  blockedEdgeSet: Set<TopoEdgeId>;
+  segments: RouteSegmentConfig[];
+  selectedSegmentIndex: number;
+  trajectories: BuiltSegmentTrajectory[];
+  collisionReports: SegmentCollisionReport[];
+  layers: CanvasLayerVisibility;
+  onToggleLayer: <K extends keyof CanvasLayerVisibility>(key: K, value: CanvasLayerVisibility[K]) => void;
+  playbackPose: PlaybackPose | null;
+  telemetry: TelemetryState;
+  telemetryTrail: WorldPoint[];
+  isSerialConnected: boolean;
+  taskCode: string;
+  taskInfo: ParsedTaskCode | null;
+  stats: RaceStats;
+  minClearanceMm: number;
+  unsafeSegmentCount: number;
+  totalTravelTimeS: number;
+  onMoveWaypoint: (segIdx: number, wpIdx: number, pt: WorldPoint) => void;
+  onInsertWaypoint: (segIdx: number, afterIdx: number, pt: WorldPoint) => void;
+  onDeleteWaypoint: (segIdx: number, wpIdx: number) => void;
+  onToggleTopoEdge: (edgeId: TopoEdgeId) => void;
+  onAddObstacle: (pt: WorldPoint) => void;
+  onEraseObstacle: (pt: WorldPoint) => void;
+  onRandomObstacles: (n: number) => void;
+  onClearObstacles: () => void;
+  onReplanAll: () => void;
+  onSendTarget?: (pt: WorldPoint) => void;
+  onExitMonitorMode: () => void;
+  onEmergencyStop: () => void;
+}
+
+function pointToSegmentDistPx(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  if (len2 < 1e-6) return Math.hypot(px - ax, py - ay);
+  const t = clamp(((px - ax) * dx + (py - ay) * dy) / len2, 0, 1);
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
+  const {
+    theme,
+    monitorMode,
+    perfLite,
+    onTogglePerfLite,
+    toolMode,
+    onToolModeChange,
+    plannerEngine,
+    onPlannerEngineChange,
+    currentGlobalVmax,
+    onApplySpeedPreset,
+    startParking,
+    qrBoardYGrid,
+    stations,
+    obstacles,
+    occupancyGrid,
+    blockedEdgeSet,
+    segments,
+    selectedSegmentIndex,
+    trajectories,
+    collisionReports,
+    layers,
+    onToggleLayer,
+    playbackPose,
+    telemetry,
+    telemetryTrail,
+    isSerialConnected,
+    taskCode,
+    taskInfo,
+    stats,
+    minClearanceMm,
+    unsafeSegmentCount,
+    totalTravelTimeS,
+    onMoveWaypoint,
+    onInsertWaypoint,
+    onDeleteWaypoint,
+    onToggleTopoEdge,
+    onAddObstacle,
+    onEraseObstacle,
+    onRandomObstacles,
+    onClearObstacles,
+    onReplanAll,
+    onSendTarget,
+    onExitMonitorMode,
+    onEmergencyStop,
+  } = props;
+
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  const [size, setSize] = useState(560);
+  const [dpr, setDpr] = useState(1);
+  const [animPhase, setAnimPhase] = useState(0);
+  const [cursorWorld, setCursorWorld] = useState<WorldPoint | null>(null);
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<TopoEdgeId | null>(null);
+  const [hoveredWaypoint, setHoveredWaypoint] = useState<{ segIdx: number; wpIdx: number } | null>(null);
+  const [draggingWaypoint, setDraggingWaypoint] = useState<{ segIdx: number; wpIdx: number } | null>(null);
+
+  // ResizeObserver 自适应正方形高分屏尺寸（预留顶部浮岛呼吸边距）
+  useEffect(() => {
+    const el = wrapperRef.current;
+    if (!el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      const padH = monitorMode ? 24 : 58;
+      const padW = monitorMode ? 24 : 76;
+      const side = Math.max(260, Math.floor(Math.min(rect.width - padW, rect.height - padH)));
+      setSize(side);
+      setDpr(Math.min(window.devicePixelRatio || 1, perfLite ? 1.5 : 2));
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [monitorMode, perfLite]);
+
+  // 轻量轨迹流动光粒相位（低占用 ~25fps，省电模式自动关闭）
+  useEffect(() => {
+    if (perfLite) {
+      setAnimPhase(0);
+      return;
+    }
+    let rafId = 0;
+    let lastTick = 0;
+    const loop = (now: number) => {
+      if (now - lastTick >= 40) {
+        lastTick = now;
+        setAnimPhase((now % 3200) / 3200);
+      }
+      rafId = requestAnimationFrame(loop);
+    };
+    rafId = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(rafId);
+  }, [perfLite]);
+
+  // 主绘制
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    renderFieldCanvas({
+      ctx,
+      width: size,
+      height: size,
+      dpr,
+      theme,
+      startParking,
+      qrBoardYGrid,
+      stations,
+      obstacles,
+      occupancyGrid,
+      blockedEdgeSet,
+      hoveredEdgeId,
+      segments,
+      selectedSegmentIndex,
+      trajectories,
+      collisionReports,
+      layers,
+      playbackPose,
+      telemetry,
+      telemetryTrail,
+      hoveredWaypoint,
+      draggingWaypoint,
+      animPhase,
+    });
+  }, [
+    size,
+    dpr,
+    theme,
+    startParking,
+    qrBoardYGrid,
+    stations,
+    obstacles,
+    occupancyGrid,
+    blockedEdgeSet,
+    hoveredEdgeId,
+    segments,
+    selectedSegmentIndex,
+    trajectories,
+    collisionReports,
+    layers,
+    playbackPose,
+    telemetry,
+    telemetryTrail,
+    hoveredWaypoint,
+    draggingWaypoint,
+    animPhase,
+  ]);
+
+  const getPointerCoords = useCallback(
+    (e: React.MouseEvent<HTMLCanvasElement>) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const world = canvasToWorld(px, py, size, size);
+      return { px, py, world };
+    },
+    [size]
+  );
+
+  const hitTestWaypoint = useCallback(
+    (px: number, py: number): { segIdx: number; wpIdx: number } | null => {
+      const seg = segments[selectedSegmentIndex];
+      if (!seg) return null;
+      for (let i = 0; i < seg.waypoints.length; i++) {
+        const p = worldToCanvas(seg.waypoints[i], size, size);
+        if (Math.hypot(px - p.px, py - p.py) <= 12) {
+          return { segIdx: selectedSegmentIndex, wpIdx: i };
+        }
+      }
+      return null;
+    },
+    [segments, selectedSegmentIndex, size]
+  );
+
+  const hitTestTopoEdge = useCallback((wPt: WorldPoint): TopoEdgeId | null => {
+    for (const edge of TOPO_EDGES) {
+      const r = edge.rect;
+      if (wPt.x >= r.xMin && wPt.x <= r.xMax && wPt.y >= r.yMin && wPt.y <= r.yMax) {
+        return edge.id;
+      }
+    }
+    return null;
+  }, []);
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const { px, py, world } = getPointerCoords(e);
+    setCursorWorld(world);
+
+    if (monitorMode) return;
+
+    if (draggingWaypoint) {
+      let tx = clamp(world.x, CAR_HALF_M, FIELD_SIZE_M - CAR_HALF_M);
+      let ty = clamp(world.y, CAR_HALF_M, FIELD_SIZE_M - CAR_HALF_M);
+      if (e.shiftKey) {
+        tx = Math.round(tx / 0.05) * 0.05;
+        ty = Math.round(ty / 0.05) * 0.05;
+      }
+      onMoveWaypoint(draggingWaypoint.segIdx, draggingWaypoint.wpIdx, { x: tx, y: ty });
+      return;
+    }
+
+    if (toolMode === 'select') {
+      setHoveredWaypoint(hitTestWaypoint(px, py));
+    } else {
+      setHoveredWaypoint(null);
+    }
+
+    if (toolMode === 'topoToggle' || (toolMode === 'select' && layers.showTopology)) {
+      setHoveredEdgeId(hitTestTopoEdge(world));
+    } else {
+      setHoveredEdgeId(null);
+    }
+  };
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (monitorMode || e.button !== 0) return;
+    const { px, py, world } = getPointerCoords(e);
+
+    if (toolMode === 'select') {
+      const hit = hitTestWaypoint(px, py);
+      if (hit) setDraggingWaypoint(hit);
+      return;
+    }
+    if (toolMode === 'topoToggle') {
+      const edge = hitTestTopoEdge(world);
+      if (edge) onToggleTopoEdge(edge);
+      return;
+    }
+    if (toolMode === 'obstacle') {
+      onAddObstacle(world);
+      return;
+    }
+    if (toolMode === 'erase') {
+      onEraseObstacle(world);
+      return;
+    }
+    if (toolMode === 'target' && onSendTarget) {
+      onSendTarget(world);
+    }
+  };
+
+  const handleMouseUp = () => {
+    if (draggingWaypoint) setDraggingWaypoint(null);
+  };
+
+  const handleMouseLeave = () => {
+    setCursorWorld(null);
+    setHoveredEdgeId(null);
+    setHoveredWaypoint(null);
+    setDraggingWaypoint(null);
+  };
+
+  const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (monitorMode || toolMode !== 'select') return;
+    const { px, py, world } = getPointerCoords(e);
+    const seg = segments[selectedSegmentIndex];
+    if (!seg || seg.waypoints.length < 2) return;
+    if (hitTestWaypoint(px, py)) return;
+
+    let bestAfterIdx = -1;
+    let bestDist = 14;
+    for (let i = 0; i < seg.waypoints.length - 1; i++) {
+      const a = worldToCanvas(seg.waypoints[i], size, size);
+      const b = worldToCanvas(seg.waypoints[i + 1], size, size);
+      const d = pointToSegmentDistPx(px, py, a.px, a.py, b.px, b.py);
+      if (d < bestDist) {
+        bestDist = d;
+        bestAfterIdx = i;
+      }
+    }
+
+    if (bestAfterIdx >= 0) {
+      const clampedPt = {
+        x: clamp(world.x, CAR_HALF_M, FIELD_SIZE_M - CAR_HALF_M),
+        y: clamp(world.y, CAR_HALF_M, FIELD_SIZE_M - CAR_HALF_M),
+      };
+      if (
+        dist2d(clampedPt.x, clampedPt.y, seg.waypoints[bestAfterIdx].x, seg.waypoints[bestAfterIdx].y) > 0.04
+      ) {
+        onInsertWaypoint(selectedSegmentIndex, bestAfterIdx, clampedPt);
+      }
+    }
+  };
+
+  const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    if (monitorMode) return;
+    const { px, py, world } = getPointerCoords(e);
+    if (toolMode === 'select') {
+      const hit = hitTestWaypoint(px, py);
+      if (hit) {
+        onDeleteWaypoint(hit.segIdx, hit.wpIdx);
+        return;
+      }
+    }
+    onEraseObstacle(world);
+  };
+
+  const cursorClass = monitorMode
+    ? 'cursor-default'
+    : draggingWaypoint
+      ? 'cursor-grabbing'
+      : hoveredWaypoint
+        ? 'cursor-grab'
+        : toolMode === 'topoToggle' && hoveredEdgeId
+          ? 'cursor-pointer'
+          : toolMode === 'obstacle' || toolMode === 'erase' || toolMode === 'target'
+            ? 'cursor-crosshair'
+            : 'cursor-default';
+
+  const cursorGrid = cursorWorld ? worldToGrid(cursorWorld) : null;
+
+  return (
+    <div
+      ref={wrapperRef}
+      className="relative flex-1 min-h-0 w-full flex items-center justify-center select-none overflow-hidden"
+      style={{ background: 'var(--bg-stage)' }}
+    >
+      {/* 非监控模式下展示悬浮工具坞与顶部速度/图层胶囊 */}
+      {!monitorMode && (
+        <>
+          <LeftToolDock
+            toolMode={toolMode}
+            onToolModeChange={onToolModeChange}
+            plannerEngine={plannerEngine}
+            onPlannerEngineChange={onPlannerEngineChange}
+            isSerialConnected={isSerialConnected}
+            onReplanAll={onReplanAll}
+          />
+          <TopHudPill
+            currentGlobalVmax={currentGlobalVmax}
+            onApplySpeedPreset={onApplySpeedPreset}
+            layers={layers}
+            onToggleLayer={onToggleLayer}
+            obstacleCount={obstacles.length}
+            onRandomObstacles={onRandomObstacles}
+            onClearObstacles={onClearObstacles}
+            perfLite={perfLite}
+            onTogglePerfLite={onTogglePerfLite}
+          />
+        </>
+      )}
+
+      {/* 全屏比赛监控 HUD 浮层 */}
+      {monitorMode && (
+        <MonitorModeHud
+          telemetry={telemetry}
+          isSerialConnected={isSerialConnected}
+          taskCode={taskCode}
+          taskInfo={taskInfo}
+          stats={stats}
+          minClearanceMm={minClearanceMm}
+          unsafeSegmentCount={unsafeSegmentCount}
+          totalTravelTimeS={totalTravelTimeS}
+          onExitMonitor={onExitMonitorMode}
+          onEmergencyStop={onEmergencyStop}
+        />
+      )}
+
+      {/* 2.40×2.40m 主画布舞台 */}
+      <div
+        className="relative rounded-xl overflow-hidden"
+        style={{
+          width: size,
+          height: size,
+          marginTop: monitorMode ? 0 : 28,
+          boxShadow: 'var(--shadow-lg)',
+        }}
+      >
+        <canvas
+          ref={canvasRef}
+          width={Math.round(size * dpr)}
+          height={Math.round(size * dpr)}
+          style={{ width: size, height: size, display: 'block' }}
+          className={cursorClass}
+          onMouseMove={handleMouseMove}
+          onMouseDown={handleMouseDown}
+          onMouseUp={handleMouseUp}
+          onMouseLeave={handleMouseLeave}
+          onDoubleClick={handleDoubleClick}
+          onContextMenu={handleContextMenu}
+        />
+
+        {/* 画布右上角精简图例胶囊 */}
+        <div
+          className="hud-pill pointer-events-none absolute top-2 right-2 px-2.5 py-1 text-[10px] font-mono-num flex items-center gap-2.5"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          {layers.colorMode === 'velocity' && (
+            <span className="inline-flex items-center gap-1">
+              <span>0.08</span>
+              <span
+                className="inline-block w-12 h-1.5 rounded-full"
+                style={{ background: 'linear-gradient(90deg, #f59e0b 0%, #22d3ee 50%, #10b981 100%)' }}
+              />
+              <span>Vmax</span>
+            </span>
+          )}
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--cyan)' }} />
+            <span>边走边转</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--warning)' }} />
+            <span>原地转身</span>
+          </span>
+        </div>
+      </div>
+
+      {/* 舞台左下角物理世界坐标胶囊 */}
+      <div
+        className="hud-pill pointer-events-none absolute bottom-3 left-3 z-20 px-3 py-1 text-[11px] font-mono-num flex items-center gap-2.5"
+        style={{ color: 'var(--text-secondary)' }}
+      >
+        {cursorWorld && cursorGrid ? (
+          <>
+            <span>
+              X <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.x.toFixed(3)}m</strong>
+            </span>
+            <span>
+              Y <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.y.toFixed(3)}m</strong>
+            </span>
+            <span style={{ color: 'var(--text-muted)' }}>
+              ({cursorGrid.x},{cursorGrid.y})
+            </span>
+            {hoveredEdgeId && (
+              <span className="font-bold" style={{ color: 'var(--accent)' }}>
+                {hoveredEdgeId}
+              </span>
+            )}
+          </>
+        ) : (
+          <span style={{ color: 'var(--text-muted)' }}>
+            {monitorMode
+              ? '全屏比赛监控模式 · 按 F 或右上角退出'
+              : toolMode === 'select'
+                ? '拖拐点 (Shift吸附50mm) · 双击插点 · 右键删点'
+                : toolMode === 'topoToggle'
+                  ? '点击 A~I 走廊切换通畅 / 封锁'
+                  : toolMode === 'obstacle'
+                    ? '点击场地放 φ50mm 障碍 · 右键擦除'
+                    : toolMode === 'erase'
+                      ? '点击擦除动态障碍'
+                      : '点击发送米制 SET_TARGET'}
+          </span>
+        )}
+      </div>
+
+      {/* 舞台右下角迷你航空姿态罗盘 HUD */}
+      <AttitudeCompassHud
+        playbackPose={playbackPose}
+        telemetry={telemetry}
+        isSerialConnected={isSerialConnected}
+      />
+    </div>
+  );
+};
+
+export default FieldCanvas;

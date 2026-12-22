@@ -1,5 +1,4 @@
 import React, { useState, useRef, useEffect } from 'react';
-import FloatingPanel from './FloatingPanel';
 
 interface VideoPanelProps {
   isVisible: boolean;
@@ -15,282 +14,155 @@ const VideoPanel: React.FC<VideoPanelProps> = ({ isVisible, onClose }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isCameraOn, setIsCameraOn] = useState(false);
-  const [error, setError] = useState<string>('');
-  const [fps, setFps] = useState(0);
+  const [error, setError] = useState('');
   const [cameras, setCameras] = useState<CameraDevice[]>([]);
-  const [selectedCamera, setSelectedCamera] = useState<string>('');
+  const [selectedCamera, setSelectedCamera] = useState('');
   const streamRef = useRef<MediaStream | null>(null);
-  const animationRef = useRef<number>(0);
-  const fpsRef = useRef({ frames: 0, lastTime: 0 });
 
-  // FPS计数器 - 使用useEffect监听isCameraOn状态
+  const stopCamera = () => {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setIsCameraOn(false);
+  };
+
   useEffect(() => {
-    if (!isCameraOn) {
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current);
-        animationRef.current = 0;
-      }
+    if (!isVisible) {
+      stopCamera();
       return;
     }
+    if (cameras.length === 0 && navigator.mediaDevices?.enumerateDevices) {
+      navigator.mediaDevices
+        .enumerateDevices()
+        .then((devices) => {
+          const list = devices
+            .filter((d) => d.kind === 'videoinput')
+            .map((d, i) => ({ deviceId: d.deviceId, label: d.label || `摄像头 ${i + 1}` }));
+          setCameras(list);
+          if (list.length > 0 && !selectedCamera) setSelectedCamera(list[0].deviceId);
+        })
+        .catch(() => {});
+    }
+  }, [isVisible, cameras.length, selectedCamera]);
 
-    // 开始FPS计数
-    const countFps = () => {
-      const now = performance.now();
-      fpsRef.current.frames++;
+  useEffect(() => () => stopCamera(), []);
 
-      if (now - fpsRef.current.lastTime >= 1000) {
-        setFps(fpsRef.current.frames);
-        fpsRef.current.frames = 0;
-        fpsRef.current.lastTime = now;
-      }
-
-      animationRef.current = requestAnimationFrame(countFps);
-    };
-
-    fpsRef.current = { frames: 0, lastTime: performance.now() };
-    animationRef.current = requestAnimationFrame(countFps);
-
-    return () => {
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current);
-        animationRef.current = 0;
-      }
-    };
-  }, [isCameraOn]);
-
-  // 打开摄像头
   const startCamera = async () => {
     try {
       setError('');
-      
-      const constraints: MediaStreamConstraints = {
-        video: selectedCamera 
-          ? { 
-              deviceId: { exact: selectedCamera },
-              width: { ideal: 640 },
-              height: { ideal: 480 },
-              frameRate: { ideal: 30 },
-            }
-          : {
-              width: { ideal: 640 },
-              height: { ideal: 480 },
-              frameRate: { ideal: 30 },
-            },
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: selectedCamera
+          ? { deviceId: { exact: selectedCamera }, width: { ideal: 640 }, height: { ideal: 480 } }
+          : { width: { ideal: 640 }, height: { ideal: 480 } },
         audio: false,
-      };
-
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
-
+      });
+      streamRef.current = stream;
       if (videoRef.current) {
-        const video = videoRef.current;
-        video.srcObject = stream;
-        streamRef.current = stream;
-
-        // 等待视频元数据加载完成后播放
-        video.onloadedmetadata = () => {
-          video.play().then(() => {
-            setIsCameraOn(true);
-          }).catch((err: any) => {
-            console.error('视频播放失败:', err);
-            setError(`视频播放失败: ${err.message}`);
-          });
-        };
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+        setIsCameraOn(true);
       }
     } catch (err: any) {
-      console.error('摄像头访问失败:', err);
-      setError(`无法访问摄像头: ${err.message}`);
+      setError(`无法打开摄像头: ${err?.message ?? err}`);
       setIsCameraOn(false);
     }
   };
 
-  // 关闭摄像头
-  const stopCamera = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(track => track.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    setIsCameraOn(false);
-  };
-
-  // 截图功能
   const captureScreenshot = () => {
     if (!videoRef.current || !canvasRef.current) return;
-
-    const canvas = canvasRef.current;
-    const video = videoRef.current;
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      const dataUrl = canvas.toDataURL('image/png');
-      const link = document.createElement('a');
-      link.download = `screenshot-${Date.now()}.png`;
-      link.href = dataUrl;
-      link.click();
-    }
-  };
-
-  // 组件卸载时清理
-  useEffect(() => {
-    return () => {
-      stopCamera();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // 获取摄像头列表
-  const getCameras = async () => {
-    try {
-      // 先请求一次摄像头权限，这样才能获取设备列表
-      const tempStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      tempStream.getTracks().forEach(track => track.stop());
-
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const videoDevices = devices
-        .filter(device => device.kind === 'videoinput')
-        .map(device => ({
-          deviceId: device.deviceId,
-          label: device.label || `摄像头 ${devices.filter(d => d.kind === 'videoinput').indexOf(device) + 1}`,
-        }));
-      
-      setCameras(videoDevices);
-      
-      // 默认选择第一个摄像头
-      if (videoDevices.length > 0 && !selectedCamera) {
-        setSelectedCamera(videoDevices[0].deviceId);
-      }
-    } catch (err: any) {
-      console.error('获取摄像头列表失败:', err);
-      setError(`获取摄像头列表失败: ${err.message}`);
-    }
-  };
-
-  // 组件显示时获取摄像头列表
-  useEffect(() => {
-    if (isVisible && cameras.length === 0) {
-      getCameras();
-    }
-  }, [isVisible]);
-
-  // 面板关闭时自动停止摄像头（断开数据流）
-  useEffect(() => {
-    if (!isVisible) {
-      stopCamera();
-    }
-  }, [isVisible]);
-
-  // 关闭面板处理函数：先停止摄像头，再关闭面板
-  const handleClose = () => {
-    stopCamera();
-    onClose();
+    const c = canvasRef.current;
+    c.width = videoRef.current.videoWidth;
+    c.height = videoRef.current.videoHeight;
+    c.getContext('2d')?.drawImage(videoRef.current, 0, 0);
+    const a = document.createElement('a');
+    a.download = `field_cam_${Date.now()}.png`;
+    a.href = c.toDataURL('image/png');
+    a.click();
   };
 
   if (!isVisible) return null;
 
-  const headerExtra = isCameraOn ? (
-    <span className="flex items-center gap-1 px-2 py-0.5 bg-green-900/50 text-green-400 rounded-full text-xs">
-      <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
-      直播中 {fps}fps
-    </span>
-  ) : undefined;
-
   return (
-    <FloatingPanel
-      title="视频显示"
-      icon="📹"
-      onClose={handleClose}
-      initialSize={{ width: 500, height: 420 }}
-      headerExtra={headerExtra}
-      className="flex flex-col"
+    <div
+      className="fixed bottom-4 right-4 z-40 wb-panel w-[420px] overflow-hidden flex flex-col"
+      style={{ boxShadow: 'var(--shadow-lg)' }}
     >
-      {/* 整体内容用 flex col 排列，让视频区域自适应 */}
-      <div className="flex flex-col h-full">
+      <div
+        className="px-3 py-2 border-b flex items-center justify-between gap-2"
+        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+      >
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+            现场摄像头监视
+          </span>
+          {isCameraOn && <span className="wb-badge wb-badge-success text-[10px]">● 实时</span>}
+        </div>
+        <button
+          onClick={() => {
+            stopCamera();
+            onClose();
+          }}
+          className="wb-btn text-[11px] py-0.5 px-2"
+        >
+          关闭
+        </button>
+      </div>
 
-      {/* 摄像头选择 */}
       {cameras.length > 1 && (
-        <div className="px-4 py-2 bg-gray-100 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 flex-shrink-0">
+        <div className="px-3 py-1.5 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
           <select
             value={selectedCamera}
-            onChange={(e) => setSelectedCamera(e.target.value)}
             disabled={isCameraOn}
-            className="w-full px-3 py-1.5 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-200 rounded-lg text-sm border border-gray-300 dark:border-gray-600 focus:border-blue-500 focus:outline-none disabled:opacity-50"
+            onChange={(e) => setSelectedCamera(e.target.value)}
+            className="wb-input text-xs"
           >
-            {cameras.map((camera) => (
-              <option key={camera.deviceId} value={camera.deviceId}>
-                {camera.label}
+            {cameras.map((cam) => (
+              <option key={cam.deviceId} value={cam.deviceId}>
+                {cam.label}
               </option>
             ))}
           </select>
         </div>
       )}
 
-      {/* 视频区域 - flex-1 自适应填充剩余高度 */}
-      <div className="relative bg-gray-200 dark:bg-gray-900 flex-1 min-h-0">
-        {error && (
-          <div className="absolute inset-0 flex items-center justify-center text-red-400 text-sm p-4 text-center z-20">
+      <div className="relative h-56 bg-black flex items-center justify-center">
+        {error ? (
+          <div className="text-xs px-4 text-center" style={{ color: 'var(--danger)' }}>
             {error}
           </div>
-        )}
-
-        {!isCameraOn && !error && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-500 space-y-3 z-10">
-            <span className="text-6xl opacity-20">📹</span>
-            <p className="text-sm">点击"打开摄像头"开始视频流</p>
+        ) : !isCameraOn ? (
+          <div className="text-xs" style={{ color: '#94a3b8' }}>
+            点击下方按钮打开本地或图传摄像头
           </div>
-        )}
-
+        ) : null}
         <video
           ref={videoRef}
           autoPlay
           playsInline
           muted
-          className="w-full h-full object-contain relative z-0"
-          style={{
-            opacity: isCameraOn ? 1 : 0,
-            transition: 'opacity 0.3s ease',
-          }}
+          className="w-full h-full object-contain"
+          style={{ display: isCameraOn ? 'block' : 'none' }}
         />
-
-        {/* 隐藏的canvas用于截图 */}
         <canvas ref={canvasRef} className="hidden" />
       </div>
 
-      {/* 控制按钮 */}
-      <div className="flex gap-2 p-3 bg-gray-100 dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 flex-shrink-0">
+      <div className="p-2 border-t flex gap-2" style={{ borderColor: 'var(--border-subtle)' }}>
         {!isCameraOn ? (
-          <button
-            onClick={startCamera}
-            className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-gradient-to-r from-green-600 to-green-700 hover:from-green-700 hover:to-green-800 text-white rounded-xl font-medium text-sm transition-all duration-300 hover:shadow-lg"
-          >
-            <span>📹</span>
-            <span>打开摄像头</span>
+          <button onClick={startCamera} className="wb-btn wb-btn-primary flex-1 text-xs">
+            打开摄像头
           </button>
         ) : (
           <>
-            <button
-              onClick={stopCamera}
-              className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-gradient-to-r from-red-600 to-red-700 hover:from-red-700 hover:to-red-800 text-white rounded-xl font-medium text-sm transition-all duration-300"
-            >
-              <span>⏹️</span>
-              <span>关闭</span>
+            <button onClick={stopCamera} className="wb-btn wb-btn-danger flex-1 text-xs">
+              停止
             </button>
-            <button
-              onClick={captureScreenshot}
-              className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white rounded-xl font-medium text-sm transition-all duration-300"
-            >
-              <span>📸</span>
-              <span>截图</span>
+            <button onClick={captureScreenshot} className="wb-btn flex-1 text-xs">
+              截图保存
             </button>
           </>
         )}
       </div>
-      </div>  {/* end flex flex-col h-full */}
-    </FloatingPanel>
+    </div>
   );
 };
 
