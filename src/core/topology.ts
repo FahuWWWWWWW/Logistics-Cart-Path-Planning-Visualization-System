@@ -206,9 +206,10 @@ export function planTopologySegment(
   const rawPts: WorldPoint[] = [startPt];
   for (let i = 0; i < nodePath.length; i++) {
     const n = TOPO_NODE_MAP[nodePath[i]];
-    // 首尾节点若非常接近站点停靠点（如 F->qrcode, B->material），直接由站点接管避免多余微折线
-    if (i === 0 && dist2d(startPt.x, startPt.y, n.x, n.y) < 0.16) continue;
-    if (i === nodePath.length - 1 && dist2d(endPt.x, endPt.y, n.x, n.y) < 0.16) continue;
+    // 首尾节点仅当与站点停靠点几乎重合 (< 8cm，如 B/D/F/H) 时由站点直接接管；
+    // 保留启停区出入库引导路口 (I/G)，防止斜切擦碰原料区/粗加工区边角
+    if (i === 0 && dist2d(startPt.x, startPt.y, n.x, n.y) < 0.08) continue;
+    if (i === nodePath.length - 1 && dist2d(endPt.x, endPt.y, n.x, n.y) < 0.08) continue;
     rawPts.push({ x: n.x, y: n.y });
   }
   rawPts.push(endPt);

@@ -484,20 +484,29 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
       ctx.lineWidth = 1.5;
       ctx.strokeRect(tl.px, tl.py, zw, zh);
 
-      // 原料区转盘弧 / 暂存区与粗加工区三环示意
+      // 原料区转盘弧（右墙）/ 暂存区（顶墙）与粗加工区（左墙）三环示意
       if (z.id === 'material') {
-        const c = worldToCanvas({ x: 1.20, y: 2.47 }, w, h);
+        const c = worldToCanvas({ x: 2.47, y: 1.20 }, w, h);
         ctx.save();
         ctx.beginPath();
         ctx.rect(tl.px, tl.py, zw, zh);
         ctx.clip();
         ctx.beginPath();
-        ctx.arc(c.px, c.py, 0.15 * pxPerM, 0, Math.PI * 2);
+        ctx.arc(c.px, c.py, 0.16 * pxPerM, 0, Math.PI * 2);
         ctx.strokeStyle = pal.nogoStroke;
         ctx.lineWidth = 1.5;
         ctx.stroke();
         ctx.restore();
       } else if (z.id === 'tempStorage') {
+        for (const rx of [1.05, 1.20, 1.35]) {
+          const rp = worldToCanvas({ x: rx, y: 2.325 }, w, h);
+          ctx.beginPath();
+          ctx.arc(rp.px, rp.py, 0.032 * pxPerM, 0, Math.PI * 2);
+          ctx.strokeStyle = pal.nogoStroke;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+      } else if (z.id === 'roughProcess') {
         for (const ry of [1.05, 1.20, 1.35]) {
           const rp = worldToCanvas({ x: 0.075, y: ry }, w, h);
           ctx.beginPath();
@@ -506,20 +515,11 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
           ctx.lineWidth = 1.2;
           ctx.stroke();
         }
-      } else if (z.id === 'roughProcess') {
-        for (const rx of [1.05, 1.20, 1.35]) {
-          const rp = worldToCanvas({ x: rx, y: 0.075 }, w, h);
-          ctx.beginPath();
-          ctx.arc(rp.px, rp.py, 0.032 * pxPerM, 0, Math.PI * 2);
-          ctx.strokeStyle = pal.nogoStroke;
-          ctx.lineWidth = 1.2;
-          ctx.stroke();
-        }
       }
 
-      // 暂存区文字移至顶部内侧，避开左侧 Y=1.2m 坐标刻度与三环示意
+      // 粗加工区（左墙）与原料区（右墙）文字移至顶部内侧，避开左侧 Y=1.2m 刻度及中间三环/转盘弧
       const labelX = tl.px + zw / 2;
-      const labelY = z.id === 'tempStorage' ? tl.py + 12 : tl.py + zh / 2;
+      const labelY = z.id === 'roughProcess' || z.id === 'material' ? tl.py + 12 : tl.py + zh / 2;
       drawOutlinedText(
         ctx,
         z.label,
@@ -530,21 +530,38 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
         "600 10px 'Inter', sans-serif"
       );
     } else if (z.kind === 'qr') {
+      // 官方雷达第 12 号格 480×480mm 中央二维码区（可通行淡青虚线框，标签放顶内侧避开中央 E 点）
       ctx.fillStyle = pal.qrFill;
       ctx.fillRect(tl.px, tl.py, zw, zh);
+      ctx.save();
+      ctx.strokeStyle = pal.qrStroke;
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([4, 3]);
+      ctx.strokeRect(tl.px, tl.py, zw, zh);
+      ctx.restore();
 
-      // 二维码板物理指示条（位于右墙，中心 Y = (48 - qrBoardYGrid) * 0.05）
-      const qrWorldY = (GRID_ROWS - qrBoardYGrid) * CELL_SIZE_M;
-      const qrTop = worldToCanvas({ x: 2.34, y: qrWorldY + 0.10 }, w, h);
-      const qrBot = worldToCanvas({ x: 2.40, y: qrWorldY - 0.10 }, w, h);
+      drawOutlinedText(
+        ctx,
+        '二维码区',
+        tl.px + zw / 2,
+        tl.py + 11,
+        pal.qrStroke,
+        pal.labelOutline,
+        "600 9.5px 'Inter', sans-serif"
+      );
+
+      // 底墙实体二维码板物理指示条（中心 X = qrBoardYGrid * 0.05，默认 1.20m）
+      const qrWorldX = qrBoardYGrid * CELL_SIZE_M;
+      const qrTl = worldToCanvas({ x: qrWorldX - 0.10, y: 0.06 }, w, h);
+      const qrBr = worldToCanvas({ x: qrWorldX + 0.10, y: 0.00 }, w, h);
       ctx.fillStyle = pal.qrStroke;
-      ctx.fillRect(qrTop.px, qrTop.py, qrBot.px - qrTop.px, qrBot.py - qrTop.py);
+      ctx.fillRect(qrTl.px, qrTl.py, qrBr.px - qrTl.px, qrBr.py - qrTl.py);
 
       drawOutlinedText(
         ctx,
         'QR板',
-        qrTop.px - 16,
-        (qrTop.py + qrBot.py) / 2,
+        (qrTl.px + qrBr.px) / 2,
+        qrTl.py - 10,
         pal.qrStroke,
         pal.labelOutline,
         "700 10px 'JetBrains Mono', monospace"
@@ -552,10 +569,10 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     }
   }
 
-  // 5. 启停区 1 / 2（300×300mm 精确框 + 发车朝向小箭头）
+  // 5. 启停区 1 / 2（300×300mm 精确框：右下启停1 180°、左下启停2 0°）
   const parkingBoxes: { id: ParkingId; xMin: number; xMax: number; yMin: number; yMax: number; label: string }[] = [
-    { id: 'parking1', xMin: 2.10, xMax: 2.40, yMin: 2.10, yMax: 2.40, label: '启停1' },
-    { id: 'parking2', xMin: 2.10, xMax: 2.40, yMin: 0.00, yMax: 0.30, label: '启停2' },
+    { id: 'parking1', xMin: 2.10, xMax: 2.40, yMin: 0.00, yMax: 0.30, label: '启停1' },
+    { id: 'parking2', xMin: 0.00, xMax: 0.30, yMin: 0.00, yMax: 0.30, label: '启停2' },
   ];
   for (const pb of parkingBoxes) {
     const isActive = pb.id === startParking;

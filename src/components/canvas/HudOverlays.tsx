@@ -84,7 +84,7 @@ export const AttitudeCompassHud: React.FC<AttitudeCompassHudProps> = ({
     ? telemetry.yawDeg
     : monitorMode
       ? null
-      : (playbackPose?.yawDeg ?? -90);
+      : (playbackPose?.yawDeg ?? 180);
   const vel = hasRealPose || monitorMode ? null : (playbackPose?.vRef ?? 0);
   const omega = hasRealPose || monitorMode ? null : (playbackPose?.omegaRad ?? 0);
 

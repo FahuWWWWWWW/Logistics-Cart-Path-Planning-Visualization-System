@@ -6,7 +6,7 @@ import {
   RouteSegmentConfig,
   TopoEdgeId,
 } from '../../types';
-import { CELL_SIZE_M, GRID_ROWS, TOPO_EDGES } from '../../core/constants';
+import { CELL_SIZE_M, TOPO_EDGES } from '../../core/constants';
 import { generatePresetRouteHeader } from '../../core/exporter';
 
 interface FieldExportTabProps {
@@ -62,7 +62,7 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
     [startParking, qrBoardYGrid, blockedEdges, narrowCorridorPenalty, segments]
   );
 
-  const qrWorldY = (GRID_ROWS - qrBoardYGrid) * CELL_SIZE_M;
+  const qrWorldX = qrBoardYGrid * CELL_SIZE_M;
 
   return (
     <div className="space-y-3 text-xs">
@@ -74,9 +74,9 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
 
         <div>
           <label className="wb-label flex justify-between">
-            <span>二维码板位置 (现场随机 Y=22~26 格)</span>
+            <span>底墙二维码板位置 (现场随机 X=22~26 格)</span>
             <span className="font-mono-num" style={{ color: 'var(--text-primary)' }}>
-              格{qrBoardYGrid} / {qrWorldY.toFixed(2)}m
+              格{qrBoardYGrid} / {qrWorldX.toFixed(2)}m
             </span>
           </label>
           <div className="flex items-center gap-2">

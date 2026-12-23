@@ -128,16 +128,16 @@ const TopBar: React.FC<TopBarProps> = ({
           <button
             onClick={() => onStartParkingChange('parking1')}
             className={`wb-seg-btn !py-0.5 !px-2.5 ${startParking === 'parking1' ? 'active' : ''}`}
-            title="右上角 (2.20, 2.25)m，初始朝向 -90°"
+            title="右下角 (2.25, 0.20)m，初始朝向 180°"
           >
-            P1 -90°
+            P1 180°
           </button>
           <button
             onClick={() => onStartParkingChange('parking2')}
             className={`wb-seg-btn !py-0.5 !px-2.5 ${startParking === 'parking2' ? 'active' : ''}`}
-            title="右下角 (2.20, 0.20)m，初始朝向 +90°"
+            title="左下角 (0.20, 0.20)m，初始朝向 0°"
           >
-            P2 +90°
+            P2 0°
           </button>
         </div>
 

@@ -127,7 +127,7 @@ export function generatePresetRouteHeader(params: {
   lines.push(' *          - 原点 (0, 0) 位于场地左下角，+X 向右，+Y 向上，单位：米 (m)');
   lines.push(' *          - +Yaw 逆时针为正（0°=+X, +90°=+Y, 180°=-X, -90°=-Y），单位：弧度 (rad)');
   lines.push(` *          - 启停区 ${parkingNum} 初始位姿: (${startPos.x.toFixed(3)}m, ${startPos.y.toFixed(3)}m, ${startYawDeg}deg)`);
-  lines.push(` *          - 二维码板位置: Y_grid=${qrBoardYGrid} -> world_y=${stations.qrcode.y.toFixed(3)}m`);
+  lines.push(` *          - 底墙二维码板位置: X_grid=${qrBoardYGrid} -> world_x=${stations.qrcode.x.toFixed(3)}m`);
   lines.push(` *          - 封锁走廊边: ${blockedEdges.length > 0 ? blockedEdges.join(', ') : '无'}`);
   lines.push(' *');
   lines.push(' * @usage   在 T0_VMS 中直接调用下位机 T7_SetPath() 逐段执行：');
@@ -175,7 +175,7 @@ export function generatePresetRouteHeader(params: {
   lines.push('} PresetSegment_t;');
   lines.push('');
   lines.push('typedef struct {');
-  lines.push('    uint8_t                start_parking;  /**< 1=启停区1(右上), 2=启停区2(右下) */');
+  lines.push('    uint8_t                start_parking;  /**< 1=启停区1(右下), 2=启停区2(左下) */');
   lines.push('    float                  start_x_m;      /**< 初始发车世界 X (m) */');
   lines.push('    float                  start_y_m;      /**< 初始发车世界 Y (m) */');
   lines.push('    float                  start_yaw_rad;  /**< 初始发车航向 (rad) */');

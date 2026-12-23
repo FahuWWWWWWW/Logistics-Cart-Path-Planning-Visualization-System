@@ -65,7 +65,7 @@ export const SPEED_PRESETS = [
 ] as const;
 
 // ==================== 场地固定区域（物理世界系，单位：米） ====================
-// 原点 (0, 0) 在左下角，+X 向右，+Y 向上
+// 原点 (0, 0) 在左下角，+X 向右，+Y 向上（已顺时针旋转 90° 并严格对齐官方实测尺寸）
 export const WORLD_ZONES: WorldZone[] = [
   // 4 个 450×450mm 中间加工台（距外墙 550mm，台间距 400mm）
   { id: 'table1', label: '禁区 1', xMin: 0.55, xMax: 1.00, yMin: 1.40, yMax: 1.85, kind: 'table', isObstacle: true, dilateInAstar: true },
@@ -73,29 +73,29 @@ export const WORLD_ZONES: WorldZone[] = [
   { id: 'table3', label: '禁区 3', xMin: 0.55, xMax: 1.00, yMin: 0.55, yMax: 1.00, kind: 'table', isObstacle: true, dilateInAstar: true },
   { id: 'table4', label: '禁区 4', xMin: 1.40, xMax: 1.85, yMin: 0.55, yMax: 1.00, kind: 'table', isObstacle: true, dilateInAstar: true },
 
-  // 3 个功能区（边框禁入，车体不可压入，但在 A* 中不做 3 格膨胀以允许停靠到边缘）
-  { id: 'material', label: '原料区', xMin: 1.05, xMax: 1.35, yMin: 2.30, yMax: 2.40, kind: 'nogo', isObstacle: true, dilateInAstar: false },
-  { id: 'tempStorage', label: '暂存区', xMin: 0.00, xMax: 0.15, yMin: 0.90, yMax: 1.50, kind: 'nogo', isObstacle: true, dilateInAstar: false },
-  { id: 'roughProcess', label: '粗加工区', xMin: 0.90, xMax: 1.50, yMin: 0.00, yMax: 0.15, kind: 'nogo', isObstacle: true, dilateInAstar: false },
+  // 3 个禁入功能区（官方精确尺寸：原料区 480×150 右墙、暂存区 580×150 顶墙、粗加工区 580×150 左墙）
+  // 车体不可压入，但在 A* 中不做 3 格膨胀以允许停靠到边缘
+  { id: 'material', label: '原料区', xMin: 2.25, xMax: 2.40, yMin: 0.96, yMax: 1.44, kind: 'nogo', isObstacle: true, dilateInAstar: false },
+  { id: 'tempStorage', label: '暂存区', xMin: 0.91, xMax: 1.49, yMin: 2.25, yMax: 2.40, kind: 'nogo', isObstacle: true, dilateInAstar: false },
+  { id: 'roughProcess', label: '粗加工区', xMin: 0.00, xMax: 0.15, yMin: 0.91, yMax: 1.49, kind: 'nogo', isObstacle: true, dilateInAstar: false },
 
-  // 二维码区（右侧纵向可通行区域）
-  { id: 'qrcode', label: '二维码区', xMin: 2.00, xMax: 2.40, yMin: 0.00, yMax: 2.40, kind: 'qr', isObstacle: false, dilateInAstar: false },
+  // 二维码区（官方雷达 5×5 方格第 12 号格，480×480mm 位于场地正中央，可通行）
+  { id: 'qrcode', label: '二维码区', xMin: 0.96, xMax: 1.44, yMin: 0.96, yMax: 1.44, kind: 'qr', isObstacle: false, dilateInAstar: false },
 ];
 
-// ==================== 9 节点拓扑路网（严格对齐图 1 初赛赛场） ====================
-// 四角路口 A/C/G/I 取 550×550mm 外环角落几何正中 (0.275 / 2.125)，
-// 即使 300×300mm 方形车体在边走边转 45° (半对角线 212mm) + R=0.15m 贝塞尔圆角过弯时仍留足净空；
-// B/D/E/F/H 取各功能区前与 400mm 通道的居中轴线
+// ==================== 9 节点拓扑路网（标准 3×3 顺序，顺时针旋转 90° 后工位映射） ====================
+// 四角路口 A/C/G/I 取 550×550mm 外环角落几何正中 (0.275 / 2.125)，距外墙与禁区均 275mm >= 218mm 宽安全旋转区；
+// B(顶墙暂存口) / D(左墙粗加工口) / E(中央十字) / F(右墙原料口) / H(底墙二维码口) 取各通道居中轴线
 export const TOPO_NODES: TopoNodeDef[] = [
   { id: 'A', x: 0.275, y: 2.125, label: 'A 左上路口' },
-  { id: 'B', x: 1.200, y: 2.100, label: 'B 原料区口', station: 'material' },
-  { id: 'C', x: 2.125, y: 2.125, label: 'C 启停区1口', station: 'parking1' },
-  { id: 'D', x: 0.350, y: 1.200, label: 'D 暂存区口', station: 'tempStorage' },
+  { id: 'B', x: 1.200, y: 2.050, label: 'B 暂存区口', station: 'tempStorage' },
+  { id: 'C', x: 2.125, y: 2.125, label: 'C 右上路口' },
+  { id: 'D', x: 0.350, y: 1.200, label: 'D 粗加工口', station: 'roughProcess' },
   { id: 'E', x: 1.200, y: 1.200, label: 'E 中央十字' },
-  { id: 'F', x: 2.125, y: 1.200, label: 'F 二维码口', station: 'qrcode' },
-  { id: 'G', x: 0.275, y: 0.350, label: 'G 左下路口' },
-  { id: 'H', x: 1.200, y: 0.350, label: 'H 粗加工口', station: 'roughProcess' },
-  { id: 'I', x: 2.125, y: 0.350, label: 'I 启停区2口', station: 'parking2' },
+  { id: 'F', x: 2.050, y: 1.200, label: 'F 原料区口', station: 'material' },
+  { id: 'G', x: 0.275, y: 0.275, label: 'G 启停区2口', station: 'parking2' },
+  { id: 'H', x: 1.200, y: 0.275, label: 'H 二维码口', station: 'qrcode' },
+  { id: 'I', x: 2.125, y: 0.275, label: 'I 启停区1口', station: 'parking1' },
 ];
 
 export const TOPO_NODE_MAP: Record<TopoNodeId, TopoNodeDef> = TOPO_NODES.reduce(
@@ -107,33 +107,33 @@ export const TOPO_NODE_MAP: Record<TopoNodeId, TopoNodeDef> = TOPO_NODES.reduce(
 );
 
 export const STATION_TO_TOPO_NODE: Record<StationId, TopoNodeId> = {
-  parking1: 'C',
-  parking2: 'I',
-  qrcode: 'F',
-  material: 'B',
-  roughProcess: 'H',
-  tempStorage: 'D',
+  parking1: 'I',
+  parking2: 'G',
+  qrcode: 'H',
+  material: 'F',
+  roughProcess: 'D',
+  tempStorage: 'B',
 };
 
 // 12 条无向走廊边（4 条 400mm 窄内道 + 8 条 550mm 宽外道）
 export const TOPO_EDGES: TopoEdgeDef[] = [
   // 上行横走廊 (y: 1.85 ~ 2.40, 550mm)
-  { id: 'A-B', from: 'A', to: 'B', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.55, xMax: 1.00, yMin: 1.85, yMax: 2.40 }, center: { x: 0.775, y: 2.10 } },
-  { id: 'B-C', from: 'B', to: 'C', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.40, xMax: 1.85, yMin: 1.85, yMax: 2.40 }, center: { x: 1.625, y: 2.10 } },
+  { id: 'A-B', from: 'A', to: 'B', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.55, xMax: 1.00, yMin: 1.85, yMax: 2.40 }, center: { x: 0.775, y: 2.08 } },
+  { id: 'B-C', from: 'B', to: 'C', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.40, xMax: 1.85, yMin: 1.85, yMax: 2.40 }, center: { x: 1.625, y: 2.08 } },
   // 上半竖走廊 (y: 1.40 ~ 1.85)
-  { id: 'A-D', from: 'A', to: 'D', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.00, xMax: 0.55, yMin: 1.40, yMax: 1.85 }, center: { x: 0.35, y: 1.625 } },
+  { id: 'A-D', from: 'A', to: 'D', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.00, xMax: 0.55, yMin: 1.40, yMax: 1.85 }, center: { x: 0.32, y: 1.625 } },
   { id: 'B-E', from: 'B', to: 'E', corridorWidthM: 0.40, isNarrow: true,  rect: { xMin: 1.00, xMax: 1.40, yMin: 1.40, yMax: 1.85 }, center: { x: 1.20, y: 1.625 } },
-  { id: 'C-F', from: 'C', to: 'F', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.85, xMax: 2.40, yMin: 1.40, yMax: 1.85 }, center: { x: 2.12, y: 1.625 } },
+  { id: 'C-F', from: 'C', to: 'F', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.85, xMax: 2.40, yMin: 1.40, yMax: 1.85 }, center: { x: 2.08, y: 1.625 } },
   // 中行横走廊 (y: 1.00 ~ 1.40, 400mm 窄内道)
   { id: 'D-E', from: 'D', to: 'E', corridorWidthM: 0.40, isNarrow: true,  rect: { xMin: 0.55, xMax: 1.00, yMin: 1.00, yMax: 1.40 }, center: { x: 0.775, y: 1.20 } },
   { id: 'E-F', from: 'E', to: 'F', corridorWidthM: 0.40, isNarrow: true,  rect: { xMin: 1.40, xMax: 1.85, yMin: 1.00, yMax: 1.40 }, center: { x: 1.625, y: 1.20 } },
   // 下半竖走廊 (y: 0.55 ~ 1.00)
-  { id: 'D-G', from: 'D', to: 'G', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.00, xMax: 0.55, yMin: 0.55, yMax: 1.00 }, center: { x: 0.35, y: 0.775 } },
+  { id: 'D-G', from: 'D', to: 'G', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.00, xMax: 0.55, yMin: 0.55, yMax: 1.00 }, center: { x: 0.32, y: 0.775 } },
   { id: 'E-H', from: 'E', to: 'H', corridorWidthM: 0.40, isNarrow: true,  rect: { xMin: 1.00, xMax: 1.40, yMin: 0.55, yMax: 1.00 }, center: { x: 1.20, y: 0.775 } },
-  { id: 'F-I', from: 'F', to: 'I', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.85, xMax: 2.40, yMin: 0.55, yMax: 1.00 }, center: { x: 2.12, y: 0.775 } },
+  { id: 'F-I', from: 'F', to: 'I', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.85, xMax: 2.40, yMin: 0.55, yMax: 1.00 }, center: { x: 2.08, y: 0.775 } },
   // 下行横走廊 (y: 0.00 ~ 0.55, 550mm)
-  { id: 'G-H', from: 'G', to: 'H', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.55, xMax: 1.00, yMin: 0.00, yMax: 0.55 }, center: { x: 0.775, y: 0.35 } },
-  { id: 'H-I', from: 'H', to: 'I', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.40, xMax: 1.85, yMin: 0.00, yMax: 0.55 }, center: { x: 1.625, y: 0.35 } },
+  { id: 'G-H', from: 'G', to: 'H', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.55, xMax: 1.00, yMin: 0.00, yMax: 0.55 }, center: { x: 0.775, y: 0.275 } },
+  { id: 'H-I', from: 'H', to: 'I', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.40, xMax: 1.85, yMin: 0.00, yMax: 0.55 }, center: { x: 1.625, y: 0.275 } },
 ];
 
 export const TOPO_EDGE_MAP: Record<TopoEdgeId, TopoEdgeDef> = TOPO_EDGES.reduce(
@@ -144,23 +144,23 @@ export const TOPO_EDGE_MAP: Record<TopoEdgeId, TopoEdgeDef> = TOPO_EDGES.reduce(
   {} as Record<TopoEdgeId, TopoEdgeDef>
 );
 
-// ==================== 站点物理坐标与发车朝向 ====================
-export function getStationPositions(qrBoardYGrid: number): Record<StationId, WorldPoint> {
-  const qrY = (GRID_ROWS - qrBoardYGrid) * CELL_SIZE_M; // 默认 24 -> 1.20m
+// ==================== 站点物理坐标与发车朝向（顺时针旋转 90°） ====================
+export function getStationPositions(qrBoardXGrid: number): Record<StationId, WorldPoint> {
+  const qrX = qrBoardXGrid * CELL_SIZE_M; // 默认 24 -> 1.200m（底墙随机 X=22~26 格）
   return {
-    parking1:     { x: 2.20, y: 2.25 }, // 格 (44, 3)
-    parking2:     { x: 2.20, y: 0.20 }, // 格 (44, 44)
-    qrcode:       { x: 2.15, y: Number(qrY.toFixed(3)) }, // 格 (43, qrBoardY)
-    material:     { x: 1.20, y: 2.13 }, // 原料区前（预留 20mm 防擦边余量，可在画布微调）
-    roughProcess: { x: 1.20, y: 0.35 }, // 格 (24, 41)
-    tempStorage:  { x: 0.34, y: 1.20 }, // 暂存区前（距暂存区 40mm、距禁区 60mm）
+    parking1:     { x: 2.25, y: 0.20 }, // 右下角启停区 1
+    parking2:     { x: 0.20, y: 0.20 }, // 左下角启停区 2
+    qrcode:       { x: Number(qrX.toFixed(3)), y: 0.25 }, // 底墙二维码板前
+    material:     { x: 2.05, y: 1.20 }, // 右墙原料区前（距原料区 +50mm、距禁区 +50mm）
+    roughProcess: { x: 0.35, y: 1.20 }, // 左墙粗加工区前（距粗加工区 +50mm、距禁区 +50mm）
+    tempStorage:  { x: 1.20, y: 2.05 }, // 顶墙暂存区前（距暂存区 +50mm、距禁区 +50mm）
   };
 }
 
 export function getStartYawDeg(parking: ParkingId): number {
-  // 启停区 1（右上）：朝下 -90°（面向二维码区）
-  // 启停区 2（右下）：朝上 +90°（面向二维码区）
-  return parking === 'parking1' ? -90 : 90;
+  // 启停区 1（右下）：朝左 180°（面向底墙二维码板）
+  // 启停区 2（左下）：朝右 0°（面向底墙二维码板）
+  return parking === 'parking1' ? 180 : 0;
 }
 
 export const STATION_META: Record<StationId, { short: string; name: string; color: string }> = {
@@ -207,7 +207,7 @@ export function createDefaultSegmentsTemplate(startParking: ParkingId): Omit<Rou
       color: SEGMENT_COLORS[0],
       cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
-      goalYawDeg: initYaw, // 保持发车朝向 (-90° / +90°)
+      goalYawDeg: initYaw, // 保持发车朝向 (180° / 0°)
       dwellMs: 800,
       action: 'PRESET_ACT_SCAN_QR',
       isManualLocked: false,
@@ -221,7 +221,7 @@ export function createDefaultSegmentsTemplate(startParking: ParkingId): Omit<Rou
       color: SEGMENT_COLORS[1],
       cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
-      goalYawDeg: 90, // 面向顶墙转盘
+      goalYawDeg: 0, // 面向右墙转盘原料区
       dwellMs: 2500,
       action: 'PRESET_ACT_GRAB_BATCH1',
       isManualLocked: false,
@@ -235,7 +235,7 @@ export function createDefaultSegmentsTemplate(startParking: ParkingId): Omit<Rou
       color: SEGMENT_COLORS[2],
       cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
-      goalYawDeg: -90, // 面向底墙粗加工区
+      goalYawDeg: 180, // 面向左墙粗加工区（经中央 E 触发 180° 原地转身）
       dwellMs: 2500,
       action: 'PRESET_ACT_PLACE_ROUGH_BATCH1',
       isManualLocked: false,
@@ -249,7 +249,7 @@ export function createDefaultSegmentsTemplate(startParking: ParkingId): Omit<Rou
       color: SEGMENT_COLORS[3],
       cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
-      goalYawDeg: 180, // 面向左墙暂存区
+      goalYawDeg: 90, // 面向顶墙暂存区
       dwellMs: 2500,
       action: 'PRESET_ACT_PLACE_TEMP_BATCH1',
       isManualLocked: false,
@@ -263,7 +263,7 @@ export function createDefaultSegmentsTemplate(startParking: ParkingId): Omit<Rou
       color: SEGMENT_COLORS[4],
       cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
-      goalYawDeg: 90,
+      goalYawDeg: 0, // 面向右墙原料区
       dwellMs: 2500,
       action: 'PRESET_ACT_GRAB_BATCH2',
       isManualLocked: false,
@@ -277,7 +277,7 @@ export function createDefaultSegmentsTemplate(startParking: ParkingId): Omit<Rou
       color: SEGMENT_COLORS[5],
       cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
-      goalYawDeg: -90,
+      goalYawDeg: 180, // 面向左墙粗加工区
       dwellMs: 2500,
       action: 'PRESET_ACT_PLACE_ROUGH_BATCH2',
       isManualLocked: false,
@@ -291,7 +291,7 @@ export function createDefaultSegmentsTemplate(startParking: ParkingId): Omit<Rou
       color: SEGMENT_COLORS[6],
       cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
-      goalYawDeg: 180,
+      goalYawDeg: 90, // 面向顶墙暂存区
       dwellMs: 2500,
       action: 'PRESET_ACT_PLACE_TEMP_BATCH2',
       isManualLocked: false,

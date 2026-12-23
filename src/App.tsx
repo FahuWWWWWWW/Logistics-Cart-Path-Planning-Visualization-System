@@ -425,7 +425,7 @@ const App: React.FC = () => {
       {
         id: 'p1',
         category: 'START',
-        title: '切换发车点：启停区 1（右上 -90°）',
+        title: '切换发车点：启停区 1（右下 180°）',
         keywords: 'parking1 p1',
         action: () => {
           planner.setStartParking('parking1');
@@ -435,7 +435,7 @@ const App: React.FC = () => {
       {
         id: 'p2',
         category: 'START',
-        title: '切换发车点：启停区 2（右下 +90°）',
+        title: '切换发车点：启停区 2（左下 0°）',
         keywords: 'parking2 p2',
         action: () => {
           planner.setStartParking('parking2');
