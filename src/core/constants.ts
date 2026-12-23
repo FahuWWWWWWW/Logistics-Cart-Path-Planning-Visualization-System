@@ -83,19 +83,19 @@ export const WORLD_ZONES: WorldZone[] = [
   { id: 'qrcode', label: '二维码区', xMin: 0.96, xMax: 1.44, yMin: 0.96, yMax: 1.44, kind: 'qr', isObstacle: false, dilateInAstar: false },
 ];
 
-// ==================== 9 节点拓扑路网（标准 3×3 顺序，顺时针旋转 90° 后工位映射） ====================
-// 四角路口 A/C/G/I 取 550×550mm 外环角落几何正中 (0.275 / 2.125)，距外墙与禁区均 275mm >= 218mm 宽安全旋转区；
-// B(顶墙暂存口) / D(左墙粗加工口) / E(中央十字) / F(右墙原料口) / H(底墙二维码口) 取各通道居中轴线
+// ==================== 9 节点拓扑路网（标准 3×3 顺序，顺时针旋转 90° + 0.32/2.08 外环拉直） ====================
+// 四角路口 A/C/G/I 取 0.320/2.080（底行 y=0.250 与二维码口 H 笔直对齐），
+// 既与工位 0.350/2.050 仅差 3cm 近乎笔直，又距加工台保持 230mm >= 218mm 保留宽安全旋转区
 export const TOPO_NODES: TopoNodeDef[] = [
-  { id: 'A', x: 0.275, y: 2.125, label: 'A 左上路口' },
+  { id: 'A', x: 0.320, y: 2.080, label: 'A 左上路口' },
   { id: 'B', x: 1.200, y: 2.050, label: 'B 暂存区口', station: 'tempStorage' },
-  { id: 'C', x: 2.125, y: 2.125, label: 'C 右上路口' },
+  { id: 'C', x: 2.080, y: 2.080, label: 'C 右上路口' },
   { id: 'D', x: 0.350, y: 1.200, label: 'D 粗加工口', station: 'roughProcess' },
   { id: 'E', x: 1.200, y: 1.200, label: 'E 中央十字' },
   { id: 'F', x: 2.050, y: 1.200, label: 'F 原料区口', station: 'material' },
-  { id: 'G', x: 0.275, y: 0.275, label: 'G 启停区2口', station: 'parking2' },
-  { id: 'H', x: 1.200, y: 0.275, label: 'H 二维码口', station: 'qrcode' },
-  { id: 'I', x: 2.125, y: 0.275, label: 'I 启停区1口', station: 'parking1' },
+  { id: 'G', x: 0.320, y: 0.250, label: 'G 启停区2口', station: 'parking2' },
+  { id: 'H', x: 1.200, y: 0.250, label: 'H 二维码口', station: 'qrcode' },
+  { id: 'I', x: 2.080, y: 0.250, label: 'I 启停区1口', station: 'parking1' },
 ];
 
 export const TOPO_NODE_MAP: Record<TopoNodeId, TopoNodeDef> = TOPO_NODES.reduce(
@@ -132,8 +132,8 @@ export const TOPO_EDGES: TopoEdgeDef[] = [
   { id: 'E-H', from: 'E', to: 'H', corridorWidthM: 0.40, isNarrow: true,  rect: { xMin: 1.00, xMax: 1.40, yMin: 0.55, yMax: 1.00 }, center: { x: 1.20, y: 0.775 } },
   { id: 'F-I', from: 'F', to: 'I', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.85, xMax: 2.40, yMin: 0.55, yMax: 1.00 }, center: { x: 2.08, y: 0.775 } },
   // 下行横走廊 (y: 0.00 ~ 0.55, 550mm)
-  { id: 'G-H', from: 'G', to: 'H', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.55, xMax: 1.00, yMin: 0.00, yMax: 0.55 }, center: { x: 0.775, y: 0.275 } },
-  { id: 'H-I', from: 'H', to: 'I', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.40, xMax: 1.85, yMin: 0.00, yMax: 0.55 }, center: { x: 1.625, y: 0.275 } },
+  { id: 'G-H', from: 'G', to: 'H', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.55, xMax: 1.00, yMin: 0.00, yMax: 0.55 }, center: { x: 0.775, y: 0.25 } },
+  { id: 'H-I', from: 'H', to: 'I', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.40, xMax: 1.85, yMin: 0.00, yMax: 0.55 }, center: { x: 1.625, y: 0.25 } },
 ];
 
 export const TOPO_EDGE_MAP: Record<TopoEdgeId, TopoEdgeDef> = TOPO_EDGES.reduce(
@@ -148,8 +148,8 @@ export const TOPO_EDGE_MAP: Record<TopoEdgeId, TopoEdgeDef> = TOPO_EDGES.reduce(
 export function getStationPositions(qrBoardXGrid: number): Record<StationId, WorldPoint> {
   const qrX = qrBoardXGrid * CELL_SIZE_M; // 默认 24 -> 1.200m（底墙随机 X=22~26 格）
   return {
-    parking1:     { x: 2.25, y: 0.20 }, // 右下角启停区 1
-    parking2:     { x: 0.20, y: 0.20 }, // 左下角启停区 2
+    parking1:     { x: 2.25, y: 0.15 }, // 右下角 300×300mm 启停区 1 精确中心 (180°)
+    parking2:     { x: 0.15, y: 0.15 }, // 左下角 300×300mm 启停区 2 精确中心 (0°)
     qrcode:       { x: Number(qrX.toFixed(3)), y: 0.25 }, // 底墙二维码板前
     material:     { x: 2.05, y: 1.20 }, // 右墙原料区前（距原料区 +50mm、距禁区 +50mm）
     roughProcess: { x: 0.35, y: 1.20 }, // 左墙粗加工区前（距粗加工区 +50mm、距禁区 +50mm）

@@ -169,7 +169,7 @@ function pruneCollinearWorldPoints(pts: WorldPoint[]): WorldPoint[] {
     if (d2 < 0.015) continue;
     const cross = Math.abs(((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)) / (d1 * d2));
     const dot = ((b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y)) / (d1 * d2);
-    if (cross < 0.02 && dot > 0.98) {
+    if (cross < 0.08 && dot > 0.99) {
       continue;
     }
     out.push(b);
