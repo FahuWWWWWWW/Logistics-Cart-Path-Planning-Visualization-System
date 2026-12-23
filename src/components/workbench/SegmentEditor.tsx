@@ -120,7 +120,7 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
           <input
             type="range"
             min={0.15}
-            max={1.10}
+            max={1.30}
             step={0.01}
             value={segment.maxVelMps}
             onChange={(e) => onUpdateParam({ maxVelMps: parseFloat(e.target.value) })}
@@ -162,7 +162,7 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
           </span>
           {trajectory.pivot && (
             <div className="w-full text-[10px] pt-1 border-t" style={{ borderColor: 'var(--border-subtle)', color: 'var(--warning)' }}>
-              分支 A 定点原地 S 曲线转身: ({trajectory.pivot.x.toFixed(2)}, {trajectory.pivot.y.toFixed(2)})m ·{' '}
+              旋转允许点原地 S 曲线转身: ({trajectory.pivot.x.toFixed(2)}, {trajectory.pivot.y.toFixed(2)})m ·{' '}
               {Math.round(radToDeg(trajectory.pivot.deltaYawRad))}° · T={trajectory.pivot.effectiveTimeS.toFixed(2)}s
             </div>
           )}

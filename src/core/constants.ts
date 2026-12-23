@@ -28,23 +28,25 @@ export const FW_CFG = {
   WHEEL_RADIUS_M: 0.0500,
   L_PLUS_W_M: 0.1080 + 0.1150, // 0.2230m
   K_XX: 0.992,
-  K_YY: 0.958,
+  K_YY: 0.940,                   // CM_K_YY (1.05m/s 高速横移实测精校)
   K_WW: 1.000,
   MAX_INPUT_WPS: 64,
   MAX_SAMPLES: 512,
   SAMPLE_STEP_M: 0.02,
-  DEFAULT_RADIUS_M: 0.15,
-  DEFAULT_VMAX_MPS: 0.85,        // CM_PATH_DEFAULT_VMAX (高速竞赛档 ~162RPM)
+  DEFAULT_RADIUS_M: 0.22,        // CM_PATH_DEFAULT_RADIUS (220mm 赛车大圆角，全 8 段 SAT 零碰撞)
+  DEFAULT_VMAX_MPS: 1.05,        // CM_PATH_DEFAULT_VMAX (突破 1m/s 竞速档 ~200RPM)
   MIN_V_MPS: 0.08,               // CM_PATH_MIN_V_MPS (克服麦轮静摩擦快速收口)
-  MAX_ACCEL_MPS2: 0.88,          // CM_PATH_MAX_ACCEL_MPS2 (起步/出弯切向加速度)
-  MAX_DECEL_MPS2: 0.72,          // CM_PATH_MAX_DECEL_MPS2 (进站/进E切向减速度，防过冲)
-  MAX_LAT_ACCEL_MPS2: 0.68,      // CM_PATH_MAX_LAT_ACCEL (过弯最大向心加速度)
-  MAX_YAW_RATE_RADPS: 2.30,      // CM_PATH_MAX_YAW_RATE_RADPS (宽安全区边走边转 ~132°/s)
-  PIVOT_MAX_YAW_RATE_RADPS: 2.65,// CM_PIVOT_MAX_YAW_RATE_RADPS (中心定点原地 S 曲线转身 ~152°/s)
+  MAX_ACCEL_MPS2: 1.10,          // CM_PATH_MAX_ACCEL_MPS2 (起步/出弯切向加速度)
+  MAX_DECEL_MPS2: 0.85,          // CM_PATH_MAX_DECEL_MPS2 (进站/进转点切向减速度)
+  MAX_LAT_ACCEL_MPS2: 0.95,      // CM_PATH_MAX_LAT_ACCEL (过弯最大向心加速度)
+  MAX_YAW_RATE_RADPS: 2.65,      // CM_PATH_MAX_YAW_RATE_RADPS (宽安全区 90° 边走边转 ~152°/s)
+  PIVOT_MAX_YAW_RATE_RADPS: 3.60,// CM_PIVOT_MAX_YAW_RATE_RADPS (旋转允许点纯原地 S 曲线 180° 甩头 ~206°/s)
   ROT_SAFE_CLEARANCE_M: 0.218,   // CM_ROT_SAFE_CLEARANCE_M (300x300 半对角线 212.1mm + 6mm 裕量)
-  PIVOT_WINDOW_MAX_LEN_M: 0.45,  // 分支 A 触发窄窗上限 (< 0.45m)
-  PIVOT_MIN_DYAW_RAD: 1.92,      // 分支 A 触发大角度下限 (>= 110°)
-  PIVOT_TRIGGER_DIST_M: 0.045,   // 距中心 <= 45mm 切入原地转身
+  PIVOT_FORCE_DYAW_RAD: 2.60,    // >= 150° 大掉头一律走旋转允许点纯原地转身
+  PIVOT_WINDOW_MAX_LEN_M: 0.45,  // 窄安全窗上限 (< 0.45m)
+  PIVOT_MIN_DYAW_RAD: 1.92,      // 窄安全窗大转角下限 (>= 110°)
+  PIVOT_CORNER_KAPPA_MIN: 0.5,   // 旋转允许点优先锚定拐角顶点的曲率阈值 (1/m)
+  PIVOT_TRIGGER_DIST_M: 0.045,   // 距允许点 <= 45mm 切入原地转身
   PIVOT_PAUSE_S: 0.02,           // 停顿 1 帧 (20ms) 消尽残余平移动量
   PIVOT_MIN_ROT_TIME_S: 0.35,    // 原地转身最小时长下限 (s)
   PIVOT_EARLY_BLEND_U: 0.88,     // S 曲线尾段提前衔接阈值 u >= 0.88
@@ -59,9 +61,9 @@ export const FW_CFG = {
 } as const;
 
 export const SPEED_PRESETS = [
-  { id: 'steady', label: '稳健', vMax: 0.55 },
-  { id: 'brisk',  label: '爽快', vMax: 0.72 },
-  { id: 'race',   label: '高速', vMax: 0.85 },
+  { id: 'steady', label: '稳健', vMax: 0.65 },
+  { id: 'brisk',  label: '爽快', vMax: 0.85 },
+  { id: 'race',   label: '竞速', vMax: 1.05 },
 ] as const;
 
 // ==================== 场地固定区域（物理世界系，单位：米） ====================
@@ -73,23 +75,24 @@ export const WORLD_ZONES: WorldZone[] = [
   { id: 'table3', label: '禁区 3', xMin: 0.55, xMax: 1.00, yMin: 0.55, yMax: 1.00, kind: 'table', isObstacle: true, dilateInAstar: true },
   { id: 'table4', label: '禁区 4', xMin: 1.40, xMax: 1.85, yMin: 0.55, yMax: 1.00, kind: 'table', isObstacle: true, dilateInAstar: true },
 
-  // 3 个禁入功能区（官方精确尺寸：原料区 480×150 右墙、暂存区 580×150 顶墙、粗加工区 580×150 左墙）
-  // 车体不可压入，但在 A* 中不做 3 格膨胀以允许停靠到边缘
-  { id: 'material', label: '原料区', xMin: 2.25, xMax: 2.40, yMin: 0.96, yMax: 1.44, kind: 'nogo', isObstacle: true, dilateInAstar: false },
-  { id: 'tempStorage', label: '暂存区', xMin: 0.91, xMax: 1.49, yMin: 2.25, yMax: 2.40, kind: 'nogo', isObstacle: true, dilateInAstar: false },
-  { id: 'roughProcess', label: '粗加工区', xMin: 0.00, xMax: 0.15, yMin: 0.91, yMax: 1.49, kind: 'nogo', isObstacle: true, dilateInAstar: false },
+  // 3 个功能区（官方精确尺寸：原料区 480×150 右墙、暂存区 580×150 顶墙、粗加工区 580×150 左墙）
+  // 原料区转盘实际位于场地右黑线 (x=2.400) 外侧，停靠 (2.180, 1.200) 车前缘距右墙留 +70mm，故设为非碰撞参考带但保留 218mm 旋转禁区
+  { id: 'material', label: '原料区', xMin: 2.25, xMax: 2.40, yMin: 0.96, yMax: 1.44, kind: 'nogo', isObstacle: false, isRotationBarrier: true, dilateInAstar: false },
+  { id: 'tempStorage', label: '暂存区', xMin: 0.91, xMax: 1.49, yMin: 2.25, yMax: 2.40, kind: 'nogo', isObstacle: true, isRotationBarrier: true, dilateInAstar: false },
+  { id: 'roughProcess', label: '粗加工区', xMin: 0.00, xMax: 0.15, yMin: 0.91, yMax: 1.49, kind: 'nogo', isObstacle: true, isRotationBarrier: true, dilateInAstar: false },
 ];
 
 // ==================== 9 节点拓扑路网（标准 3×3 顺序，顺时针旋转 90° + 0.32/2.08 外环拉直） ====================
 // 四角路口 A/C/G/I 取 0.320/2.080（底行 y=0.250 与二维码口 H 笔直对齐），
-// 既与工位 0.350/2.050 仅差 3cm 近乎笔直，又距加工台保持 230mm >= 218mm 保留宽安全旋转区
+// 既与工位 0.350/2.050 仅差 3cm 近乎笔直，又距加工台保持 230mm >= 218mm 保留宽安全旋转区；
+// F 原料区口靠右墙边线 x=2.180（车前缘距右黑线留 +70mm 安全余量）
 export const TOPO_NODES: TopoNodeDef[] = [
   { id: 'A', x: 0.320, y: 2.080, label: 'A 左上路口' },
   { id: 'B', x: 1.200, y: 2.050, label: 'B 暂存区口', station: 'tempStorage' },
   { id: 'C', x: 2.080, y: 2.080, label: 'C 右上路口' },
   { id: 'D', x: 0.350, y: 1.200, label: 'D 粗加工口', station: 'roughProcess' },
   { id: 'E', x: 1.200, y: 1.200, label: 'E 中央十字' },
-  { id: 'F', x: 2.050, y: 1.200, label: 'F 原料区口', station: 'material' },
+  { id: 'F', x: 2.180, y: 1.200, label: 'F 原料区口', station: 'material' },
   { id: 'G', x: 0.320, y: 0.250, label: 'G 启停区2口', station: 'parking2' },
   { id: 'H', x: 1.200, y: 0.250, label: 'H 二维码口', station: 'qrcode' },
   { id: 'I', x: 2.080, y: 0.250, label: 'I 启停区1口', station: 'parking1' },
@@ -148,7 +151,7 @@ export function getStationPositions(qrBoardXGrid: number): Record<StationId, Wor
     parking1:     { x: 2.25, y: 0.15 }, // 右下角 300×300mm 启停区 1 精确中心 (180°)
     parking2:     { x: 0.15, y: 0.15 }, // 左下角 300×300mm 启停区 2 精确中心 (0°)
     qrcode:       { x: Number(qrX.toFixed(3)), y: 0.25 }, // 底墙二维码板前
-    material:     { x: 2.05, y: 1.20 }, // 右墙原料区前（距原料区 +50mm、距禁区 +50mm）
+    material:     { x: 2.18, y: 1.20 }, // 右墙原料区前（靠右黑线边线，车前缘 x=2.330 距右墙留 +70mm 余量）
     roughProcess: { x: 0.35, y: 1.20 }, // 左墙粗加工区前（距粗加工区 +50mm、距禁区 +50mm）
     tempStorage:  { x: 1.20, y: 2.05 }, // 顶墙暂存区前（距暂存区 +50mm、距禁区 +50mm）
   };

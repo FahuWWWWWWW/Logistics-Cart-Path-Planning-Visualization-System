@@ -80,6 +80,8 @@ export interface WorldZone {
   yMax: number;
   kind: 'table' | 'nogo' | 'qr' | 'parking';
   isObstacle: boolean;
+  /** 是否计入 218mm 安全旋转禁区（如场外转盘参考带：不作为物理实体碰撞障碍，但禁止在 218mm 内旋转） */
+  isRotationBarrier?: boolean;
   /** A* 栅格中是否做 3 格膨胀（加工台膨胀；原料/粗加工/暂存不膨胀以允许贴边停靠） */
   dilateInAstar: boolean;
 }

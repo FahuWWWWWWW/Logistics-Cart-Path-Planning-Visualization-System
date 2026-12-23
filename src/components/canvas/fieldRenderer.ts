@@ -849,14 +849,19 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
           Boolean(playbackPose) &&
           Math.hypot((playbackPose?.x ?? -9) - piv.x, (playbackPose?.y ?? -9) - piv.y) < 0.28;
         const labelOffsetY = carNearPivot ? Math.max(28, CAR_HALF_M * pxPerM + 14) : -21;
+        const nearRight = pp.px > w - 105;
+        const nearLeft = pp.px < 105;
+        const labelAlign: CanvasTextAlign = nearRight ? 'right' : nearLeft ? 'left' : 'center';
+        const labelX = nearRight ? Math.min(w - 8, pp.px + 14) : nearLeft ? Math.max(8, pp.px - 14) : pp.px;
         drawOutlinedText(
           ctx,
           `原地转身 ${arrow}${pivDeg > 0 ? '+' : ''}${pivDeg}° · ${piv.effectiveTimeS.toFixed(2)}s`,
-          pp.px,
+          labelX,
           pp.py + labelOffsetY,
           pivotColor,
           pal.labelOutline,
-          "700 10px 'JetBrains Mono', monospace"
+          "700 10px 'JetBrains Mono', monospace",
+          labelAlign
         );
       }
       ctx.restore();

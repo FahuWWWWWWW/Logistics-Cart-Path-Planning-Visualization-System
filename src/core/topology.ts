@@ -205,9 +205,20 @@ export function planTopologySegment(
 
   const rawPts: WorldPoint[] = [startPt];
   for (let i = 0; i < nodePath.length; i++) {
-    const n = TOPO_NODE_MAP[nodePath[i]];
+    const nid = nodePath[i];
+    // 外环直穿路过侧边工位口 (C-F-I / A-D-G / A-B-C) 时省略过境工位节点，保持外环笔直不蛇形
+    if (i > 0 && i < nodePath.length - 1) {
+      const prev = nodePath[i - 1];
+      const next = nodePath[i + 1];
+      const isOuterBypass =
+        (nid === 'F' && ((prev === 'C' && next === 'I') || (prev === 'I' && next === 'C'))) ||
+        (nid === 'D' && ((prev === 'A' && next === 'G') || (prev === 'G' && next === 'A'))) ||
+        (nid === 'B' && ((prev === 'A' && next === 'C') || (prev === 'C' && next === 'A')));
+      if (isOuterBypass) continue;
+    }
+    const n = TOPO_NODE_MAP[nid];
     // 首尾节点仅当与站点停靠点几乎重合 (< 8cm，如 B/D/F/H) 时由站点直接接管；
-    // 保留启停区出入库引导路口 (I/G)，防止斜切擦碰原料区/粗加工区边角
+    // 保留启停区出入库引导路口 (I/G)，防止斜切擦碰功能区边角
     if (i === 0 && dist2d(startPt.x, startPt.y, n.x, n.y) < 0.08) continue;
     if (i === nodePath.length - 1 && dist2d(endPt.x, endPt.y, n.x, n.y) < 0.08) continue;
     rawPts.push({ x: n.x, y: n.y });

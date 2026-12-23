@@ -30,7 +30,7 @@ import { buildDilatedOccupancyGrid, planAStarSegment } from '../core/astar';
 import { buildSegmentTrajectory } from '../core/trajectory';
 import { checkSegmentCollision } from '../core/collision';
 
-const STORAGE_KEY = 'gc2027_route_workbench_v5_aligned';
+const STORAGE_KEY = 'gc2027_route_workbench_v6_race105';
 
 function computeSegmentWaypoints(
   template: Omit<RouteSegmentConfig, 'waypoints'>,

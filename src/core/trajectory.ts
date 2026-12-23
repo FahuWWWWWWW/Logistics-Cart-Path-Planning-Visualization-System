@@ -9,7 +9,7 @@ import {
 import { FIELD_SIZE_M, FW_CFG, WORLD_ZONES } from './constants';
 import { clamp, degToRad, dist2d, radToDeg, wrapRad } from './coords';
 
-const OBSTACLE_ZONES = WORLD_ZONES.filter((z) => z.isObstacle);
+const ROTATION_BARRIER_ZONES = WORLD_ZONES.filter((z) => z.isObstacle || z.isRotationBarrier);
 
 /** 点到轴对齐矩形 AABB 的欧氏距离 (m) — 对齐 chassis_path_planner.c:dist_point_to_aabb */
 function distPointToAabb(
@@ -42,8 +42,8 @@ export function isSafeRotationPoint(
     return false;
   }
 
-  for (let i = 0; i < OBSTACLE_ZONES.length; i++) {
-    if (distPointToAabb(xM, yM, OBSTACLE_ZONES[i]) < FW_CFG.ROT_SAFE_CLEARANCE_M) {
+  for (let i = 0; i < ROTATION_BARRIER_ZONES.length; i++) {
+    if (distPointToAabb(xM, yM, ROTATION_BARRIER_ZONES[i]) < FW_CFG.ROT_SAFE_CLEARANCE_M) {
       return false;
     }
   }
@@ -417,7 +417,26 @@ export function buildSegmentTrajectory(
   let pivotStartYawRad = 0;
   let pivotDeltaYawRad = 0;
 
-  // ==================== 1. 两分支航向规划（1:1 对齐 chassis_path_planner.c:236-312） ====================
+  // ==================== 0. 预先计算全段离散 Menger 曲率（供 180° 原地转身锚定拐角顶点与曲率限速共用） ====================
+  for (let i = 0; i < n; i++) {
+    let kappa = 0;
+    if (i > 0 && i + 1 < n) {
+      const x0 = pts[i - 1].x, y0 = pts[i - 1].y;
+      const x1 = pts[i].x,     y1 = pts[i].y;
+      const x2 = pts[i + 1].x, y2 = pts[i + 1].y;
+      const d1 = dist2d(x0, y0, x1, y1);
+      const d2 = dist2d(x1, y1, x2, y2);
+      const d3 = dist2d(x0, y0, x2, y2);
+      const denom = d1 * d2 * d3;
+      if (denom > 1e-7) {
+        const area2 = Math.abs((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0));
+        kappa = (2 * area2) / denom;
+      }
+    }
+    kappaArr[i] = kappa;
+  }
+
+  // ==================== 1. 统一旋转允许点航向规划（1:1 对齐 chassis_path_planner.c:267-361） ====================
   yawArr[0] = wrapRad(kfs[0].yawRad);
   for (let segIdx = 0; segIdx + 1 < kfs.length; segIdx++) {
     const idxA = Math.min(kfs[segIdx].sampleIdx, n - 1);
@@ -460,21 +479,31 @@ export function buildSegmentTrajectory(
     }
 
     if (bestLen > 1e-3) {
-      // 分支 A：窄安全窗 (< 0.45m) 且大转角 (>= 110° / 1.92 rad) -> 中心定点纯原地 S 曲线转身
-      if (
-        pivotIdx === -1 &&
-        Math.abs(dyaw) >= FW_CFG.PIVOT_MIN_DYAW_RAD &&
-        bestLen < FW_CFG.PIVOT_WINDOW_MAX_LEN_M
-      ) {
-        const mid = Math.floor((bestA + bestB) / 2);
-        pivotIdx = mid;
+      // 统一旋转原则：凡 180° 大掉头 (|Δyaw| >= 150° / 2.60rad) 或窄安全窗大转角 (< 0.45m 且 >= 110°)，
+      // 一律在旋转允许点（有显著拐角取最大曲率拐角顶点，直道取几何中心）纯原地 S 曲线转够再继续；
+      // 其余宽区中小角度（如 90° 外环过弯）保持连续边走边转不停车
+      const needPivot =
+        Math.abs(dyaw) >= FW_CFG.PIVOT_FORCE_DYAW_RAD ||
+        (Math.abs(dyaw) >= FW_CFG.PIVOT_MIN_DYAW_RAD && bestLen < FW_CFG.PIVOT_WINDOW_MAX_LEN_M);
+      if (pivotIdx === -1 && needPivot) {
+        let pivot = Math.floor((bestA + bestB) / 2);
+        let maxK = 0;
+        for (let i = bestA; i <= bestB; i++) {
+          if (kappaArr[i] > maxK) {
+            maxK = kappaArr[i];
+            if (maxK > FW_CFG.PIVOT_CORNER_KAPPA_MIN) {
+              pivot = i;
+            }
+          }
+        }
+        pivotIdx = pivot;
         pivotStartYawRad = yawA;
         pivotDeltaYawRad = dyaw;
         for (let i = idxA; i <= idxB; i++) {
-          yawArr[i] = i < mid ? yawA : yawB;
+          yawArr[i] = i < pivot ? yawA : yawB;
         }
       } else {
-        // 分支 B：宽安全区或中小转角 -> 弧长域 C1 S 曲线 (3r^2 - 2r^3) 连续边走边转不停车
+        // 宽区中小转角 -> 弧长域 C1 S 曲线 (3r^2 - 2r^3) 连续边走边转不停车
         for (let i = idxA; i <= idxB; i++) {
           if (i <= bestA) {
             yawArr[i] = yawA;
@@ -496,23 +525,9 @@ export function buildSegmentTrajectory(
     }
   }
 
-  // ==================== 2. 曲率限速 + 旋转角速度耦合限速（1:1 对齐 chassis_path_planner.c:314-365） ====================
+  // ==================== 2. 曲率限速 + 旋转角速度耦合限速（1:1 对齐 chassis_path_planner.c:364-400） ====================
   for (let i = 0; i < n; i++) {
-    let kappa = 0;
-    if (i > 0 && i + 1 < n) {
-      const x0 = pts[i - 1].x, y0 = pts[i - 1].y;
-      const x1 = pts[i].x,     y1 = pts[i].y;
-      const x2 = pts[i + 1].x, y2 = pts[i + 1].y;
-      const d1 = dist2d(x0, y0, x1, y1);
-      const d2 = dist2d(x1, y1, x2, y2);
-      const d3 = dist2d(x0, y0, x2, y2);
-      const denom = d1 * d2 * d3;
-      if (denom > 1e-7) {
-        const area2 = Math.abs((x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0));
-        kappa = (2 * area2) / denom;
-      }
-    }
-    kappaArr[i] = kappa;
+    const kappa = kappaArr[i];
 
     // 定点原地转身点：速度置 0，交由前后向加减速扫描自然生成平滑双梯形速度曲线
     if (i === pivotIdx) {
