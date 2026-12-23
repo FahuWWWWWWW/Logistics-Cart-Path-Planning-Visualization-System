@@ -529,44 +529,26 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
         pal.labelOutline,
         "600 10px 'Inter', sans-serif"
       );
-    } else if (z.kind === 'qr') {
-      // 官方雷达第 12 号格 480×480mm 中央二维码区（可通行淡青虚线框，标签放顶内侧避开中央 E 点）
-      ctx.fillStyle = pal.qrFill;
-      ctx.fillRect(tl.px, tl.py, zw, zh);
-      ctx.save();
-      ctx.strokeStyle = pal.qrStroke;
-      ctx.lineWidth = 1.1;
-      ctx.setLineDash([4, 3]);
-      ctx.strokeRect(tl.px, tl.py, zw, zh);
-      ctx.restore();
-
-      drawOutlinedText(
-        ctx,
-        '二维码区',
-        tl.px + zw / 2,
-        tl.py + 11,
-        pal.qrStroke,
-        pal.labelOutline,
-        "600 9.5px 'Inter', sans-serif"
-      );
-
-      // 底墙实体二维码板物理指示条（中心 X = qrBoardYGrid * 0.05，默认 1.20m）
-      const qrWorldX = qrBoardYGrid * CELL_SIZE_M;
-      const qrTl = worldToCanvas({ x: qrWorldX - 0.10, y: 0.06 }, w, h);
-      const qrBr = worldToCanvas({ x: qrWorldX + 0.10, y: 0.00 }, w, h);
-      ctx.fillStyle = pal.qrStroke;
-      ctx.fillRect(qrTl.px, qrTl.py, qrBr.px - qrTl.px, qrBr.py - qrTl.py);
-
-      drawOutlinedText(
-        ctx,
-        'QR板',
-        (qrTl.px + qrBr.px) / 2,
-        qrTl.py - 10,
-        pal.qrStroke,
-        pal.labelOutline,
-        "700 10px 'JetBrains Mono', monospace"
-      );
     }
+  }
+
+  // 底墙实体二维码板物理指示条（中心 X = qrBoardYGrid * 0.05，默认 1.20m）
+  {
+    const qrWorldX = qrBoardYGrid * CELL_SIZE_M;
+    const qrTl = worldToCanvas({ x: qrWorldX - 0.10, y: 0.06 }, w, h);
+    const qrBr = worldToCanvas({ x: qrWorldX + 0.10, y: 0.00 }, w, h);
+    ctx.fillStyle = pal.qrStroke;
+    ctx.fillRect(qrTl.px, qrTl.py, qrBr.px - qrTl.px, qrBr.py - qrTl.py);
+
+    drawOutlinedText(
+      ctx,
+      'QR板',
+      (qrTl.px + qrBr.px) / 2,
+      qrTl.py - 10,
+      pal.qrStroke,
+      pal.labelOutline,
+      "700 10px 'JetBrains Mono', monospace"
+    );
   }
 
   // 5. 启停区 1 / 2（300×300mm 精确框：右下启停1 180°、左下启停2 0°）

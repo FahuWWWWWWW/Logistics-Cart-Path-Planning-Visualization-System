@@ -78,9 +78,6 @@ export const WORLD_ZONES: WorldZone[] = [
   { id: 'material', label: '原料区', xMin: 2.25, xMax: 2.40, yMin: 0.96, yMax: 1.44, kind: 'nogo', isObstacle: true, dilateInAstar: false },
   { id: 'tempStorage', label: '暂存区', xMin: 0.91, xMax: 1.49, yMin: 2.25, yMax: 2.40, kind: 'nogo', isObstacle: true, dilateInAstar: false },
   { id: 'roughProcess', label: '粗加工区', xMin: 0.00, xMax: 0.15, yMin: 0.91, yMax: 1.49, kind: 'nogo', isObstacle: true, dilateInAstar: false },
-
-  // 二维码区（官方雷达 5×5 方格第 12 号格，480×480mm 位于场地正中央，可通行）
-  { id: 'qrcode', label: '二维码区', xMin: 0.96, xMax: 1.44, yMin: 0.96, yMax: 1.44, kind: 'qr', isObstacle: false, dilateInAstar: false },
 ];
 
 // ==================== 9 节点拓扑路网（标准 3×3 顺序，顺时针旋转 90° + 0.32/2.08 外环拉直） ====================
