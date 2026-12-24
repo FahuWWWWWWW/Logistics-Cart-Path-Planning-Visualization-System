@@ -166,6 +166,7 @@ const App: React.FC = () => {
     const content = generatePresetRouteHeader({
       startParking: planner.startParking,
       qrBoardYGrid: planner.qrBoardYGrid,
+      stationOffsets: planner.stationOffsets,
       blockedEdges: planner.blockedEdges,
       narrowCorridorPenalty: planner.narrowCorridorPenalty,
       segments: planner.segments,
@@ -184,6 +185,7 @@ const App: React.FC = () => {
       narrowCorridorPenalty: planner.narrowCorridorPenalty,
       startParking: planner.startParking,
       qrBoardYGrid: planner.qrBoardYGrid,
+      stationOffsets: planner.stationOffsets,
       blockedEdges: planner.blockedEdges,
       obstacles: planner.obstacles,
       segments: planner.segments,
@@ -839,6 +841,17 @@ const App: React.FC = () => {
                 startParking={planner.startParking}
                 qrBoardYGrid={planner.qrBoardYGrid}
                 onQrBoardYChange={planner.setQrBoardYGrid}
+                stations={planner.stations}
+                stationOffsets={planner.stationOffsets}
+                onStationOffsetChange={planner.setStationOffset}
+                onApplyTrainingFieldPreset={() => {
+                  planner.applyTrainingFieldPreset();
+                  pushToast('已恢复当前训练场默认（粗加工 Y=1.225）', 'info');
+                }}
+                onApplyNationalStandardPreset={() => {
+                  planner.applyNationalStandardPreset();
+                  pushToast('已重置为国赛理论标准（全部工位归 1.200）', 'info');
+                }}
                 blockedEdges={planner.blockedEdges}
                 onToggleTopoEdge={handleToggleTopoEdge}
                 obstacles={planner.obstacles}

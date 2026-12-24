@@ -29,6 +29,15 @@ export type StationId =
   | 'roughProcess'
   | 'tempStorage';
 
+export type TunableStationId = 'qrcode' | 'material' | 'roughProcess' | 'tempStorage';
+
+export interface StationOffsetMm {
+  dxMm: number;
+  dyMm: number;
+}
+
+export type StationOffsetsMap = Partial<Record<TunableStationId, StationOffsetMm>>;
+
 export type TopoNodeId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I';
 
 export type TopoEdgeId =
@@ -199,6 +208,7 @@ export interface RouteProjectFile {
   narrowCorridorPenalty: number;
   startParking: ParkingId;
   qrBoardYGrid: number;
+  stationOffsets?: StationOffsetsMap;
   blockedEdges: TopoEdgeId[];
   obstacles: DynamicObstacle[];
   segments: Omit<RouteSegmentConfig, 'rawAstarPath'>[];

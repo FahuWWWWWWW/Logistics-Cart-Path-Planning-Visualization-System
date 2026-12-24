@@ -117,12 +117,12 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
     description: '发送稀疏物理世界坐标航点 (m / rad)，下位机自动执行共线抽稀 → 二阶贝塞尔圆角 → 50Hz 全向 Pure Pursuit 跟踪。',
     fields: [
       { field: 'waypoints', type: '{x,y,theta?}[]', required: true, desc: '米制世界坐标航点（≤63点，原点左下角）' },
-      { field: 'corner_radius', type: 'number', required: false, desc: '拐角贝塞尔圆角半径 (m)，默认 0.15' },
-      { field: 'max_speed', type: 'number', required: false, desc: '最大巡航线速度 (m/s)，默认 0.85' },
+      { field: 'corner_radius', type: 'number', required: false, desc: '拐角贝塞尔圆角半径 (m)，默认 0.16' },
+      { field: 'max_speed', type: 'number', required: false, desc: '最大巡航线速度 (m/s)，默认 0.88' },
       { field: 'step_index', type: 'number', required: false, desc: '赛程段号 (0~7，用于日志追踪)' },
       { field: 'step_name', type: 'string', required: false, desc: '赛程段名' },
     ],
-    example: '{"ver":"1.0.0","type":"SET_PATH","seq":1,"ts":1700000000,"data":{"waypoints":[{"x":2.15,"y":1.20,"theta":-1.571}],"corner_radius":0.15,"max_speed":0.85,"step_index":0,"step_name":"启停区→二维码区"}}',
+    example: '{"ver":"1.0.0","type":"SET_PATH","seq":1,"ts":1700000000,"data":{"waypoints":[{"x":2.080,"y":0.250},{"x":1.200,"y":0.250,"theta":3.1416}],"corner_radius":0.16,"max_speed":0.88,"step_index":0,"step_name":"启停区 → 二维码区"}}',
   },
   {
     type: 'SET_TARGET',
@@ -135,7 +135,7 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
       { field: 'y', type: 'number', required: true, desc: '目标世界 Y (m)' },
       { field: 'theta', type: 'number', required: false, desc: '目标朝向 (rad)，省略时保持当前航向' },
     ],
-    example: '{"ver":"1.0.0","type":"SET_TARGET","seq":2,"ts":1700000000,"data":{"x":1.20,"y":2.15,"theta":1.571}}',
+    example: '{"ver":"1.0.0","type":"SET_TARGET","seq":2,"ts":1700000000,"data":{"x":1.200,"y":2.050,"theta":1.5708}}',
   },
   {
     type: 'EMERGENCY_STOP',
@@ -199,7 +199,7 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
       { field: 'odom_y', type: 'number', required: true, desc: '世界 Y 坐标 (m)' },
       { field: 'yaw', type: 'number', required: true, desc: '融合航向角 (°，CCW 为正)' },
     ],
-    example: '{"ver":"1.0.0","type":"TELEMETRY","seq":0,"ts":12345,"data":{"vol":24.12,"match_phase":1,"picked":0,"placed":0,"odom_x":2.200,"odom_y":2.250,"yaw":-90.000}}',
+    example: '{"ver":"1.0.0","type":"TELEMETRY","seq":0,"ts":12345,"data":{"vol":24.12,"match_phase":1,"picked":0,"placed":0,"odom_x":2.250,"odom_y":0.150,"yaw":180.000}}',
   },
   {
     type: 'STATUS',
@@ -213,7 +213,7 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
       { field: 'theta', type: 'number', required: true, desc: '航向角 (rad)' },
       { field: 'yaw', type: 'number', required: true, desc: '航向角 (°)' },
     ],
-    example: '{"ver":"1.0.0","type":"STATUS","seq":5,"ts":12500,"data":{"x":1.200,"y":2.150,"theta":1.571,"yaw":90.0}}',
+    example: '{"ver":"1.0.0","type":"STATUS","seq":5,"ts":12500,"data":{"x":1.200,"y":2.050,"theta":1.5708,"yaw":90.0}}',
   },
   {
     type: 'ACK',
@@ -239,7 +239,7 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
       { field: 'y', type: 'number', required: false, desc: '到达 Y (m)' },
       { field: 'yaw', type: 'number', required: false, desc: '到达航向 (°)' },
     ],
-    example: '{"ver":"1.0.0","type":"ARRIVED","seq":1,"ts":18200,"data":{"step":0,"x":2.15,"y":1.20,"yaw":-90.0}}',
+    example: '{"ver":"1.0.0","type":"ARRIVED","seq":1,"ts":18200,"data":{"step":0,"x":1.200,"y":0.250,"yaw":180.0}}',
   },
   {
     type: 'TASK_CODE / QR_RESULT',

@@ -3,10 +3,12 @@ import {
   PresetAction,
   RouteSegmentConfig,
   StationId,
+  StationOffsetsMap,
   TopoEdgeDef,
   TopoEdgeId,
   TopoNodeDef,
   TopoNodeId,
+  TunableStationId,
   WorldPoint,
   WorldZone,
 } from '../types';
@@ -28,17 +30,17 @@ export const FW_CFG = {
   WHEEL_RADIUS_M: 0.0500,
   L_PLUS_W_M: 0.1080 + 0.1150, // 0.2230m
   K_XX: 0.992,
-  K_YY: 0.940,                   // CM_K_YY (1.05m/s 高速横移实测精校)
+  K_YY: 0.940,                   // CM_K_YY (高速横移滑移实测精校)
   K_WW: 1.000,
   MAX_INPUT_WPS: 64,
   MAX_SAMPLES: 512,
   SAMPLE_STEP_M: 0.02,
-  DEFAULT_RADIUS_M: 0.22,        // CM_PATH_DEFAULT_RADIUS (220mm 赛车大圆角，全 8 段 SAT 零碰撞)
-  DEFAULT_VMAX_MPS: 1.05,        // CM_PATH_DEFAULT_VMAX (突破 1m/s 竞速档 ~200RPM)
+  DEFAULT_RADIUS_M: 0.16,        // CM_PATH_DEFAULT_RADIUS (160mm 黄金抓地圆角，兼顾过弯与防打滑)
+  DEFAULT_VMAX_MPS: 0.88,        // CM_PATH_DEFAULT_VMAX (黄金抓地甜点档 ~168RPM)
   MIN_V_MPS: 0.08,               // CM_PATH_MIN_V_MPS (克服麦轮静摩擦快速收口)
-  MAX_ACCEL_MPS2: 1.10,          // CM_PATH_MAX_ACCEL_MPS2 (起步/出弯切向加速度)
-  MAX_DECEL_MPS2: 0.85,          // CM_PATH_MAX_DECEL_MPS2 (进站/进转点切向减速度)
-  MAX_LAT_ACCEL_MPS2: 0.95,      // CM_PATH_MAX_LAT_ACCEL (过弯最大向心加速度)
+  MAX_ACCEL_MPS2: 0.85,          // CM_PATH_MAX_ACCEL_MPS2 (起步/出弯防打滑甜点加速度)
+  MAX_DECEL_MPS2: 0.70,          // CM_PATH_MAX_DECEL_MPS2 (进站/进转点精准稳停减速度)
+  MAX_LAT_ACCEL_MPS2: 0.65,      // CM_PATH_MAX_LAT_ACCEL (过弯防离心甩滑向心加速度上限)
   MAX_YAW_RATE_RADPS: 2.65,      // CM_PATH_MAX_YAW_RATE_RADPS (宽安全区 90° 边走边转 ~152°/s)
   PIVOT_MAX_YAW_RATE_RADPS: 3.60,// CM_PIVOT_MAX_YAW_RATE_RADPS (旋转允许点纯原地 S 曲线 180° 甩头 ~206°/s)
   ROT_SAFE_CLEARANCE_M: 0.218,   // CM_ROT_SAFE_CLEARANCE_M (300x300 半对角线 212.1mm + 6mm 裕量)
@@ -62,9 +64,20 @@ export const FW_CFG = {
 
 export const SPEED_PRESETS = [
   { id: 'steady', label: '稳健', vMax: 0.65 },
-  { id: 'brisk',  label: '爽快', vMax: 0.85 },
-  { id: 'race',   label: '竞速', vMax: 1.05 },
+  { id: 'sweet',  label: '甜点', vMax: 0.88 },
+  { id: 'race',   label: '极速', vMax: 1.05 },
 ] as const;
+
+export const STATION_OFFSET_MIN_MM = -50;
+export const STATION_OFFSET_MAX_MM = 50;
+export const STATION_OFFSET_STEP_MM = 5;
+
+export const TUNABLE_STATIONS: { id: TunableStationId; label: string; short: string }[] = [
+  { id: 'qrcode', label: '二维码区', short: 'QR' },
+  { id: 'material', label: '原料区', short: 'M' },
+  { id: 'roughProcess', label: '粗加工区', short: 'RP' },
+  { id: 'tempStorage', label: '暂存区', short: 'TS' },
+];
 
 // ==================== 场地固定区域（物理世界系，单位：米） ====================
 // 原点 (0, 0) 在左下角，+X 向右，+Y 向上（已顺时针旋转 90° 并严格对齐官方实测尺寸）
@@ -90,7 +103,7 @@ export const TOPO_NODES: TopoNodeDef[] = [
   { id: 'A', x: 0.320, y: 2.080, label: 'A 左上路口' },
   { id: 'B', x: 1.200, y: 2.050, label: 'B 暂存区口', station: 'tempStorage' },
   { id: 'C', x: 2.080, y: 2.080, label: 'C 右上路口' },
-  { id: 'D', x: 0.350, y: 1.200, label: 'D 粗加工口', station: 'roughProcess' },
+  { id: 'D', x: 0.350, y: 1.225, label: 'D 粗加工口', station: 'roughProcess' },
   { id: 'E', x: 1.200, y: 1.200, label: 'E 中央十字' },
   { id: 'F', x: 2.180, y: 1.200, label: 'F 原料区口', station: 'material' },
   { id: 'G', x: 0.320, y: 0.250, label: 'G 启停区2口', station: 'parking2' },
@@ -144,17 +157,79 @@ export const TOPO_EDGE_MAP: Record<TopoEdgeId, TopoEdgeDef> = TOPO_EDGES.reduce(
   {} as Record<TopoEdgeId, TopoEdgeDef>
 );
 
-// ==================== 站点物理坐标与发车朝向（顺时针旋转 90°） ====================
-export function getStationPositions(qrBoardXGrid: number): Record<StationId, WorldPoint> {
+// ==================== 工位现场微调与站点物理坐标（顺时针旋转 90° + 方案 A） ====================
+function clampOffsetMm(v: unknown): number {
+  const n = typeof v === 'number' && Number.isFinite(v) ? v : 0;
+  const snapped = Math.round(n / STATION_OFFSET_STEP_MM) * STATION_OFFSET_STEP_MM;
+  return Math.max(STATION_OFFSET_MIN_MM, Math.min(STATION_OFFSET_MAX_MM, snapped));
+}
+
+/** 清洗并规范化工位微调偏移（限幅 [-50, +50]mm、5mm 步进，剔除全零项） */
+export function sanitizeStationOffsets(raw?: StationOffsetsMap | null): StationOffsetsMap {
+  if (!raw || typeof raw !== 'object') return {};
+  const out: StationOffsetsMap = {};
+  for (const { id } of TUNABLE_STATIONS) {
+    const entry = raw[id];
+    if (!entry || typeof entry !== 'object') continue;
+    const dxMm = clampOffsetMm(entry.dxMm);
+    const dyMm = clampOffsetMm(entry.dyMm);
+    if (dxMm !== 0 || dyMm !== 0) {
+      out[id] = { dxMm, dyMm };
+    }
+  }
+  return out;
+}
+
+/** 结合底墙二维码板格位与工位现场微调偏移 (mm) 计算各站点实际世界坐标 (m) */
+export function getStationPositions(
+  qrBoardXGrid: number,
+  stationOffsets?: StationOffsetsMap
+): Record<StationId, WorldPoint> {
   const qrX = qrBoardXGrid * CELL_SIZE_M; // 默认 24 -> 1.200m（底墙随机 X=22~26 格）
-  return {
-    parking1:     { x: 2.25, y: 0.15 }, // 右下角 300×300mm 启停区 1 精确中心 (180°)
-    parking2:     { x: 0.15, y: 0.15 }, // 左下角 300×300mm 启停区 2 精确中心 (0°)
-    qrcode:       { x: Number(qrX.toFixed(3)), y: 0.25 }, // 底墙二维码板前
-    material:     { x: 2.18, y: 1.20 }, // 右墙原料区前（靠右黑线边线，车前缘 x=2.330 距右墙留 +70mm 余量）
-    roughProcess: { x: 0.35, y: 1.20 }, // 左墙粗加工区前（距粗加工区 +50mm、距禁区 +50mm）
-    tempStorage:  { x: 1.20, y: 2.05 }, // 顶墙暂存区前（距暂存区 +50mm、距禁区 +50mm）
+  const base: Record<StationId, WorldPoint> = {
+    parking1:     { x: 2.250, y: 0.150 }, // 右下角 300×300mm 启停区 1 精确中心 (180°)
+    parking2:     { x: 0.150, y: 0.150 }, // 左下角 300×300mm 启停区 2 精确中心 (0°)
+    qrcode:       { x: Number(qrX.toFixed(3)), y: 0.250 }, // 底墙二维码板前
+    material:     { x: 2.180, y: 1.200 }, // 右墙原料区前（靠右黑线边线，车前缘 x=2.330 距右墙留 +70mm 余量）
+    roughProcess: { x: 0.350, y: 1.225 }, // 左墙粗加工区前（对齐当前实物场地布 ② 号环 y=1.225）
+    tempStorage:  { x: 1.200, y: 2.050 }, // 顶墙暂存区前（距暂存区 +50mm、距禁区 +50mm）
   };
+
+  if (!stationOffsets) return base;
+
+  const clampWorld = (v: number) => Math.max(CAR_HALF_M, Math.min(FIELD_SIZE_M - CAR_HALF_M, v));
+  const apply = (id: TunableStationId) => {
+    const off = stationOffsets[id];
+    if (!off) return;
+    const dx = clampOffsetMm(off.dxMm) / 1000;
+    const dy = clampOffsetMm(off.dyMm) / 1000;
+    base[id] = {
+      x: Number(clampWorld(base[id].x + dx).toFixed(3)),
+      y: Number(clampWorld(base[id].y + dy).toFixed(3)),
+    };
+  };
+
+  apply('qrcode');
+  apply('material');
+  apply('roughProcess');
+  apply('tempStorage');
+  return base;
+}
+
+/** 根据当前生效站点坐标生成同步后的 9 节点拓扑表（B/D/F/H 跟随现场微调） */
+export function getEffectiveTopoNodes(stations: Record<StationId, WorldPoint>): TopoNodeDef[] {
+  return TOPO_NODES.map((node) => {
+    if (
+      node.station === 'tempStorage' ||
+      node.station === 'roughProcess' ||
+      node.station === 'material' ||
+      node.station === 'qrcode'
+    ) {
+      const sp = stations[node.station];
+      return { ...node, x: sp.x, y: sp.y };
+    }
+    return { ...node };
+  });
 }
 
 export function getStartYawDeg(parking: ParkingId): number {

@@ -8,14 +8,19 @@ import {
   RouteSegmentConfig,
   SegmentCollisionReport,
   StationId,
+  StationOffsetMm,
+  StationOffsetsMap,
   TopoEdgeId,
+  TunableStationId,
   WorldPoint,
 } from '../types';
 import {
   createDefaultSegmentsTemplate,
   DEFAULT_OBSTACLE_DIAMETER_M,
+  getEffectiveTopoNodes,
   getStartYawDeg,
   getStationPositions,
+  sanitizeStationOffsets,
   TOPO_EDGE_MAP,
   TOPO_EDGES,
 } from '../core/constants';
@@ -30,7 +35,7 @@ import { buildDilatedOccupancyGrid, planAStarSegment } from '../core/astar';
 import { buildSegmentTrajectory } from '../core/trajectory';
 import { checkSegmentCollision } from '../core/collision';
 
-const STORAGE_KEY = 'gc2027_route_workbench_v6_race105';
+const STORAGE_KEY = 'gc2027_route_workbench_v7_sweet88';
 
 function computeSegmentWaypoints(
   template: Omit<RouteSegmentConfig, 'waypoints'>,
@@ -76,9 +81,10 @@ function buildInitialSegments(
   engine: PlannerEngine,
   blockedEdges: TopoEdgeId[],
   obstacles: DynamicObstacle[],
-  narrowPenalty: number
+  narrowPenalty: number,
+  stationOffsets?: StationOffsetsMap
 ): RouteSegmentConfig[] {
-  const stations = getStationPositions(qrBoardYGrid);
+  const stations = getStationPositions(qrBoardYGrid, stationOffsets);
   const blockedSet = new Set(blockedEdges);
   const grid = engine === 'astar' ? buildDilatedOccupancyGrid(obstacles) : undefined;
   return createDefaultSegmentsTemplate(startParking).map((tpl) =>
@@ -91,6 +97,7 @@ interface PersistedDraft {
   narrowCorridorPenalty: number;
   startParking: ParkingId;
   qrBoardYGrid: number;
+  stationOffsets?: StationOffsetsMap;
   blockedEdges: TopoEdgeId[];
   obstacles: DynamicObstacle[];
   segments: RouteSegmentConfig[];
@@ -125,6 +132,9 @@ export function useRoutePlanner() {
   const [qrBoardYGrid, setQrBoardYGridState] = useState<number>(
     saved?.qrBoardYGrid ?? 24
   );
+  const [stationOffsets, setStationOffsetsState] = useState<StationOffsetsMap>(() =>
+    sanitizeStationOffsets(saved?.stationOffsets)
+  );
   const [blockedEdges, setBlockedEdges] = useState<TopoEdgeId[]>(
     saved?.blockedEdges ?? []
   );
@@ -133,7 +143,7 @@ export function useRoutePlanner() {
   );
   const [segments, setSegments] = useState<RouteSegmentConfig[]>(() =>
     saved?.segments ??
-    buildInitialSegments('parking1', 24, 'topology', [], [], 1.15)
+    buildInitialSegments('parking1', 24, 'topology', [], [], 1.15, {})
   );
   const [selectedSegmentIndex, setSelectedSegmentIndex] = useState<number>(0);
 
@@ -145,6 +155,7 @@ export function useRoutePlanner() {
         narrowCorridorPenalty,
         startParking,
         qrBoardYGrid,
+        stationOffsets,
         blockedEdges,
         obstacles,
         segments: segments.map(({ rawAstarPath: _drop, ...rest }) => rest),
@@ -153,15 +164,19 @@ export function useRoutePlanner() {
     } catch {
       // ignore storage quota errors
     }
-  }, [plannerEngine, narrowCorridorPenalty, startParking, qrBoardYGrid, blockedEdges, obstacles, segments]);
+  }, [plannerEngine, narrowCorridorPenalty, startParking, qrBoardYGrid, stationOffsets, blockedEdges, obstacles, segments]);
 
-  const stations = useMemo(() => getStationPositions(qrBoardYGrid), [qrBoardYGrid]);
+  const stations = useMemo(
+    () => getStationPositions(qrBoardYGrid, stationOffsets),
+    [qrBoardYGrid, stationOffsets]
+  );
+  const effectiveTopoNodes = useMemo(() => getEffectiveTopoNodes(stations), [stations]);
   const blockedEdgeSet = useMemo(() => new Set(blockedEdges), [blockedEdges]);
   const occupancyGrid = useMemo(() => buildDilatedOccupancyGrid(obstacles), [obstacles]);
 
   const floydResult = useMemo(
-    () => computeFloydWarshall(blockedEdgeSet, narrowCorridorPenalty),
-    [blockedEdgeSet, narrowCorridorPenalty]
+    () => computeFloydWarshall(blockedEdgeSet, narrowCorridorPenalty, effectiveTopoNodes),
+    [blockedEdgeSet, narrowCorridorPenalty, effectiveTopoNodes]
   );
 
   // 串行构建 8 段真实物理轨迹（每段起点朝向衔接前一段目标朝向，并传入动态障碍以扣除安全旋转区）
@@ -216,6 +231,7 @@ export function useRoutePlanner() {
       engine?: PlannerEngine;
       parking?: ParkingId;
       qrY?: number;
+      offsets?: StationOffsetsMap;
       edges?: TopoEdgeId[];
       obs?: DynamicObstacle[];
       penalty?: number;
@@ -225,10 +241,11 @@ export function useRoutePlanner() {
       const nextEngine = opts.engine ?? plannerEngine;
       const nextParking = opts.parking ?? startParking;
       const nextQrY = opts.qrY ?? qrBoardYGrid;
+      const nextOffsets = opts.offsets ?? stationOffsets;
       const nextEdges = opts.edges ?? blockedEdges;
       const nextObs = opts.obs ?? obstacles;
       const nextPenalty = opts.penalty ?? narrowCorridorPenalty;
-      const nextStations = getStationPositions(nextQrY);
+      const nextStations = getStationPositions(nextQrY, nextOffsets);
       const nextEdgeSet = new Set(nextEdges);
       const grid = nextEngine === 'astar' ? buildDilatedOccupancyGrid(nextObs) : undefined;
       const initYaw = getStartYawDeg(nextParking);
@@ -274,7 +291,7 @@ export function useRoutePlanner() {
         })
       );
     },
-    [plannerEngine, startParking, qrBoardYGrid, blockedEdges, obstacles, narrowCorridorPenalty]
+    [plannerEngine, startParking, qrBoardYGrid, stationOffsets, blockedEdges, obstacles, narrowCorridorPenalty]
   );
 
   const setPlannerEngine = useCallback(
@@ -311,6 +328,38 @@ export function useRoutePlanner() {
     },
     [runReplan]
   );
+
+  /** 现场微调单个工位停靠点（±50mm，步进 5mm），实时联动重算轨迹、碰撞与导出 */
+  const setStationOffset = useCallback(
+    (station: TunableStationId, patch: Partial<StationOffsetMm>) => {
+      const cur = stationOffsets[station] ?? { dxMm: 0, dyMm: 0 };
+      const nextOffsets = sanitizeStationOffsets({
+        ...stationOffsets,
+        [station]: {
+          dxMm: patch.dxMm !== undefined ? patch.dxMm : cur.dxMm,
+          dyMm: patch.dyMm !== undefined ? patch.dyMm : cur.dyMm,
+        },
+      });
+      setStationOffsetsState(nextOffsets);
+      runReplan({ offsets: nextOffsets });
+    },
+    [stationOffsets, runReplan]
+  );
+
+  /** 恢复当前训练场默认（全部偏移清零，粗加工 Y=1.225） */
+  const applyTrainingFieldPreset = useCallback(() => {
+    const nextOffsets: StationOffsetsMap = {};
+    setStationOffsetsState(nextOffsets);
+    runReplan({ offsets: nextOffsets });
+  }, [runReplan]);
+
+  /** 重置国赛理论标准（粗加工 dY=-25mm 归 1.200，二维码板 X 归 1.200，其余偏移清零） */
+  const applyNationalStandardPreset = useCallback(() => {
+    const nextOffsets: StationOffsetsMap = { roughProcess: { dxMm: 0, dyMm: -25 } };
+    setQrBoardYGridState(24);
+    setStationOffsetsState(nextOffsets);
+    runReplan({ qrY: 24, offsets: nextOffsets });
+  }, [runReplan]);
 
   /** 点击拓扑走廊边：同步切换封锁状态 + 在走廊中点放置/移除 φ50mm 物理障碍物 */
   const toggleTopoEdge = useCallback(
@@ -516,6 +565,7 @@ export function useRoutePlanner() {
     setNarrowCorridorPenaltyState(project.narrowCorridorPenalty);
     setStartParkingState(project.startParking);
     setQrBoardYGridState(project.qrBoardYGrid);
+    setStationOffsetsState(sanitizeStationOffsets(project.stationOffsets));
     setBlockedEdges(project.blockedEdges);
     setObstacles(project.obstacles);
     setSegments(project.segments as RouteSegmentConfig[]);
@@ -527,9 +577,10 @@ export function useRoutePlanner() {
     setNarrowCorridorPenaltyState(1.15);
     setStartParkingState('parking1');
     setQrBoardYGridState(24);
+    setStationOffsetsState({});
     setBlockedEdges([]);
     setObstacles([]);
-    setSegments(buildInitialSegments('parking1', 24, 'topology', [], [], 1.15));
+    setSegments(buildInitialSegments('parking1', 24, 'topology', [], [], 1.15, {}));
     setSelectedSegmentIndex(0);
   }, []);
 
@@ -542,6 +593,10 @@ export function useRoutePlanner() {
     setStartParking,
     qrBoardYGrid,
     setQrBoardYGrid,
+    stationOffsets,
+    setStationOffset,
+    applyTrainingFieldPreset,
+    applyNationalStandardPreset,
     stations,
     blockedEdges,
     blockedEdgeSet,

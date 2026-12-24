@@ -4,16 +4,19 @@ import {
   PlannerEngine,
   RouteProjectFile,
   RouteSegmentConfig,
+  StationOffsetsMap,
   TopoEdgeId,
 } from '../types';
 import {
   CAR_SIZE_M,
   CELL_SIZE_M,
   FIELD_SIZE_M,
+  getEffectiveTopoNodes,
   getStartYawDeg,
   getStationPositions,
+  sanitizeStationOffsets,
   TOPO_EDGES,
-  TOPO_NODES,
+  TUNABLE_STATIONS,
 } from './constants';
 import { degToRad } from './coords';
 import { computeFloydWarshall, TOPO_INF } from './topology';
@@ -30,10 +33,12 @@ export function buildProjectJson(params: {
   narrowCorridorPenalty: number;
   startParking: ParkingId;
   qrBoardYGrid: number;
+  stationOffsets?: StationOffsetsMap;
   blockedEdges: TopoEdgeId[];
   obstacles: DynamicObstacle[];
   segments: RouteSegmentConfig[];
 }): RouteProjectFile {
+  const cleanOffsets = sanitizeStationOffsets(params.stationOffsets);
   return {
     schemaVersion: '2.0.0',
     exportedAt: new Date().toISOString(),
@@ -47,6 +52,7 @@ export function buildProjectJson(params: {
     narrowCorridorPenalty: params.narrowCorridorPenalty,
     startParking: params.startParking,
     qrBoardYGrid: params.qrBoardYGrid,
+    ...(Object.keys(cleanOffsets).length > 0 ? { stationOffsets: cleanOffsets } : {}),
     blockedEdges: [...params.blockedEdges],
     obstacles: params.obstacles.map((o) => ({ ...o })),
     segments: params.segments.map(({ rawAstarPath: _drop, ...rest }) => ({
@@ -74,6 +80,7 @@ export function parseProjectJson(rawText: string): RouteProjectFile {
     typeof obj.qrBoardYGrid === 'number'
       ? Math.max(22, Math.min(26, Math.round(obj.qrBoardYGrid)))
       : 24;
+  const stationOffsets = sanitizeStationOffsets(obj.stationOffsets);
 
   return {
     schemaVersion: '2.0.0',
@@ -89,6 +96,7 @@ export function parseProjectJson(rawText: string): RouteProjectFile {
       typeof obj.narrowCorridorPenalty === 'number' ? obj.narrowCorridorPenalty : 1.15,
     startParking,
     qrBoardYGrid,
+    ...(Object.keys(stationOffsets).length > 0 ? { stationOffsets } : {}),
     blockedEdges: Array.isArray(obj.blockedEdges) ? obj.blockedEdges : [],
     obstacles: Array.isArray(obj.obstacles) ? obj.obstacles : [],
     segments: obj.segments,
@@ -104,19 +112,31 @@ export function parseProjectJson(rawText: string): RouteProjectFile {
 export function generatePresetRouteHeader(params: {
   startParking: ParkingId;
   qrBoardYGrid: number;
+  stationOffsets?: StationOffsetsMap;
   blockedEdges: TopoEdgeId[];
   narrowCorridorPenalty: number;
   segments: RouteSegmentConfig[];
 }): string {
-  const { startParking, qrBoardYGrid, blockedEdges, narrowCorridorPenalty, segments } = params;
-  const stations = getStationPositions(qrBoardYGrid);
+  const { startParking, qrBoardYGrid, stationOffsets, blockedEdges, narrowCorridorPenalty, segments } = params;
+  const cleanOffsets = sanitizeStationOffsets(stationOffsets);
+  const stations = getStationPositions(qrBoardYGrid, cleanOffsets);
+  const effectiveNodes = getEffectiveTopoNodes(stations);
   const startPos = stations[startParking];
   const startYawDeg = getStartYawDeg(startParking);
   const startYawRad = degToRad(startYawDeg);
   const parkingNum = startParking === 'parking1' ? 1 : 2;
   const nowStr = new Date().toISOString();
 
-  const fw = computeFloydWarshall(new Set(blockedEdges), narrowCorridorPenalty);
+  const fw = computeFloydWarshall(new Set(blockedEdges), narrowCorridorPenalty, effectiveNodes);
+
+  const offsetSummary = TUNABLE_STATIONS
+    .map(({ id, short }) => {
+      const off = cleanOffsets[id];
+      if (!off) return null;
+      return `${short}(${off.dxMm >= 0 ? '+' : ''}${off.dxMm},${off.dyMm >= 0 ? '+' : ''}${off.dyMm}mm)`;
+    })
+    .filter(Boolean)
+    .join(', ');
 
   const lines: string[] = [];
   lines.push('/**');
@@ -128,6 +148,9 @@ export function generatePresetRouteHeader(params: {
   lines.push(' *          - +Yaw 逆时针为正（0°=+X, +90°=+Y, 180°=-X, -90°=-Y），单位：弧度 (rad)');
   lines.push(` *          - 启停区 ${parkingNum} 初始位姿: (${startPos.x.toFixed(3)}m, ${startPos.y.toFixed(3)}m, ${startYawDeg}deg)`);
   lines.push(` *          - 底墙二维码板位置: X_grid=${qrBoardYGrid} -> world_x=${stations.qrcode.x.toFixed(3)}m`);
+  if (offsetSummary) {
+    lines.push(` *          - 工位现场微调: ${offsetSummary}`);
+  }
   lines.push(` *          - 封锁走廊边: ${blockedEdges.length > 0 ? blockedEdges.join(', ') : '无'}`);
   lines.push(' *');
   lines.push(' * @usage   在 T0_VMS 中直接调用下位机 T7_SetPath() 逐段执行：');
@@ -243,7 +266,7 @@ export function generatePresetRouteHeader(params: {
   lines.push('');
   lines.push('/* 索引顺序: 0=A, 1=B, 2=C, 3=D, 4=E, 5=F, 6=G, 7=H, 8=I */');
   lines.push('static const TopoNodeCoord_t g_topo_nodes[PRESET_TOPO_NODE_COUNT] = {');
-  TOPO_NODES.forEach((n) => {
+  effectiveNodes.forEach((n) => {
     lines.push(`    { .id = '${n.id}', .x_m = ${fmtF(n.x)}, .y_m = ${fmtF(n.y)} }, /* ${n.label} */`);
   });
   lines.push('};');
@@ -259,7 +282,7 @@ export function generatePresetRouteHeader(params: {
   lines.push('static const int8_t g_topo_floyd_next[PRESET_TOPO_NODE_COUNT][PRESET_TOPO_NODE_COUNT] = {');
   fw.next.forEach((row, r) => {
     const vals = row.map((v) => (v === null ? ' -1' : String(v).padStart(3, ' '))).join(', ');
-    lines.push(`    { ${vals} }, /* from ${TOPO_NODES[r].id} */`);
+    lines.push(`    { ${vals} }, /* from ${effectiveNodes[r].id} */`);
   });
   lines.push('};');
   lines.push('');
@@ -269,7 +292,7 @@ export function generatePresetRouteHeader(params: {
     const vals = row
       .map((v) => (v >= TOPO_INF ? '999999' : String(Math.round(v * 1000)).padStart(6, ' ')))
       .join(', ');
-    lines.push(`    { ${vals} }, /* from ${TOPO_NODES[r].id} */`);
+    lines.push(`    { ${vals} }, /* from ${effectiveNodes[r].id} */`);
   });
   lines.push('};');
   lines.push('');

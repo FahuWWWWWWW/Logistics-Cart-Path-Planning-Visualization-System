@@ -1,5 +1,6 @@
-import { StationId, TopoEdgeId, TopoNodeId, WorldPoint } from '../types';
+import { StationId, TopoEdgeId, TopoNodeDef, TopoNodeId, WorldPoint } from '../types';
 import {
+  getEffectiveTopoNodes,
   STATION_TO_TOPO_NODE,
   TOPO_EDGES,
   TOPO_NODE_MAP,
@@ -24,15 +25,29 @@ const NODE_INDEX: Record<TopoNodeId, number> = TOPO_NODES.reduce(
   {} as Record<TopoNodeId, number>
 );
 
+function buildNodeMap(nodes?: TopoNodeDef[]): Record<TopoNodeId, TopoNodeDef> {
+  if (!nodes) return TOPO_NODE_MAP;
+  return nodes.reduce(
+    (acc, n) => {
+      acc[n.id] = n;
+      return acc;
+    },
+    {} as Record<TopoNodeId, TopoNodeDef>
+  );
+}
+
 /**
  * 标准 9 节点 Floyd-Warshall 全源最短路（729 次循环，<0.01ms）
  * 可直接导出为 STM32H7 板端 9×9 查表矩阵
  */
 export function computeFloydWarshall(
   blockedEdges: Set<TopoEdgeId>,
-  narrowCorridorPenalty: number = 1.15
+  narrowCorridorPenalty: number = 1.15,
+  topoNodes?: TopoNodeDef[]
 ): FloydWarshallResult {
-  const N = TOPO_NODES.length;
+  const nodes = topoNodes ?? TOPO_NODES;
+  const nodeMap = buildNodeMap(topoNodes);
+  const N = nodes.length;
   const dist: number[][] = Array.from({ length: N }, (_, i) =>
     Array.from({ length: N }, (_, j) => (i === j ? 0 : TOPO_INF))
   );
@@ -44,8 +59,8 @@ export function computeFloydWarshall(
     if (blockedEdges.has(edge.id)) continue;
     const u = NODE_INDEX[edge.from];
     const v = NODE_INDEX[edge.to];
-    const nu = TOPO_NODE_MAP[edge.from];
-    const nv = TOPO_NODE_MAP[edge.to];
+    const nu = nodeMap[edge.from];
+    const nv = nodeMap[edge.to];
     const baseLen = dist2d(nu.x, nu.y, nv.x, nv.y);
     const weight = edge.isNarrow ? baseLen * narrowCorridorPenalty : baseLen;
 
@@ -70,7 +85,7 @@ export function computeFloydWarshall(
   }
 
   return {
-    nodeOrder: TOPO_NODES.map((n) => n.id),
+    nodeOrder: nodes.map((n) => n.id),
     dist,
     next,
   };
@@ -84,9 +99,11 @@ export function findBestTopoNodePath(
   fromNode: TopoNodeId,
   toNode: TopoNodeId,
   blockedEdges: Set<TopoEdgeId>,
-  narrowCorridorPenalty: number = 1.15
+  narrowCorridorPenalty: number = 1.15,
+  topoNodes?: TopoNodeDef[]
 ): TopoNodeId[] | null {
   if (fromNode === toNode) return [fromNode];
+  const nodeMap = buildNodeMap(topoNodes);
 
   // 构建邻接表
   type AdjItem = { to: TopoNodeId; weight: number; dir: 'H' | 'V' };
@@ -96,8 +113,8 @@ export function findBestTopoNodePath(
 
   for (const edge of TOPO_EDGES) {
     if (blockedEdges.has(edge.id)) continue;
-    const nu = TOPO_NODE_MAP[edge.from];
-    const nv = TOPO_NODE_MAP[edge.to];
+    const nu = nodeMap[edge.from];
+    const nv = nodeMap[edge.to];
     const baseLen = dist2d(nu.x, nu.y, nv.x, nv.y);
     const weight = edge.isNarrow ? baseLen * narrowCorridorPenalty : baseLen;
     const dir: 'H' | 'V' = Math.abs(nu.x - nv.x) > Math.abs(nu.y - nv.y) ? 'H' : 'V';
@@ -197,8 +214,16 @@ export function planTopologySegment(
   const endPt = { ...stations[toStation] };
   const fromNode = STATION_TO_TOPO_NODE[fromStation];
   const toNode = STATION_TO_TOPO_NODE[toStation];
+  const effectiveNodes = getEffectiveTopoNodes(stations);
+  const effectiveNodeMap = buildNodeMap(effectiveNodes);
 
-  const nodePath = findBestTopoNodePath(fromNode, toNode, blockedEdges, narrowCorridorPenalty);
+  const nodePath = findBestTopoNodePath(
+    fromNode,
+    toNode,
+    blockedEdges,
+    narrowCorridorPenalty,
+    effectiveNodes
+  );
   if (!nodePath) {
     return { waypoints: [startPt, endPt], topoNodes: [], reachable: false };
   }
@@ -216,7 +241,7 @@ export function planTopologySegment(
         (nid === 'B' && ((prev === 'A' && next === 'C') || (prev === 'C' && next === 'A')));
       if (isOuterBypass) continue;
     }
-    const n = TOPO_NODE_MAP[nid];
+    const n = effectiveNodeMap[nid];
     // 首尾节点仅当与站点停靠点几乎重合 (< 8cm，如 B/D/F/H) 时由站点直接接管；
     // 保留启停区出入库引导路口 (I/G)，防止斜切擦碰功能区边角
     if (i === 0 && dist2d(startPt.x, startPt.y, n.x, n.y) < 0.08) continue;
