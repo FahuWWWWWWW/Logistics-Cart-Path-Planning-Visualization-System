@@ -2,6 +2,8 @@ import {
   DynamicObstacle,
   ParkingId,
   PlannerEngine,
+  RouteGroup,
+  RouteGroupsProjectFile,
   RouteProjectFile,
   RouteSegmentConfig,
   StationOffsetsMap,
@@ -25,8 +27,23 @@ function fmtF(n: number, digits = 3): string {
   return `${n.toFixed(digits)}f`;
 }
 
+function escapeCString(str: string): string {
+  return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function cleanSegmentsForJson(segments: RouteSegmentConfig[]): Omit<RouteSegmentConfig, 'rawAstarPath'>[] {
+  return segments.map(({ rawAstarPath: _drop, ...rest }, idx) => ({
+    ...rest,
+    index: idx,
+    waypoints: rest.waypoints.map((w) => ({
+      x: Number(w.x.toFixed(4)),
+      y: Number(w.y.toFixed(4)),
+    })),
+  }));
+}
+
 /**
- * 导出标准 route_config.json 工程配置
+ * 导出单个路线组的标准 route_config.json（v2.0.0 兼容格式）
  */
 export function buildProjectJson(params: {
   plannerEngine: PlannerEngine;
@@ -55,17 +72,87 @@ export function buildProjectJson(params: {
     ...(Object.keys(cleanOffsets).length > 0 ? { stationOffsets: cleanOffsets } : {}),
     blockedEdges: [...params.blockedEdges],
     obstacles: params.obstacles.map((o) => ({ ...o })),
-    segments: params.segments.map(({ rawAstarPath: _drop, ...rest }) => ({
-      ...rest,
-      waypoints: rest.waypoints.map((w) => ({
-        x: Number(w.x.toFixed(4)),
-        y: Number(w.y.toFixed(4)),
-      })),
+    segments: cleanSegmentsForJson(params.segments),
+  };
+}
+
+/**
+ * 导出全部路线组的整库 route_groups.json（v3.0.0 多路线组格式）
+ */
+export function buildRouteGroupsJson(params: {
+  activeGroupId: string;
+  groups: RouteGroup[];
+}): RouteGroupsProjectFile {
+  return {
+    schemaVersion: '3.0.0',
+    exportedAt: new Date().toISOString(),
+    field: {
+      widthM: FIELD_SIZE_M,
+      heightM: FIELD_SIZE_M,
+      cellSizeM: CELL_SIZE_M,
+      carSizeM: CAR_SIZE_M,
+    },
+    activeGroupId: params.activeGroupId,
+    groups: params.groups.map((g) => {
+      const cleanOffsets = sanitizeStationOffsets(g.stationOffsets);
+      return {
+        id: g.id,
+        name: g.name,
+        plannerEngine: g.plannerEngine,
+        narrowCorridorPenalty: g.narrowCorridorPenalty,
+        startParking: g.startParking,
+        qrBoardYGrid: g.qrBoardYGrid,
+        ...(Object.keys(cleanOffsets).length > 0 ? { stationOffsets: cleanOffsets } : {}),
+        blockedEdges: [...g.blockedEdges],
+        obstacles: g.obstacles.map((o) => ({ ...o })),
+        segments: cleanSegmentsForJson(g.segments),
+      };
+    }),
+  };
+}
+
+function normalizeImportedGroup(raw: any, fallbackIndex: number): RouteGroup {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error(`第 ${fallbackIndex + 1} 个路线组数据无效`);
+  }
+  if (!Array.isArray(raw.segments) || raw.segments.length === 0) {
+    throw new Error(`第 ${fallbackIndex + 1} 个路线组缺少有效的 segments 分段数组`);
+  }
+  const startParking: ParkingId = raw.startParking === 'parking2' ? 'parking2' : 'parking1';
+  const plannerEngine: PlannerEngine = raw.plannerEngine === 'astar' ? 'astar' : 'topology';
+  const qrBoardYGrid =
+    typeof raw.qrBoardYGrid === 'number'
+      ? Math.max(22, Math.min(26, Math.round(raw.qrBoardYGrid)))
+      : 24;
+  const stationOffsets = sanitizeStationOffsets(raw.stationOffsets);
+  const id =
+    typeof raw.id === 'string' && raw.id.trim().length > 0
+      ? raw.id.trim()
+      : `grp-import-${Date.now()}-${fallbackIndex}`;
+  const name =
+    typeof raw.name === 'string' && raw.name.trim().length > 0
+      ? raw.name.trim()
+      : `导入路线组 ${fallbackIndex + 1}`;
+
+  return {
+    id,
+    name,
+    plannerEngine,
+    narrowCorridorPenalty:
+      typeof raw.narrowCorridorPenalty === 'number' ? raw.narrowCorridorPenalty : 1.15,
+    startParking,
+    qrBoardYGrid,
+    ...(Object.keys(stationOffsets).length > 0 ? { stationOffsets } : {}),
+    blockedEdges: Array.isArray(raw.blockedEdges) ? raw.blockedEdges : [],
+    obstacles: Array.isArray(raw.obstacles) ? raw.obstacles : [],
+    segments: (raw.segments as RouteSegmentConfig[]).map((s, idx) => ({
+      ...s,
+      index: idx,
     })),
   };
 }
 
-/** 校验并解析导入的 route_config.json */
+/** 校验并解析导入的 route_config.json（兼容旧版单路线） */
 export function parseProjectJson(rawText: string): RouteProjectFile {
   const obj = JSON.parse(rawText);
   if (!obj || typeof obj !== 'object') {
@@ -103,68 +190,28 @@ export function parseProjectJson(rawText: string): RouteProjectFile {
   };
 }
 
-/**
- * 生成可直接覆盖固件 Task/Chassis_Motion/chassis_preset_route.h 的标准 C99 头文件
- * 同时包含：
- * 1) 静态 8 段 PresetRoute_t g_preset_route（严格复用 PathWaypoint_t）
- * 2) 9 节点拓扑路网 + Floyd-Warshall 9×9 查表常量（供 STM32H7 板端脱机动态避障使用）
- */
-export function generatePresetRouteHeader(params: {
-  startParking: ParkingId;
-  qrBoardYGrid: number;
-  stationOffsets?: StationOffsetsMap;
-  blockedEdges: TopoEdgeId[];
-  narrowCorridorPenalty: number;
-  segments: RouteSegmentConfig[];
-}): string {
-  const { startParking, qrBoardYGrid, stationOffsets, blockedEdges, narrowCorridorPenalty, segments } = params;
-  const cleanOffsets = sanitizeStationOffsets(stationOffsets);
-  const stations = getStationPositions(qrBoardYGrid, cleanOffsets);
-  const effectiveNodes = getEffectiveTopoNodes(stations);
-  const startPos = stations[startParking];
-  const startYawDeg = getStartYawDeg(startParking);
-  const startYawRad = degToRad(startYawDeg);
-  const parkingNum = startParking === 'parking1' ? 1 : 2;
-  const nowStr = new Date().toISOString();
+export type ParsedImportedRouteFile =
+  | { kind: 'single'; project: RouteProjectFile }
+  | { kind: 'groups'; activeGroupId: string; groups: RouteGroup[] };
 
-  const fw = computeFloydWarshall(new Set(blockedEdges), narrowCorridorPenalty, effectiveNodes);
-
-  const offsetSummary = TUNABLE_STATIONS
-    .map(({ id, short }) => {
-      const off = cleanOffsets[id];
-      if (!off) return null;
-      return `${short}(${off.dxMm >= 0 ? '+' : ''}${off.dxMm},${off.dyMm >= 0 ? '+' : ''}${off.dyMm}mm)`;
-    })
-    .filter(Boolean)
-    .join(', ');
-
-  const lines: string[] = [];
-  lines.push('/**');
-  lines.push(' * @file    chassis_preset_route.h');
-  lines.push(' * @brief   2027 工创赛智能+物流小车分段预设路线与 9 节点拓扑图契约（由上位机工作台自动生成）');
-  lines.push(` * @date    ${nowStr}`);
-  lines.push(' * @details 坐标系约定（严格右手物理世界系）：');
-  lines.push(' *          - 原点 (0, 0) 位于场地左下角，+X 向右，+Y 向上，单位：米 (m)');
-  lines.push(' *          - +Yaw 逆时针为正（0°=+X, +90°=+Y, 180°=-X, -90°=-Y），单位：弧度 (rad)');
-  lines.push(` *          - 启停区 ${parkingNum} 初始位姿: (${startPos.x.toFixed(3)}m, ${startPos.y.toFixed(3)}m, ${startYawDeg}deg)`);
-  lines.push(` *          - 底墙二维码板位置: X_grid=${qrBoardYGrid} -> world_x=${stations.qrcode.x.toFixed(3)}m`);
-  if (offsetSummary) {
-    lines.push(` *          - 工位现场微调: ${offsetSummary}`);
+/** 智能解析导入 JSON：同时兼容 v3.0.0 多路线组文件与 v2.0.0 旧版单路线文件 */
+export function parseRouteImportJson(rawText: string): ParsedImportedRouteFile {
+  const obj = JSON.parse(rawText);
+  if (!obj || typeof obj !== 'object') {
+    throw new Error('JSON 根节点无效');
   }
-  lines.push(` *          - 封锁走廊边: ${blockedEdges.length > 0 ? blockedEdges.join(', ') : '无'}`);
-  lines.push(' *');
-  lines.push(' * @usage   在 T0_VMS 中直接调用下位机 T7_SetPath() 逐段执行：');
-  lines.push(' *          ```c');
-  lines.push(' *          for (uint16_t i = 0; i < g_preset_route.segment_count; i++) {');
-  lines.push(' *              const PresetSegment_t *seg = &g_preset_route.segments[i];');
-  lines.push(' *              T7_SetPath(seg->waypoints, seg->waypoint_count,');
-  lines.push(' *                         seg->corner_radius_m, seg->max_vel_mps, (uint8_t)i);');
-  lines.push(' *              while (!T7_IsTargetReached()) { osDelay(20); }');
-  lines.push(' *              // 按 seg->action 执行抓取/放置/扫码，或 osDelay(seg->dwell_ms)');
-  lines.push(' *          }');
-  lines.push(' *          ```');
-  lines.push(' */');
-  lines.push('');
+  if (Array.isArray(obj.groups) && obj.groups.length > 0) {
+    const groups = obj.groups.map((g: any, idx: number) => normalizeImportedGroup(g, idx));
+    const activeGroupId =
+      typeof obj.activeGroupId === 'string' && groups.some((g: RouteGroup) => g.id === obj.activeGroupId)
+        ? obj.activeGroupId
+        : groups[0].id;
+    return { kind: 'groups', activeGroupId, groups };
+  }
+  return { kind: 'single', project: parseProjectJson(rawText) };
+}
+
+function appendCommonCDefinitions(lines: string[]) {
   lines.push('#ifndef CHASSIS_PRESET_ROUTE_H');
   lines.push('#define CHASSIS_PRESET_ROUTE_H');
   lines.push('');
@@ -206,53 +253,16 @@ export function generatePresetRouteHeader(params: {
   lines.push('    uint16_t               segment_count;');
   lines.push('} PresetRoute_t;');
   lines.push('');
-  lines.push('/* ==================== 2. 各段稀疏航点常量数组 ==================== */');
-  lines.push('');
+}
 
-  segments.forEach((seg, idx) => {
-    // T7_SetPath 会自动将当前里程计作为 full_wps[0]，因此这里导出 seg.waypoints.slice(1)（确保至少包含终点）
-    const outWps = seg.waypoints.length >= 2 ? seg.waypoints.slice(1) : seg.waypoints;
-    const goalYawRad = degToRad(seg.goalYawDeg);
-    lines.push(`/* 段 ${idx}: ${seg.name} (goal_yaw=${seg.goalYawDeg}deg, R=${seg.cornerRadiusM.toFixed(2)}m, Vmax=${seg.maxVelMps.toFixed(2)}m/s) */`);
-    lines.push(`static const PathWaypoint_t s_preset_seg${idx}_wps[${outWps.length}] = {`);
-    outWps.forEach((wp, wi) => {
-      const isLast = wi === outWps.length - 1;
-      lines.push(
-        `    { .x_m = ${fmtF(wp.x)}, .y_m = ${fmtF(wp.y)}, .yaw_rad = ${fmtF(isLast ? goalYawRad : 0, 4)}, .has_yaw = ${isLast ? 'true ' : 'false'} },`
-      );
-    });
-    lines.push('};');
-    lines.push('');
-  });
+function appendTopologySection(
+  lines: string[],
+  effectiveNodes: ReturnType<typeof getEffectiveTopoNodes>,
+  blockedEdges: TopoEdgeId[],
+  narrowCorridorPenalty: number
+) {
+  const fw = computeFloydWarshall(new Set(blockedEdges), narrowCorridorPenalty, effectiveNodes);
 
-  lines.push('/* ==================== 3. 完整 8 段赛程定义 ==================== */');
-  lines.push('');
-  lines.push(`static const PresetSegment_t s_preset_segments[${segments.length}] = {`);
-  segments.forEach((seg, idx) => {
-    const outCount = seg.waypoints.length >= 2 ? seg.waypoints.length - 1 : seg.waypoints.length;
-    const goalYawRad = degToRad(seg.goalYawDeg);
-    lines.push('    {');
-    lines.push(`        .name            = "${seg.name}",`);
-    lines.push(`        .waypoints       = s_preset_seg${idx}_wps,`);
-    lines.push(`        .waypoint_count  = ${outCount}U,`);
-    lines.push(`        .corner_radius_m = ${fmtF(seg.cornerRadiusM)},`);
-    lines.push(`        .max_vel_mps     = ${fmtF(seg.maxVelMps)},`);
-    lines.push(`        .goal_yaw_rad    = ${fmtF(goalYawRad, 4)},`);
-    lines.push(`        .dwell_ms        = ${Math.round(seg.dwellMs)}U,`);
-    lines.push(`        .action          = ${seg.action},`);
-    lines.push('    },');
-  });
-  lines.push('};');
-  lines.push('');
-  lines.push('static const PresetRoute_t g_preset_route = {');
-  lines.push(`    .start_parking = ${parkingNum}U,`);
-  lines.push(`    .start_x_m     = ${fmtF(startPos.x)},`);
-  lines.push(`    .start_y_m     = ${fmtF(startPos.y)},`);
-  lines.push(`    .start_yaw_rad = ${fmtF(startYawRad, 4)},`);
-  lines.push('    .segments      = s_preset_segments,');
-  lines.push(`    .segment_count = ${segments.length}U,`);
-  lines.push('};');
-  lines.push('');
   lines.push('/* ==================== 4. 9 节点拓扑路网与 Floyd-Warshall 查表（可选板端动态重规划） ==================== */');
   lines.push('');
   lines.push('#define PRESET_TOPO_NODE_COUNT 9U');
@@ -298,7 +308,249 @@ export function generatePresetRouteHeader(params: {
   lines.push('');
   lines.push('#endif /* CHASSIS_PRESET_ROUTE_H */');
   lines.push('');
+}
 
+/**
+ * 模式 ①：生成单个路线组的标准 C99 头文件（100% 字节级兼容现有固件，零改动直接覆盖编译）
+ */
+export function generatePresetRouteHeader(params: {
+  routeName?: string;
+  startParking: ParkingId;
+  qrBoardYGrid: number;
+  stationOffsets?: StationOffsetsMap;
+  blockedEdges: TopoEdgeId[];
+  narrowCorridorPenalty: number;
+  segments: RouteSegmentConfig[];
+}): string {
+  const { routeName, startParking, qrBoardYGrid, stationOffsets, blockedEdges, narrowCorridorPenalty, segments } = params;
+  const cleanOffsets = sanitizeStationOffsets(stationOffsets);
+  const stations = getStationPositions(qrBoardYGrid, cleanOffsets);
+  const effectiveNodes = getEffectiveTopoNodes(stations);
+  const startPos = stations[startParking];
+  const startYawDeg = getStartYawDeg(startParking);
+  const startYawRad = degToRad(startYawDeg);
+  const parkingNum = startParking === 'parking1' ? 1 : 2;
+  const nowStr = new Date().toISOString();
+
+  const offsetSummary = TUNABLE_STATIONS
+    .map(({ id, short }) => {
+      const off = cleanOffsets[id];
+      if (!off) return null;
+      return `${short}(${off.dxMm >= 0 ? '+' : ''}${off.dxMm},${off.dyMm >= 0 ? '+' : ''}${off.dyMm}mm)`;
+    })
+    .filter(Boolean)
+    .join(', ');
+
+  const lines: string[] = [];
+  lines.push('/**');
+  lines.push(' * @file    chassis_preset_route.h');
+  lines.push(' * @brief   2027 工创赛智能+物流小车分段预设路线与 9 节点拓扑图契约（由上位机工作台自动生成）');
+  lines.push(` * @date    ${nowStr}`);
+  lines.push(' * @details 坐标系约定（严格右手物理世界系）：');
+  lines.push(' *          - 原点 (0, 0) 位于场地左下角，+X 向右，+Y 向上，单位：米 (m)');
+  lines.push(' *          - +Yaw 逆时针为正（0°=+X, +90°=+Y, 180°=-X, -90°=-Y），单位：弧度 (rad)');
+  if (routeName) {
+    lines.push(` *          - 路线组名称: ${routeName} (${segments.length} 段)`);
+  }
+  lines.push(` *          - 启停区 ${parkingNum} 初始位姿: (${startPos.x.toFixed(3)}m, ${startPos.y.toFixed(3)}m, ${startYawDeg}deg)`);
+  lines.push(` *          - 底墙二维码板位置: X_grid=${qrBoardYGrid} -> world_x=${stations.qrcode.x.toFixed(3)}m`);
+  if (offsetSummary) {
+    lines.push(` *          - 工位现场微调: ${offsetSummary}`);
+  }
+  lines.push(` *          - 封锁走廊边: ${blockedEdges.length > 0 ? blockedEdges.join(', ') : '无'}`);
+  lines.push(' *');
+  lines.push(' * @usage   在 T0_VMS 中直接调用下位机 T7_SetPath() 逐段执行：');
+  lines.push(' *          ```c');
+  lines.push(' *          for (uint16_t i = 0; i < g_preset_route.segment_count; i++) {');
+  lines.push(' *              const PresetSegment_t *seg = &g_preset_route.segments[i];');
+  lines.push(' *              T7_SetPath(seg->waypoints, seg->waypoint_count,');
+  lines.push(' *                         seg->corner_radius_m, seg->max_vel_mps, (uint8_t)i);');
+  lines.push(' *              while (!T7_IsTargetReached()) { osDelay(20); }');
+  lines.push(' *              // 按 seg->action 执行抓取/放置/扫码，或 osDelay(seg->dwell_ms)');
+  lines.push(' *          }');
+  lines.push(' *          ```');
+  lines.push(' */');
+  lines.push('');
+
+  appendCommonCDefinitions(lines);
+
+  lines.push('/* ==================== 2. 各段稀疏航点常量数组 ==================== */');
+  lines.push('');
+
+  segments.forEach((seg, idx) => {
+    const outWps = seg.waypoints.length >= 2 ? seg.waypoints.slice(1) : seg.waypoints;
+    const goalYawRad = degToRad(seg.goalYawDeg);
+    lines.push(`/* 段 ${idx}: ${seg.name} (goal_yaw=${seg.goalYawDeg}deg, R=${seg.cornerRadiusM.toFixed(2)}m, Vmax=${seg.maxVelMps.toFixed(2)}m/s) */`);
+    lines.push(`static const PathWaypoint_t s_preset_seg${idx}_wps[${outWps.length}] = {`);
+    outWps.forEach((wp, wi) => {
+      const isLast = wi === outWps.length - 1;
+      lines.push(
+        `    { .x_m = ${fmtF(wp.x)}, .y_m = ${fmtF(wp.y)}, .yaw_rad = ${fmtF(isLast ? goalYawRad : 0, 4)}, .has_yaw = ${isLast ? 'true ' : 'false'} },`
+      );
+    });
+    lines.push('};');
+    lines.push('');
+  });
+
+  lines.push(`/* ==================== 3. 完整 ${segments.length} 段赛程定义 ==================== */`);
+  lines.push('');
+  lines.push(`static const PresetSegment_t s_preset_segments[${segments.length}] = {`);
+  segments.forEach((seg, idx) => {
+    const outCount = seg.waypoints.length >= 2 ? seg.waypoints.length - 1 : seg.waypoints.length;
+    const goalYawRad = degToRad(seg.goalYawDeg);
+    lines.push('    {');
+    lines.push(`        .name            = "${escapeCString(seg.name)}",`);
+    lines.push(`        .waypoints       = s_preset_seg${idx}_wps,`);
+    lines.push(`        .waypoint_count  = ${outCount}U,`);
+    lines.push(`        .corner_radius_m = ${fmtF(seg.cornerRadiusM)},`);
+    lines.push(`        .max_vel_mps     = ${fmtF(seg.maxVelMps)},`);
+    lines.push(`        .goal_yaw_rad    = ${fmtF(goalYawRad, 4)},`);
+    lines.push(`        .dwell_ms        = ${Math.round(seg.dwellMs)}U,`);
+    lines.push(`        .action          = ${seg.action},`);
+    lines.push('    },');
+  });
+  lines.push('};');
+  lines.push('');
+  lines.push('static const PresetRoute_t g_preset_route = {');
+  lines.push(`    .start_parking = ${parkingNum}U,`);
+  lines.push(`    .start_x_m     = ${fmtF(startPos.x)},`);
+  lines.push(`    .start_y_m     = ${fmtF(startPos.y)},`);
+  lines.push(`    .start_yaw_rad = ${fmtF(startYawRad, 4)},`);
+  lines.push('    .segments      = s_preset_segments,');
+  lines.push(`    .segment_count = ${segments.length}U,`);
+  lines.push('};');
+  lines.push('');
+
+  appendTopologySection(lines, effectiveNodes, blockedEdges, narrowCorridorPenalty);
+  return lines.join('\n');
+}
+
+/**
+ * 模式 ②：生成「多路线合集」chassis_preset_route.h
+ * - 严格保持 PresetRoute_t / PresetSegment_t / g_preset_route 兼容（现有固件零改动也能编译通过）
+ * - 同步导出 PRESET_ROUTE_GROUP_COUNT、PRESET_DEFAULT_ROUTE_IDX、g_preset_route_groups[N] 与 g_preset_route_names[N]
+ *   供 MCU 按组号动态切换多套路线方案
+ */
+export function generatePresetRouteHeaderBundle(params: {
+  groups: RouteGroup[];
+  defaultGroupId: string;
+}): string {
+  const validGroups = params.groups.filter((g) => g.segments.length > 0);
+  if (validGroups.length === 0) {
+    throw new Error('至少需要包含 1 个有效路线组才能导出');
+  }
+  const defaultIdx = Math.max(
+    0,
+    validGroups.findIndex((g) => g.id === params.defaultGroupId)
+  );
+  const defGroup = validGroups[defaultIdx];
+  const defCleanOffsets = sanitizeStationOffsets(defGroup.stationOffsets);
+  const defStations = getStationPositions(defGroup.qrBoardYGrid, defCleanOffsets);
+  const defEffectiveNodes = getEffectiveTopoNodes(defStations);
+  const nowStr = new Date().toISOString();
+
+  const lines: string[] = [];
+  lines.push('/**');
+  lines.push(' * @file    chassis_preset_route.h');
+  lines.push(` * @brief   2027 工创赛多路线组预设合集与 9 节点拓扑图契约（共 ${validGroups.length} 组，由上位机自动生成）`);
+  lines.push(` * @date    ${nowStr}`);
+  lines.push(' * @details 坐标系约定（严格右手物理世界系）：');
+  lines.push(' *          - 原点 (0, 0) 位于场地左下角，+X 向右，+Y 向上，单位：米 (m)');
+  lines.push(' *          - +Yaw 逆时针为正（0°=+X, +90°=+Y, 180°=-X, -90°=-Y），单位：弧度 (rad)');
+  lines.push(` *          - 默认启动路线组: [${defaultIdx}] ${defGroup.name}`);
+  validGroups.forEach((g, gi) => {
+    const pNum = g.startParking === 'parking1' ? 1 : 2;
+    const vmax = g.segments[0]?.maxVelMps ?? 0.88;
+    lines.push(` *          - 组 ${gi}: ${g.name} (P${pNum}, ${g.segments.length}段, Vmax=${vmax.toFixed(2)}m/s)${gi === defaultIdx ? ' [DEFAULT]' : ''}`);
+  });
+  lines.push(' *');
+  lines.push(' * @usage   兼容旧版固件（直接访问 g_preset_route 指向默认组），亦支持板端按索引切换：');
+  lines.push(' *          const PresetRoute_t *route = &g_preset_route_groups[route_idx];');
+  lines.push(' */');
+  lines.push('');
+
+  appendCommonCDefinitions(lines);
+
+  lines.push('#if defined(__GNUC__) || defined(__clang__)');
+  lines.push('#define PRESET_MAYBE_UNUSED __attribute__((unused))');
+  lines.push('#else');
+  lines.push('#define PRESET_MAYBE_UNUSED');
+  lines.push('#endif');
+  lines.push('');
+  lines.push(`#define PRESET_ROUTE_GROUP_COUNT  ${validGroups.length}U`);
+  lines.push(`#define PRESET_DEFAULT_ROUTE_IDX  ${defaultIdx}U`);
+  lines.push('');
+  lines.push('/* ==================== 2. 各路线组稀疏航点与分段定义 ==================== */');
+  lines.push('');
+
+  validGroups.forEach((g, gi) => {
+    lines.push(`/* ---------- 路线组 ${gi}: ${g.name} (${g.segments.length} 段) ---------- */`);
+    g.segments.forEach((seg, si) => {
+      const outWps = seg.waypoints.length >= 2 ? seg.waypoints.slice(1) : seg.waypoints;
+      const goalYawRad = degToRad(seg.goalYawDeg);
+      lines.push(`static const PathWaypoint_t s_grp${gi}_seg${si}_wps[${outWps.length}] = {`);
+      outWps.forEach((wp, wi) => {
+        const isLast = wi === outWps.length - 1;
+        lines.push(
+          `    { .x_m = ${fmtF(wp.x)}, .y_m = ${fmtF(wp.y)}, .yaw_rad = ${fmtF(isLast ? goalYawRad : 0, 4)}, .has_yaw = ${isLast ? 'true ' : 'false'} },`
+        );
+      });
+      lines.push('};');
+    });
+    lines.push('');
+    lines.push(`static const PresetSegment_t s_grp${gi}_segments[${g.segments.length}] = {`);
+    g.segments.forEach((seg, si) => {
+      const outCount = seg.waypoints.length >= 2 ? seg.waypoints.length - 1 : seg.waypoints.length;
+      const goalYawRad = degToRad(seg.goalYawDeg);
+      lines.push('    {');
+      lines.push(`        .name            = "${escapeCString(seg.name)}",`);
+      lines.push(`        .waypoints       = s_grp${gi}_seg${si}_wps,`);
+      lines.push(`        .waypoint_count  = ${outCount}U,`);
+      lines.push(`        .corner_radius_m = ${fmtF(seg.cornerRadiusM)},`);
+      lines.push(`        .max_vel_mps     = ${fmtF(seg.maxVelMps)},`);
+      lines.push(`        .goal_yaw_rad    = ${fmtF(goalYawRad, 4)},`);
+      lines.push(`        .dwell_ms        = ${Math.round(seg.dwellMs)}U,`);
+      lines.push(`        .action          = ${seg.action},`);
+      lines.push('    },');
+    });
+    lines.push('};');
+    lines.push('');
+  });
+
+  lines.push('/* ==================== 3. 多路线组合集索引表与默认兼容别名 ==================== */');
+  lines.push('');
+  lines.push('static const char *const g_preset_route_names[PRESET_ROUTE_GROUP_COUNT] PRESET_MAYBE_UNUSED = {');
+  validGroups.forEach((g, gi) => {
+    lines.push(`    "${escapeCString(g.name)}", /* [${gi}] */`);
+  });
+  lines.push('};');
+  lines.push('');
+  lines.push('static const PresetRoute_t g_preset_route_groups[PRESET_ROUTE_GROUP_COUNT] = {');
+  validGroups.forEach((g, gi) => {
+    const cleanOff = sanitizeStationOffsets(g.stationOffsets);
+    const st = getStationPositions(g.qrBoardYGrid, cleanOff);
+    const sp = st[g.startParking];
+    const startYawRad = degToRad(getStartYawDeg(g.startParking));
+    const parkingNum = g.startParking === 'parking1' ? 1 : 2;
+    lines.push(`    /* [${gi}] ${g.name} */`);
+    lines.push('    {');
+    lines.push(`        .start_parking = ${parkingNum}U,`);
+    lines.push(`        .start_x_m     = ${fmtF(sp.x)},`);
+    lines.push(`        .start_y_m     = ${fmtF(sp.y)},`);
+    lines.push(`        .start_yaw_rad = ${fmtF(startYawRad, 4)},`);
+    lines.push(`        .segments      = s_grp${gi}_segments,`);
+    lines.push(`        .segment_count = ${g.segments.length}U,`);
+    lines.push('    },');
+  });
+  lines.push('};');
+  lines.push('');
+  lines.push('/* 兼容现有固件直接引用 g_preset_route（指向默认启动路线组） */');
+  lines.push('#ifndef CHASSIS_PRESET_NO_DEFAULT_ALIAS');
+  lines.push('#define g_preset_route (g_preset_route_groups[PRESET_DEFAULT_ROUTE_IDX])');
+  lines.push('#endif');
+  lines.push('');
+
+  appendTopologySection(lines, defEffectiveNodes, defGroup.blockedEdges, defGroup.narrowCorridorPenalty);
   return lines.join('\n');
 }
 

@@ -1,11 +1,13 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { CanvasLayerVisibility, CanvasToolMode, RouteSegmentConfig, TopoEdgeId } from './types';
+import { CanvasLayerVisibility, CanvasToolMode, HeaderExportMode, RouteSegmentConfig, TopoEdgeId } from './types';
 import { SPEED_PRESETS } from './core/constants';
 import {
   buildProjectJson,
+  buildRouteGroupsJson,
   downloadTextFile,
   generatePresetRouteHeader,
-  parseProjectJson,
+  generatePresetRouteHeaderBundle,
+  parseRouteImportJson,
 } from './core/exporter';
 import {
   analyzeTelemetryRecording,
@@ -25,6 +27,7 @@ import FieldCanvas from './components/canvas/FieldCanvas';
 import { MonitorSidePanel, MonitorTopBar, VisionMonitorDock } from './components/canvas/HudOverlays';
 import PlaybackBar from './components/canvas/PlaybackBar';
 import RightWorkbench, { WorkbenchTab } from './components/workbench/RightWorkbench';
+import RouteGroupBar from './components/workbench/RouteGroupBar';
 import SegmentList from './components/workbench/SegmentList';
 import SegmentEditor from './components/workbench/SegmentEditor';
 import SerialTelemetryTab from './components/workbench/SerialTelemetryTab';
@@ -86,6 +89,8 @@ const App: React.FC = () => {
 
   const [toolMode, setToolMode] = useState<CanvasToolMode>('select');
   const [rightTab, setRightTab] = useState<WorkbenchTab>('segments');
+  const [headerExportMode, setHeaderExportMode] = useState<HeaderExportMode>('single');
+  const [bundleGroupIds, setBundleGroupIds] = useState<string[]>(() => planner.groups.map((g) => g.id));
   const [monitorMode, setMonitorMode] = useState(false);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
@@ -114,6 +119,30 @@ const App: React.FC = () => {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const telemetryInputRef = useRef<HTMLInputElement>(null);
+
+  // 路线组列表变更时自动保持多路线合集勾选项同步（新建组默认勾上、已删组自动剔除）
+  const prevGroupIdsRef = useRef<string[]>(planner.groups.map((g) => g.id));
+  useEffect(() => {
+    const curIds = planner.groups.map((g) => g.id);
+    const prevIds = prevGroupIdsRef.current;
+    const added = curIds.filter((id) => !prevIds.includes(id));
+    prevGroupIdsRef.current = curIds;
+    setBundleGroupIds((prev) => {
+      const kept = prev.filter((id) => curIds.includes(id));
+      const merged = [...kept, ...added.filter((id) => !kept.includes(id))];
+      return merged.length > 0 ? merged : curIds.slice(0, 1);
+    });
+  }, [planner.groups]);
+
+  const handleToggleBundleGroupId = useCallback((groupId: string) => {
+    setBundleGroupIds((prev) => {
+      if (prev.includes(groupId)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((id) => id !== groupId);
+      }
+      return [...prev, groupId];
+    });
+  }, []);
 
   // 进入监控模式时自动收起编辑态视觉大浮窗，避免同时向树莓派拉两路 MJPEG 流
   useEffect(() => {
@@ -163,7 +192,19 @@ const App: React.FC = () => {
   );
 
   const doDownloadHeader = useCallback(() => {
+    if (headerExportMode === 'bundle') {
+      const picked = planner.groups.filter((g) => bundleGroupIds.includes(g.id));
+      const exportGroups = picked.length > 0 ? picked : planner.groups;
+      const content = generatePresetRouteHeaderBundle({
+        groups: exportGroups,
+        defaultGroupId: planner.activeGroupId,
+      });
+      downloadTextFile('chassis_preset_route.h', content);
+      pushToast(`已导出多路线合集 chassis_preset_route.h (${exportGroups.length} 组)`, 'success');
+      return;
+    }
     const content = generatePresetRouteHeader({
+      routeName: planner.activeGroup.name,
       startParking: planner.startParking,
       qrBoardYGrid: planner.qrBoardYGrid,
       stationOffsets: planner.stationOffsets,
@@ -172,12 +213,15 @@ const App: React.FC = () => {
       segments: planner.segments,
     });
     downloadTextFile('chassis_preset_route.h', content);
-    pushToast('已导出 chassis_preset_route.h', 'success');
-  }, [planner, pushToast]);
+    pushToast(`已导出「${planner.activeGroup.name}」chassis_preset_route.h`, 'success');
+  }, [headerExportMode, bundleGroupIds, planner, pushToast]);
 
   const handleExportHeader = useCallback(() => {
-    guardCollisionRisk('导出 chassis_preset_route.h', doDownloadHeader);
-  }, [guardCollisionRisk, doDownloadHeader]);
+    guardCollisionRisk(
+      headerExportMode === 'bundle' ? '导出多路线合集 chassis_preset_route.h' : '导出 chassis_preset_route.h',
+      doDownloadHeader
+    );
+  }, [guardCollisionRisk, headerExportMode, doDownloadHeader]);
 
   const handleExportJson = useCallback(() => {
     const jsonObj = buildProjectJson({
@@ -191,7 +235,16 @@ const App: React.FC = () => {
       segments: planner.segments,
     });
     downloadTextFile('route_config.json', JSON.stringify(jsonObj, null, 2), 'application/json;charset=utf-8');
-    pushToast('已保存 route_config.json', 'success');
+    pushToast(`已保存当前路线组「${planner.activeGroup.name}」为 route_config.json`, 'success');
+  }, [planner, pushToast]);
+
+  const handleExportAllGroupsJson = useCallback(() => {
+    const jsonObj = buildRouteGroupsJson({
+      activeGroupId: planner.activeGroupId,
+      groups: planner.groups,
+    });
+    downloadTextFile('route_groups.json', JSON.stringify(jsonObj, null, 2), 'application/json;charset=utf-8');
+    pushToast(`已打包导出全部 ${planner.groups.length} 个路线组 (route_groups.json)`, 'success');
   }, [planner, pushToast]);
 
   const handleImportJsonFile = useCallback(
@@ -201,10 +254,16 @@ const App: React.FC = () => {
       const reader = new FileReader();
       reader.onload = () => {
         try {
-          const parsed = parseProjectJson(String(reader.result ?? ''));
-          planner.loadProjectFile(parsed);
-          playback.reset();
-          pushToast(`已导入工程配置: ${file.name}`, 'success');
+          const parsed = parseRouteImportJson(String(reader.result ?? ''));
+          if (parsed.kind === 'groups') {
+            planner.loadRouteGroupsFile(parsed.groups, parsed.activeGroupId);
+            playback.reset();
+            pushToast(`已导入多路线组文件: ${file.name} (${parsed.groups.length} 组)`, 'success');
+          } else {
+            planner.loadProjectFile(parsed.project);
+            playback.reset();
+            pushToast(`已导入单路线配置至当前组: ${file.name}`, 'success');
+          }
         } catch (err: any) {
           pushToast(`导入失败: ${err?.message ?? err}`, 'error');
         }
@@ -280,7 +339,14 @@ const App: React.FC = () => {
 
   const handleReplanAll = useCallback(() => {
     planner.replanAllSegments(true);
-    pushToast('已按当前引擎重算全部 8 段路线', 'info');
+    pushToast(`已按当前引擎重算当前路线组全部 ${planner.segments.length} 段`, 'info');
+  }, [planner, pushToast]);
+
+  const handleUndo = useCallback(() => {
+    const ok = planner.undo();
+    if (ok) {
+      pushToast('已撤销上一步路线编辑', 'info');
+    }
   }, [planner, pushToast]);
 
   const handleSelectSegment = useCallback(
@@ -318,6 +384,12 @@ const App: React.FC = () => {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
       if (isEditing || showCommandPalette) return;
+
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        handleUndo();
+        return;
+      }
 
       switch (e.key) {
         case ' ':
@@ -368,6 +440,7 @@ const App: React.FC = () => {
     playback,
     serial.isConnected,
     handleReplanAll,
+    handleUndo,
     handleSelectSegment,
     planner.selectedSegmentIndex,
     planner.segments.length,
@@ -394,24 +467,40 @@ const App: React.FC = () => {
         action: () => setMonitorMode((v) => !v),
       },
       {
+        id: 'undo',
+        category: 'EDIT',
+        title: '撤销上一步路线/障碍编辑',
+        subtitle: planner.canUndo ? `当前可撤销 ${planner.undoCount} 步` : '暂无可撤销记录',
+        shortcut: 'Ctrl+Z',
+        keywords: 'undo 撤销 恢复',
+        action: handleUndo,
+      },
+      {
         id: 'export-h',
         category: 'FW',
-        title: '导出固件头文件 chassis_preset_route.h',
+        title: headerExportMode === 'bundle' ? '导出多路线合集 chassis_preset_route.h' : '导出当前路线 chassis_preset_route.h',
         subtitle: '字节级兼容 STM32H7 Chassis_Motion',
         keywords: 'export header c firmware',
         action: handleExportHeader,
       },
       {
+        id: 'export-all-json',
+        category: 'FILE',
+        title: `打包导出全部 ${planner.groups.length} 个路线组 (route_groups.json)`,
+        keywords: 'save json export groups 路线组',
+        action: handleExportAllGroupsJson,
+      },
+      {
         id: 'export-json',
         category: 'FILE',
-        title: '保存工程配置 route_config.json',
+        title: '保存当前路线组 route_config.json',
         keywords: 'save json export',
         action: handleExportJson,
       },
       {
         id: 'replan',
         category: 'PLAN',
-        title: '按当前引擎重算全部 8 段路径',
+        title: `按当前引擎重算当前组全部 ${planner.segments.length} 段路径`,
         shortcut: 'R',
         keywords: 'replan floyd astar',
         action: handleReplanAll,
@@ -451,7 +540,7 @@ const App: React.FC = () => {
         keywords: `speed velocity ${p.vMax} ${p.label}`,
         action: () => {
           planner.applyGlobalMaxVel(p.vMax);
-          pushToast(`全赛程 8 段速度档位已切换为 ${p.vMax.toFixed(2)} m/s`, 'info');
+          pushToast(`当前路线组全 ${planner.segments.length} 段速度档位已切换为 ${p.vMax.toFixed(2)} m/s`, 'info');
         },
       })),
       {
@@ -550,7 +639,10 @@ const App: React.FC = () => {
   }, [
     playback,
     monitorMode,
+    headerExportMode,
+    handleUndo,
     handleExportHeader,
+    handleExportAllGroupsJson,
     handleExportJson,
     handleReplanAll,
     planner,
@@ -670,7 +762,7 @@ const App: React.FC = () => {
             currentGlobalVmax={currentGlobalVmax}
             onApplySpeedPreset={(vMax) => {
               planner.applyGlobalMaxVel(vMax);
-              pushToast(`全赛程 8 段速度档位已切换为 ${vMax.toFixed(2)} m/s`, 'info');
+              pushToast(`当前路线组全 ${planner.segments.length} 段速度档位已切换为 ${vMax.toFixed(2)} m/s`, 'info');
             }}
             startParking={planner.startParking}
             qrBoardYGrid={planner.qrBoardYGrid}
@@ -747,6 +839,40 @@ const App: React.FC = () => {
             onTabChange={setRightTab}
             isSerialConnected={serial.isConnected}
             unsafeSegmentCount={planner.summary.unsafeSegmentCount}
+            topExtra={
+              <RouteGroupBar
+                groups={planner.groups}
+                activeGroup={planner.activeGroup}
+                canUndo={planner.canUndo}
+                undoCount={planner.undoCount}
+                onSelectGroup={(id) => {
+                  planner.selectGroup(id);
+                  playback.reset();
+                }}
+                onCreateGroup={(tpl) => {
+                  const created = planner.createGroup(tpl);
+                  playback.reset();
+                  pushToast(`已新建路线组「${created.name}」`, 'success');
+                }}
+                onDuplicateGroup={() => {
+                  const copy = planner.duplicateActiveGroup();
+                  playback.reset();
+                  pushToast(`已复制生成「${copy.name}」`, 'success');
+                }}
+                onRenameGroup={(id, name) => {
+                  planner.renameGroup(id, name);
+                  pushToast(`路线组已重命名为「${name}」`, 'info');
+                }}
+                onDeleteGroup={(id) => {
+                  const target = planner.groups.find((g) => g.id === id);
+                  if (planner.deleteGroup(id)) {
+                    playback.reset();
+                    pushToast(`已删除路线组「${target?.name ?? ''}」`, 'info');
+                  }
+                }}
+                onUndo={handleUndo}
+              />
+            }
             segmentsContent={
               <div className="space-y-3">
                 <SegmentList
@@ -755,6 +881,25 @@ const App: React.FC = () => {
                   collisionReports={planner.collisionReports}
                   selectedIndex={planner.selectedSegmentIndex}
                   onSelect={handleSelectSegment}
+                  onAddSegment={(toStation) => {
+                    if (planner.addSegment(toStation)) {
+                      playback.reset();
+                      pushToast('已在末尾追加新路段', 'info');
+                    } else {
+                      pushToast('单路线组最多支持 16 段', 'warning');
+                    }
+                  }}
+                  onRemoveSegment={(idx) => {
+                    if (planner.removeSegment(idx)) {
+                      playback.reset();
+                      pushToast(`已删除段 ${idx + 1}（可按 Ctrl+Z 撤销）`, 'info');
+                    }
+                  }}
+                  onResetStandard8={() => {
+                    planner.resetActiveGroupToStandard8();
+                    playback.reset();
+                    pushToast('已恢复当前路线组为干净标准 8 段赛程', 'success');
+                  }}
                 />
                 {selectedSegment && (
                   <SegmentEditor
@@ -835,6 +980,12 @@ const App: React.FC = () => {
             }
             fieldContent={
               <FieldExportTab
+                groups={planner.groups}
+                activeGroupId={planner.activeGroupId}
+                headerExportMode={headerExportMode}
+                onHeaderExportModeChange={setHeaderExportMode}
+                bundleGroupIds={bundleGroupIds}
+                onToggleBundleGroupId={handleToggleBundleGroupId}
                 plannerEngine={planner.plannerEngine}
                 narrowCorridorPenalty={planner.narrowCorridorPenalty}
                 onNarrowPenaltyChange={planner.setNarrowCorridorPenalty}
@@ -865,11 +1016,12 @@ const App: React.FC = () => {
                 onDownloadHeader={handleExportHeader}
                 onCopyHeader={handleCopyText}
                 onExportJson={handleExportJson}
+                onExportAllGroupsJson={handleExportAllGroupsJson}
                 onImportJsonClick={() => fileInputRef.current?.click()}
                 onResetAll={() => {
                   planner.resetToDefault();
                   playback.reset();
-                  pushToast('已恢复默认 2027 场地与路线配置', 'info');
+                  pushToast('已恢复全部内置默认路线组', 'info');
                 }}
               />
             }

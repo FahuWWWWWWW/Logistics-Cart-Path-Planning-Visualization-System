@@ -259,7 +259,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
         status: 'done',
         currentIndex: ctx.segments.length - 1,
         totalCount: ctx.segments.length,
-        message: '全部 8 段下发执行完成',
+        message: `全部 ${ctx.segments.length} 段下发执行完成`,
       });
       onToast?.('整圈在线联调全部完成', 'success');
       return;

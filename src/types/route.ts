@@ -195,6 +195,23 @@ export interface CanvasLayerVisibility {
   colorMode: 'segment' | 'velocity';
 }
 
+export type RouteGroupTemplateId = 'full8_p1' | 'full8_p2' | 'batch1_4' | 'single1';
+
+export type HeaderExportMode = 'single' | 'bundle';
+
+export interface RouteGroup {
+  id: string;
+  name: string;
+  plannerEngine: PlannerEngine;
+  narrowCorridorPenalty: number;
+  startParking: ParkingId;
+  qrBoardYGrid: number;
+  stationOffsets?: StationOffsetsMap;
+  blockedEdges: TopoEdgeId[];
+  obstacles: DynamicObstacle[];
+  segments: RouteSegmentConfig[];
+}
+
 export interface RouteProjectFile {
   schemaVersion: '2.0.0';
   exportedAt: string;
@@ -212,4 +229,19 @@ export interface RouteProjectFile {
   blockedEdges: TopoEdgeId[];
   obstacles: DynamicObstacle[];
   segments: Omit<RouteSegmentConfig, 'rawAstarPath'>[];
+}
+
+export interface RouteGroupsProjectFile {
+  schemaVersion: '3.0.0';
+  exportedAt: string;
+  field: {
+    widthM: number;
+    heightM: number;
+    cellSizeM: number;
+    carSizeM: number;
+  };
+  activeGroupId: string;
+  groups: (Omit<RouteGroup, 'segments'> & {
+    segments: Omit<RouteSegmentConfig, 'rawAstarPath'>[];
+  })[];
 }

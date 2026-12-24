@@ -1,9 +1,12 @@
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   BuiltSegmentTrajectory,
   DynamicObstacle,
   ParkingId,
   PlannerEngine,
+  PresetAction,
+  RouteGroup,
+  RouteGroupTemplateId,
   RouteProjectFile,
   RouteSegmentConfig,
   SegmentCollisionReport,
@@ -17,10 +20,13 @@ import {
 import {
   createDefaultSegmentsTemplate,
   DEFAULT_OBSTACLE_DIAMETER_M,
+  FW_CFG,
   getEffectiveTopoNodes,
   getStartYawDeg,
   getStationPositions,
   sanitizeStationOffsets,
+  SEGMENT_COLORS,
+  STATION_META,
   TOPO_EDGE_MAP,
   TOPO_EDGES,
 } from '../core/constants';
@@ -35,7 +41,56 @@ import { buildDilatedOccupancyGrid, planAStarSegment } from '../core/astar';
 import { buildSegmentTrajectory } from '../core/trajectory';
 import { checkSegmentCollision } from '../core/collision';
 
-const STORAGE_KEY = 'gc2027_route_workbench_v7_sweet88';
+const STORAGE_KEY = 'gc2027_route_groups_v1';
+const MAX_UNDO_STEPS = 25;
+
+function cloneGroup(g: RouteGroup): RouteGroup {
+  return {
+    ...g,
+    stationOffsets: g.stationOffsets ? sanitizeStationOffsets(g.stationOffsets) : undefined,
+    blockedEdges: [...g.blockedEdges],
+    obstacles: g.obstacles.map((o) => ({ ...o })),
+    segments: g.segments.map((s) => ({
+      ...s,
+      waypoints: s.waypoints.map((w) => ({ ...w })),
+      topoNodes: s.topoNodes ? [...s.topoNodes] : undefined,
+      rawAstarPath: s.rawAstarPath ? s.rawAstarPath.map((w) => ({ ...w })) : undefined,
+    })),
+  };
+}
+
+function defaultYawForStation(station: StationId, startParking: ParkingId): number {
+  switch (station) {
+    case 'material':
+      return 0;
+    case 'roughProcess':
+      return 180;
+    case 'tempStorage':
+      return 90;
+    case 'qrcode':
+      return getStartYawDeg(startParking);
+    case 'parking1':
+      return 180;
+    case 'parking2':
+      return 0;
+  }
+}
+
+function defaultActionForStation(station: StationId): PresetAction {
+  switch (station) {
+    case 'qrcode':
+      return 'PRESET_ACT_SCAN_QR';
+    case 'material':
+      return 'PRESET_ACT_GRAB_BATCH1';
+    case 'roughProcess':
+      return 'PRESET_ACT_PLACE_ROUGH_BATCH1';
+    case 'tempStorage':
+      return 'PRESET_ACT_PLACE_TEMP_BATCH1';
+    case 'parking1':
+    case 'parking2':
+      return 'PRESET_ACT_RETURN_PARK';
+  }
+}
 
 function computeSegmentWaypoints(
   template: Omit<RouteSegmentConfig, 'waypoints'>,
@@ -75,8 +130,8 @@ function computeSegmentWaypoints(
   };
 }
 
-function buildInitialSegments(
-  startParking: ParkingId,
+function buildSegmentsFromTemplates(
+  templates: Omit<RouteSegmentConfig, 'waypoints'>[],
   qrBoardYGrid: number,
   engine: PlannerEngine,
   blockedEdges: TopoEdgeId[],
@@ -87,84 +142,310 @@ function buildInitialSegments(
   const stations = getStationPositions(qrBoardYGrid, stationOffsets);
   const blockedSet = new Set(blockedEdges);
   const grid = engine === 'astar' ? buildDilatedOccupancyGrid(obstacles) : undefined;
-  return createDefaultSegmentsTemplate(startParking).map((tpl) =>
-    computeSegmentWaypoints(tpl, engine, stations, blockedSet, obstacles, narrowPenalty, grid)
+  return templates.map((tpl, idx) =>
+    computeSegmentWaypoints(
+      { ...tpl, index: idx, id: `seg-${idx}` },
+      engine,
+      stations,
+      blockedSet,
+      obstacles,
+      narrowPenalty,
+      grid
+    )
   );
 }
 
-interface PersistedDraft {
-  plannerEngine: PlannerEngine;
-  narrowCorridorPenalty: number;
-  startParking: ParkingId;
-  qrBoardYGrid: number;
-  stationOffsets?: StationOffsetsMap;
-  blockedEdges: TopoEdgeId[];
-  obstacles: DynamicObstacle[];
-  segments: RouteSegmentConfig[];
+function buildGroupFromTemplate(
+  template: RouteGroupTemplateId,
+  opts?: {
+    id?: string;
+    name?: string;
+    maxVelMps?: number;
+    cornerRadiusM?: number;
+    stationOffsets?: StationOffsetsMap;
+  }
+): RouteGroup {
+  const startParking: ParkingId = template === 'full8_p2' ? 'parking2' : 'parking1';
+  const baseTpls = createDefaultSegmentsTemplate(startParking).map((t) => ({
+    ...t,
+    maxVelMps: opts?.maxVelMps ?? t.maxVelMps,
+    cornerRadiusM: opts?.cornerRadiusM ?? t.cornerRadiusM,
+  }));
+
+  let pickedTpls = baseTpls;
+  let defaultName = 'P1 黄金甜点 (8段)';
+  if (template === 'full8_p2') {
+    defaultName = 'P2 黄金甜点 (8段)';
+  } else if (template === 'batch1_4') {
+    pickedTpls = baseTpls.slice(0, 4);
+    defaultName = '第一批单测 (4段)';
+  } else if (template === 'single1') {
+    pickedTpls = baseTpls.slice(0, 1);
+    defaultName = '自由单段测试';
+  }
+
+  const stationOffsets = sanitizeStationOffsets(opts?.stationOffsets);
+  const segments = buildSegmentsFromTemplates(
+    pickedTpls,
+    24,
+    'topology',
+    [],
+    [],
+    1.15,
+    stationOffsets
+  );
+
+  return {
+    id: opts?.id ?? `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: opts?.name ?? defaultName,
+    plannerEngine: 'topology',
+    narrowCorridorPenalty: 1.15,
+    startParking,
+    qrBoardYGrid: 24,
+    ...(Object.keys(stationOffsets).length > 0 ? { stationOffsets } : {}),
+    blockedEdges: [],
+    obstacles: [],
+    segments,
+  };
 }
 
-function loadSavedDraft(): PersistedDraft | null {
+/** 开箱内置 3 套即用路线组（P1 黄金甜点 / P2 黄金甜点 / P1 极速竞速） */
+export function createBuiltinRouteGroups(): RouteGroup[] {
+  return [
+    buildGroupFromTemplate('full8_p1', {
+      id: 'grp-p1-sweet',
+      name: 'P1 黄金甜点 (8段)',
+      maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
+      cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
+    }),
+    buildGroupFromTemplate('full8_p2', {
+      id: 'grp-p2-sweet',
+      name: 'P2 黄金甜点 (8段)',
+      maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
+      cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
+    }),
+    buildGroupFromTemplate('full8_p1', {
+      id: 'grp-p1-race',
+      name: 'P1 极速竞速 (8段)',
+      maxVelMps: 1.05,
+      cornerRadiusM: 0.22,
+    }),
+  ];
+}
+
+interface PersistedGroupsStore {
+  activeGroupId: string;
+  groups: RouteGroup[];
+}
+
+function loadSavedGroupsStore(): PersistedGroupsStore | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.segments) || parsed.segments.length !== 8) {
+    if (!parsed || !Array.isArray(parsed.groups) || parsed.groups.length === 0) {
       return null;
     }
-    return parsed as PersistedDraft;
+    const validGroups: RouteGroup[] = parsed.groups
+      .filter((g: any) => g && typeof g.id === 'string' && Array.isArray(g.segments) && g.segments.length > 0)
+      .map((g: any) => ({
+        id: g.id,
+        name: typeof g.name === 'string' && g.name.trim() ? g.name : '未命名路线组',
+        plannerEngine: g.plannerEngine === 'astar' ? 'astar' : 'topology',
+        narrowCorridorPenalty: typeof g.narrowCorridorPenalty === 'number' ? g.narrowCorridorPenalty : 1.15,
+        startParking: g.startParking === 'parking2' ? 'parking2' : 'parking1',
+        qrBoardYGrid: typeof g.qrBoardYGrid === 'number' ? Math.max(22, Math.min(26, Math.round(g.qrBoardYGrid))) : 24,
+        stationOffsets: sanitizeStationOffsets(g.stationOffsets),
+        blockedEdges: Array.isArray(g.blockedEdges) ? g.blockedEdges : [],
+        obstacles: Array.isArray(g.obstacles) ? g.obstacles : [],
+        segments: g.segments.map((s: RouteSegmentConfig, idx: number) => ({ ...s, index: idx })),
+      }));
+    if (validGroups.length === 0) return null;
+    const activeGroupId = validGroups.some((g) => g.id === parsed.activeGroupId)
+      ? parsed.activeGroupId
+      : validGroups[0].id;
+    return { activeGroupId, groups: validGroups };
   } catch {
     return null;
   }
 }
 
-export function useRoutePlanner() {
-  const saved = useMemo(() => loadSavedDraft(), []);
+function replanGroupSegments(
+  g: RouteGroup,
+  opts?: {
+    forceUnlock?: boolean;
+    onlySegmentIndex?: number;
+    parkingChanged?: boolean;
+  }
+): RouteGroup {
+  const nextStations = getStationPositions(g.qrBoardYGrid, g.stationOffsets);
+  const nextEdgeSet = new Set(g.blockedEdges);
+  const grid = g.plannerEngine === 'astar' ? buildDilatedOccupancyGrid(g.obstacles) : undefined;
+  const initYaw = getStartYawDeg(g.startParking);
 
-  const [plannerEngine, setPlannerEngineState] = useState<PlannerEngine>(
-    saved?.plannerEngine ?? 'topology'
-  );
-  const [narrowCorridorPenalty, setNarrowCorridorPenaltyState] = useState<number>(
-    saved?.narrowCorridorPenalty ?? 1.15
-  );
-  const [startParking, setStartParkingState] = useState<ParkingId>(
-    saved?.startParking ?? 'parking1'
-  );
-  const [qrBoardYGrid, setQrBoardYGridState] = useState<number>(
-    saved?.qrBoardYGrid ?? 24
-  );
-  const [stationOffsets, setStationOffsetsState] = useState<StationOffsetsMap>(() =>
-    sanitizeStationOffsets(saved?.stationOffsets)
-  );
-  const [blockedEdges, setBlockedEdges] = useState<TopoEdgeId[]>(
-    saved?.blockedEdges ?? []
-  );
-  const [obstacles, setObstacles] = useState<DynamicObstacle[]>(
-    saved?.obstacles ?? []
-  );
-  const [segments, setSegments] = useState<RouteSegmentConfig[]>(() =>
-    saved?.segments ??
-    buildInitialSegments('parking1', 24, 'topology', [], [], 1.15, {})
-  );
+  const nextSegments = g.segments.map((seg, idx) => {
+    if (opts?.onlySegmentIndex !== undefined && opts.onlySegmentIndex !== idx) {
+      return seg;
+    }
+    const isStartSeg = idx === 0 && (seg.fromStation === 'parking1' || seg.fromStation === 'parking2');
+    const isReturnSeg =
+      idx === g.segments.length - 1 && (seg.toStation === 'parking1' || seg.toStation === 'parking2');
+
+    const updatedMeta: RouteSegmentConfig = {
+      ...seg,
+      index: idx,
+      fromStation: opts?.parkingChanged && isStartSeg ? g.startParking : seg.fromStation,
+      toStation: opts?.parkingChanged && isReturnSeg ? g.startParking : seg.toStation,
+      goalYawDeg:
+        opts?.parkingChanged && (isStartSeg || isReturnSeg)
+          ? initYaw
+          : seg.goalYawDeg,
+    };
+
+    if (updatedMeta.isManualLocked && !opts?.forceUnlock && opts?.onlySegmentIndex === undefined) {
+      const wps = [...updatedMeta.waypoints];
+      if (wps.length >= 2) {
+        wps[0] = { ...nextStations[updatedMeta.fromStation] };
+        wps[wps.length - 1] = { ...nextStations[updatedMeta.toStation] };
+      }
+      return { ...updatedMeta, waypoints: wps };
+    }
+
+    return {
+      ...computeSegmentWaypoints(
+        { ...updatedMeta, isManualLocked: false },
+        g.plannerEngine,
+        nextStations,
+        nextEdgeSet,
+        g.obstacles,
+        g.narrowCorridorPenalty,
+        grid
+      ),
+      isManualLocked: false,
+    };
+  });
+
+  return { ...g, segments: nextSegments };
+}
+
+export function useRoutePlanner() {
+  const initialStore = useMemo<PersistedGroupsStore>(() => {
+    const saved = loadSavedGroupsStore();
+    if (saved) return saved;
+    const builtins = createBuiltinRouteGroups();
+    return { activeGroupId: builtins[0].id, groups: builtins };
+  }, []);
+
+  const [groups, setGroups] = useState<RouteGroup[]>(initialStore.groups);
+  const [activeGroupId, setActiveGroupId] = useState<string>(initialStore.activeGroupId);
   const [selectedSegmentIndex, setSelectedSegmentIndex] = useState<number>(0);
 
-  // 自动持久化草稿到 localStorage
+  // 每个路线组独立的 25 步撤销快照栈（防止误删线/误封走廊）
+  const [undoStacks, setUndoStacks] = useState<Record<string, RouteGroup[]>>({});
+  const lastDragUndoRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
+
+  const activeGroup = useMemo<RouteGroup>(() => {
+    return groups.find((g) => g.id === activeGroupId) ?? groups[0];
+  }, [groups, activeGroupId]);
+
+  const activeUndoStack = undoStacks[activeGroup.id] ?? [];
+  const canUndo = activeUndoStack.length > 0;
+
+  // 保持 selectedSegmentIndex 始终在合法范围内
+  useEffect(() => {
+    if (selectedSegmentIndex >= activeGroup.segments.length) {
+      setSelectedSegmentIndex(Math.max(0, activeGroup.segments.length - 1));
+    }
+  }, [activeGroup.segments.length, selectedSegmentIndex]);
+
+  // 自动持久化多路线组到 localStorage
   useEffect(() => {
     try {
-      const draft: PersistedDraft = {
-        plannerEngine,
-        narrowCorridorPenalty,
-        startParking,
-        qrBoardYGrid,
-        stationOffsets,
-        blockedEdges,
-        obstacles,
-        segments: segments.map(({ rawAstarPath: _drop, ...rest }) => rest),
+      const payload: PersistedGroupsStore = {
+        activeGroupId: activeGroup.id,
+        groups: groups.map((g) => ({
+          ...g,
+          segments: g.segments.map(({ rawAstarPath: _drop, ...rest }) => rest),
+        })),
       };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(draft));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // ignore storage quota errors
     }
-  }, [plannerEngine, narrowCorridorPenalty, startParking, qrBoardYGrid, stationOffsets, blockedEdges, obstacles, segments]);
+  }, [groups, activeGroup.id]);
+
+  /** 更新当前活跃路线组，并在需要时自动压入撤销栈 */
+  const mutateActiveGroup = useCallback(
+    (
+      updater: (cur: RouteGroup) => RouteGroup,
+      opts?: { recordUndo?: boolean; coalesceDragKey?: string }
+    ) => {
+      const targetId = activeGroup.id;
+      const shouldRecord = opts?.recordUndo !== false;
+
+      setGroups((prevGroups) => {
+        const cur = prevGroups.find((g) => g.id === targetId) ?? prevGroups[0];
+        const next = updater(cur);
+        if (next === cur) return prevGroups;
+
+        if (shouldRecord) {
+          const now = Date.now();
+          const dragKey = opts?.coalesceDragKey ?? '';
+          const isCoalesced =
+            dragKey !== '' &&
+            lastDragUndoRef.current.key === dragKey &&
+            now - lastDragUndoRef.current.ts < 650;
+          if (dragKey) {
+            lastDragUndoRef.current = { key: dragKey, ts: now };
+          } else {
+            lastDragUndoRef.current = { key: '', ts: 0 };
+          }
+          if (!isCoalesced) {
+            const snap = cloneGroup(cur);
+            setUndoStacks((prevStacks) => {
+              const stack = prevStacks[cur.id] ?? [];
+              return {
+                ...prevStacks,
+                [cur.id]: [...stack.slice(-(MAX_UNDO_STEPS - 1)), snap],
+              };
+            });
+          }
+        }
+
+        return prevGroups.map((g) => (g.id === cur.id ? next : g));
+      });
+    },
+    [activeGroup.id]
+  );
+
+  /** 撤销上一步路线/障碍编辑操作 (Ctrl+Z) */
+  const undo = useCallback((): boolean => {
+    const stack = undoStacks[activeGroup.id] ?? [];
+    if (stack.length === 0) return false;
+    const prevSnap = stack[stack.length - 1];
+    setUndoStacks((prevStacks) => ({
+      ...prevStacks,
+      [activeGroup.id]: (prevStacks[activeGroup.id] ?? []).slice(0, -1),
+    }));
+    setGroups((prevGroups) =>
+      prevGroups.map((g) => (g.id === activeGroup.id ? prevSnap : g))
+    );
+    lastDragUndoRef.current = { key: '', ts: 0 };
+    return true;
+  }, [activeGroup.id, undoStacks]);
+
+  // 派生出当前活跃组的全部计算结果
+  const plannerEngine = activeGroup.plannerEngine;
+  const narrowCorridorPenalty = activeGroup.narrowCorridorPenalty;
+  const startParking = activeGroup.startParking;
+  const qrBoardYGrid = activeGroup.qrBoardYGrid;
+  const stationOffsets = useMemo(
+    () => sanitizeStationOffsets(activeGroup.stationOffsets),
+    [activeGroup.stationOffsets]
+  );
+  const blockedEdges = activeGroup.blockedEdges;
+  const obstacles = activeGroup.obstacles;
+  const segments = activeGroup.segments;
 
   const stations = useMemo(
     () => getStationPositions(qrBoardYGrid, stationOffsets),
@@ -179,7 +460,7 @@ export function useRoutePlanner() {
     [blockedEdgeSet, narrowCorridorPenalty, effectiveTopoNodes]
   );
 
-  // 串行构建 8 段真实物理轨迹（每段起点朝向衔接前一段目标朝向，并传入动态障碍以扣除安全旋转区）
+  // 串行构建当前路线组所有段的真实物理轨迹
   const trajectories = useMemo<BuiltSegmentTrajectory[]>(() => {
     let curYawDeg = getStartYawDeg(startParking);
     return segments.map((seg) => {
@@ -225,143 +506,130 @@ export function useRoutePlanner() {
     };
   }, [trajectories, collisionReports, segments]);
 
-  // 内部统一重规划函数（默认尊重 isManualLocked 锁定段）
-  const runReplan = useCallback(
-    (opts: {
-      engine?: PlannerEngine;
-      parking?: ParkingId;
-      qrY?: number;
-      offsets?: StationOffsetsMap;
-      edges?: TopoEdgeId[];
-      obs?: DynamicObstacle[];
-      penalty?: number;
-      forceUnlock?: boolean;
-      onlySegmentIndex?: number;
-    }) => {
-      const nextEngine = opts.engine ?? plannerEngine;
-      const nextParking = opts.parking ?? startParking;
-      const nextQrY = opts.qrY ?? qrBoardYGrid;
-      const nextOffsets = opts.offsets ?? stationOffsets;
-      const nextEdges = opts.edges ?? blockedEdges;
-      const nextObs = opts.obs ?? obstacles;
-      const nextPenalty = opts.penalty ?? narrowCorridorPenalty;
-      const nextStations = getStationPositions(nextQrY, nextOffsets);
-      const nextEdgeSet = new Set(nextEdges);
-      const grid = nextEngine === 'astar' ? buildDilatedOccupancyGrid(nextObs) : undefined;
-      const initYaw = getStartYawDeg(nextParking);
+  // ==================== 路线组管理动作 ====================
 
-      setSegments((prev) =>
-        prev.map((seg, idx) => {
-          if (opts.onlySegmentIndex !== undefined && opts.onlySegmentIndex !== idx) {
-            return seg;
-          }
-          // 切换启停区时同步首尾段站点与默认发车/返航朝向
-          const updatedMeta: RouteSegmentConfig = {
-            ...seg,
-            fromStation: idx === 0 ? nextParking : seg.fromStation,
-            toStation: idx === prev.length - 1 ? nextParking : seg.toStation,
-            goalYawDeg:
-              opts.parking && (idx === 0 || idx === prev.length - 1)
-                ? initYaw
-                : seg.goalYawDeg,
-          };
+  const selectGroup = useCallback((groupId: string) => {
+    setActiveGroupId(groupId);
+    setSelectedSegmentIndex(0);
+  }, []);
 
-          if (updatedMeta.isManualLocked && !opts.forceUnlock && opts.onlySegmentIndex === undefined) {
-            // 若二维码 Y 改变，更新关联首尾端点即可，不破坏手工中间拐点
-            const wps = [...updatedMeta.waypoints];
-            if (wps.length >= 2) {
-              wps[0] = { ...nextStations[updatedMeta.fromStation] };
-              wps[wps.length - 1] = { ...nextStations[updatedMeta.toStation] };
-            }
-            return { ...updatedMeta, waypoints: wps };
-          }
+  const createGroup = useCallback((template: RouteGroupTemplateId, customName?: string): RouteGroup => {
+    const created = buildGroupFromTemplate(template, {
+      name: customName?.trim() || undefined,
+    });
+    setGroups((prev) => [...prev, created]);
+    setActiveGroupId(created.id);
+    setSelectedSegmentIndex(0);
+    return created;
+  }, []);
 
-          return {
-            ...computeSegmentWaypoints(
-              { ...updatedMeta, isManualLocked: false },
-              nextEngine,
-              nextStations,
-              nextEdgeSet,
-              nextObs,
-              nextPenalty,
-              grid
-            ),
-            isManualLocked: false,
-          };
-        })
-      );
+  const duplicateActiveGroup = useCallback((): RouteGroup => {
+    const copy: RouteGroup = {
+      ...cloneGroup(activeGroup),
+      id: `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: `${activeGroup.name} 副本`,
+    };
+    setGroups((prev) => [...prev, copy]);
+    setActiveGroupId(copy.id);
+    setSelectedSegmentIndex(0);
+    return copy;
+  }, [activeGroup]);
+
+  const renameGroup = useCallback((groupId: string, nextName: string) => {
+    const trimmed = nextName.trim();
+    if (!trimmed) return;
+    setGroups((prev) => prev.map((g) => (g.id === groupId ? { ...g, name: trimmed } : g)));
+  }, []);
+
+  const deleteGroup = useCallback(
+    (groupId: string): boolean => {
+      if (groups.length <= 1) return false;
+      const nextList = groups.filter((g) => g.id !== groupId);
+      setGroups(nextList);
+      setUndoStacks((prev) => {
+        const next = { ...prev };
+        delete next[groupId];
+        return next;
+      });
+      if (activeGroupId === groupId) {
+        setActiveGroupId(nextList[0].id);
+        setSelectedSegmentIndex(0);
+      }
+      return true;
     },
-    [plannerEngine, startParking, qrBoardYGrid, stationOffsets, blockedEdges, obstacles, narrowCorridorPenalty]
+    [groups, activeGroupId]
   );
+
+  // ==================== 当前路线组参数与路段编辑 ====================
 
   const setPlannerEngine = useCallback(
     (engine: PlannerEngine) => {
-      setPlannerEngineState(engine);
-      runReplan({ engine });
+      mutateActiveGroup((cur) => replanGroupSegments({ ...cur, plannerEngine: engine }));
     },
-    [runReplan]
+    [mutateActiveGroup]
   );
 
   const setNarrowCorridorPenalty = useCallback(
     (penalty: number) => {
-      setNarrowCorridorPenaltyState(penalty);
-      if (plannerEngine === 'topology') {
-        runReplan({ penalty });
-      }
+      mutateActiveGroup((cur) => {
+        const updated = { ...cur, narrowCorridorPenalty: penalty };
+        return cur.plannerEngine === 'topology' ? replanGroupSegments(updated) : updated;
+      });
     },
-    [plannerEngine, runReplan]
+    [mutateActiveGroup]
   );
 
   const setStartParking = useCallback(
     (parking: ParkingId) => {
-      setStartParkingState(parking);
-      runReplan({ parking, forceUnlock: true });
+      mutateActiveGroup((cur) =>
+        replanGroupSegments(
+          { ...cur, startParking: parking },
+          { forceUnlock: true, parkingChanged: true }
+        )
+      );
     },
-    [runReplan]
+    [mutateActiveGroup]
   );
 
   const setQrBoardYGrid = useCallback(
     (y: number) => {
       const clamped = Math.max(22, Math.min(26, Math.round(y)));
-      setQrBoardYGridState(clamped);
-      runReplan({ qrY: clamped });
+      mutateActiveGroup((cur) => replanGroupSegments({ ...cur, qrBoardYGrid: clamped }));
     },
-    [runReplan]
+    [mutateActiveGroup]
   );
 
-  /** 现场微调单个工位停靠点（±50mm，步进 5mm），实时联动重算轨迹、碰撞与导出 */
   const setStationOffset = useCallback(
     (station: TunableStationId, patch: Partial<StationOffsetMm>) => {
-      const cur = stationOffsets[station] ?? { dxMm: 0, dyMm: 0 };
-      const nextOffsets = sanitizeStationOffsets({
-        ...stationOffsets,
-        [station]: {
-          dxMm: patch.dxMm !== undefined ? patch.dxMm : cur.dxMm,
-          dyMm: patch.dyMm !== undefined ? patch.dyMm : cur.dyMm,
-        },
+      mutateActiveGroup((cur) => {
+        const curOff = cur.stationOffsets?.[station] ?? { dxMm: 0, dyMm: 0 };
+        const nextOffsets = sanitizeStationOffsets({
+          ...(cur.stationOffsets ?? {}),
+          [station]: {
+            dxMm: patch.dxMm !== undefined ? patch.dxMm : curOff.dxMm,
+            dyMm: patch.dyMm !== undefined ? patch.dyMm : curOff.dyMm,
+          },
+        });
+        return replanGroupSegments({ ...cur, stationOffsets: nextOffsets });
       });
-      setStationOffsetsState(nextOffsets);
-      runReplan({ offsets: nextOffsets });
     },
-    [stationOffsets, runReplan]
+    [mutateActiveGroup]
   );
 
-  /** 恢复当前训练场默认（全部偏移清零，粗加工 Y=1.225） */
   const applyTrainingFieldPreset = useCallback(() => {
-    const nextOffsets: StationOffsetsMap = {};
-    setStationOffsetsState(nextOffsets);
-    runReplan({ offsets: nextOffsets });
-  }, [runReplan]);
+    mutateActiveGroup((cur) => replanGroupSegments({ ...cur, stationOffsets: {} }));
+  }, [mutateActiveGroup]);
 
-  /** 重置国赛理论标准（粗加工 dY=-25mm 归 1.200，二维码板 X 归 1.200，其余偏移清零） */
   const applyNationalStandardPreset = useCallback(() => {
-    const nextOffsets: StationOffsetsMap = { roughProcess: { dxMm: 0, dyMm: -25 } };
-    setQrBoardYGridState(24);
-    setStationOffsetsState(nextOffsets);
-    runReplan({ qrY: 24, offsets: nextOffsets });
-  }, [runReplan]);
+    mutateActiveGroup((cur) =>
+      replanGroupSegments({
+        ...cur,
+        qrBoardYGrid: 24,
+        stationOffsets: { roughProcess: { dxMm: 0, dyMm: -25 } },
+      })
+    );
+  }, [mutateActiveGroup]);
 
-  /** 点击拓扑走廊边：同步切换封锁状态 + 在走廊中点放置/移除 φ50mm 物理障碍物 */
   const toggleTopoEdge = useCallback(
     (edgeId: TopoEdgeId): { ok: boolean; reason?: string } => {
       const isBlocked = blockedEdges.includes(edgeId);
@@ -389,15 +657,14 @@ export function useRoutePlanner() {
         ];
       }
 
-      setBlockedEdges(nextEdges);
-      setObstacles(nextObs);
-      runReplan({ edges: nextEdges, obs: nextObs });
+      mutateActiveGroup((cur) =>
+        replanGroupSegments({ ...cur, blockedEdges: nextEdges, obstacles: nextObs })
+      );
       return { ok: true };
     },
-    [blockedEdges, obstacles, startParking, runReplan]
+    [blockedEdges, obstacles, startParking, mutateActiveGroup]
   );
 
-  /** 在画布自由放置动态 φ50mm 障碍物，并自动同步命中的拓扑走廊 */
   const addObstacle = useCallback(
     (pt: WorldPoint) => {
       const snapped: WorldPoint = { x: roundM(pt.x, 2), y: roundM(pt.y, 2) };
@@ -422,11 +689,11 @@ export function useRoutePlanner() {
         },
       ];
       const nextEdges = Array.from(detectBlockedEdgesFromObstacles(nextObs));
-      setObstacles(nextObs);
-      setBlockedEdges(nextEdges);
-      runReplan({ obs: nextObs, edges: nextEdges });
+      mutateActiveGroup((cur) =>
+        replanGroupSegments({ ...cur, obstacles: nextObs, blockedEdges: nextEdges })
+      );
     },
-    [obstacles, runReplan]
+    [obstacles, mutateActiveGroup]
   );
 
   const removeObstacleNear = useCallback(
@@ -434,31 +701,30 @@ export function useRoutePlanner() {
       const nextObs = obstacles.filter((o) => dist2d(o.x, o.y, pt.x, pt.y) > radiusM);
       if (nextObs.length === obstacles.length) return;
       const nextEdges = Array.from(detectBlockedEdgesFromObstacles(nextObs));
-      setObstacles(nextObs);
-      setBlockedEdges(nextEdges);
-      runReplan({ obs: nextObs, edges: nextEdges });
+      mutateActiveGroup((cur) =>
+        replanGroupSegments({ ...cur, obstacles: nextObs, blockedEdges: nextEdges })
+      );
     },
-    [obstacles, runReplan]
+    [obstacles, mutateActiveGroup]
   );
 
   const removeObstacleById = useCallback(
     (id: string) => {
       const nextObs = obstacles.filter((o) => o.id !== id);
       const nextEdges = Array.from(detectBlockedEdgesFromObstacles(nextObs));
-      setObstacles(nextObs);
-      setBlockedEdges(nextEdges);
-      runReplan({ obs: nextObs, edges: nextEdges });
+      mutateActiveGroup((cur) =>
+        replanGroupSegments({ ...cur, obstacles: nextObs, blockedEdges: nextEdges })
+      );
     },
-    [obstacles, runReplan]
+    [obstacles, mutateActiveGroup]
   );
 
   const clearObstacles = useCallback(() => {
-    setObstacles([]);
-    setBlockedEdges([]);
-    runReplan({ obs: [], edges: [] });
-  }, [runReplan]);
+    mutateActiveGroup((cur) =>
+      replanGroupSegments({ ...cur, obstacles: [], blockedEdges: [] })
+    );
+  }, [mutateActiveGroup]);
 
-  /** 随机封锁 N 条合法走廊（保证全赛程连通），并同步物理障碍物 */
   const generateRandomObstacles = useCallback(
     (count: number): boolean => {
       const pool = [...TOPO_EDGES].sort(() => Math.random() - 0.5);
@@ -479,12 +745,12 @@ export function useRoutePlanner() {
         diameterM: DEFAULT_OBSTACLE_DIAMETER_M,
         edgeId: eid,
       }));
-      setBlockedEdges(picked);
-      setObstacles(nextObs);
-      runReplan({ edges: picked, obs: nextObs });
+      mutateActiveGroup((cur) =>
+        replanGroupSegments({ ...cur, blockedEdges: picked, obstacles: nextObs })
+      );
       return true;
     },
-    [startParking, runReplan]
+    [startParking, mutateActiveGroup]
   );
 
   const updateSegmentParam = useCallback(
@@ -497,94 +763,239 @@ export function useRoutePlanner() {
         >
       >
     ) => {
-      setSegments((prev) =>
-        prev.map((seg, i) => (i === segIdx ? { ...seg, ...patch } : seg))
+      mutateActiveGroup(
+        (cur) => ({
+          ...cur,
+          segments: cur.segments.map((seg, i) => (i === segIdx ? { ...seg, ...patch } : seg)),
+        }),
+        { coalesceDragKey: `param-${segIdx}-${Object.keys(patch).join(',')}` }
       );
     },
-    []
+    [mutateActiveGroup]
   );
 
-  const moveWaypoint = useCallback((segIdx: number, wpIdx: number, pt: WorldPoint) => {
-    const cleanPt: WorldPoint = { x: roundM(pt.x, 3), y: roundM(pt.y, 3) };
-    setSegments((prev) =>
-      prev.map((seg, i) => {
-        if (i !== segIdx) return seg;
-        const nextWps = seg.waypoints.map((w, wi) => (wi === wpIdx ? cleanPt : w));
-        return { ...seg, waypoints: nextWps, isManualLocked: true };
-      })
-    );
-  }, []);
+  const moveWaypoint = useCallback(
+    (segIdx: number, wpIdx: number, pt: WorldPoint) => {
+      const cleanPt: WorldPoint = { x: roundM(pt.x, 3), y: roundM(pt.y, 3) };
+      mutateActiveGroup(
+        (cur) => ({
+          ...cur,
+          segments: cur.segments.map((seg, i) => {
+            if (i !== segIdx) return seg;
+            const nextWps = seg.waypoints.map((w, wi) => (wi === wpIdx ? cleanPt : w));
+            return { ...seg, waypoints: nextWps, isManualLocked: true };
+          }),
+        }),
+        { coalesceDragKey: `drag-wp-${segIdx}-${wpIdx}` }
+      );
+    },
+    [mutateActiveGroup]
+  );
 
-  const insertWaypoint = useCallback((segIdx: number, afterIdx: number, pt: WorldPoint) => {
-    const cleanPt: WorldPoint = { x: roundM(pt.x, 3), y: roundM(pt.y, 3) };
-    setSegments((prev) =>
-      prev.map((seg, i) => {
-        if (i !== segIdx) return seg;
-        const nextWps = [
-          ...seg.waypoints.slice(0, afterIdx + 1),
-          cleanPt,
-          ...seg.waypoints.slice(afterIdx + 1),
-        ];
-        return { ...seg, waypoints: nextWps, isManualLocked: true };
-      })
-    );
-  }, []);
+  const insertWaypoint = useCallback(
+    (segIdx: number, afterIdx: number, pt: WorldPoint) => {
+      const cleanPt: WorldPoint = { x: roundM(pt.x, 3), y: roundM(pt.y, 3) };
+      mutateActiveGroup((cur) => ({
+        ...cur,
+        segments: cur.segments.map((seg, i) => {
+          if (i !== segIdx) return seg;
+          const nextWps = [
+            ...seg.waypoints.slice(0, afterIdx + 1),
+            cleanPt,
+            ...seg.waypoints.slice(afterIdx + 1),
+          ];
+          return { ...seg, waypoints: nextWps, isManualLocked: true };
+        }),
+      }));
+    },
+    [mutateActiveGroup]
+  );
 
-  const deleteWaypoint = useCallback((segIdx: number, wpIdx: number) => {
-    setSegments((prev) =>
-      prev.map((seg, i) => {
-        if (i !== segIdx) return seg;
-        if (wpIdx <= 0 || wpIdx >= seg.waypoints.length - 1) return seg;
-        const nextWps = seg.waypoints.filter((_, wi) => wi !== wpIdx);
-        return { ...seg, waypoints: nextWps, isManualLocked: true };
-      })
-    );
-  }, []);
+  const deleteWaypoint = useCallback(
+    (segIdx: number, wpIdx: number) => {
+      mutateActiveGroup((cur) => ({
+        ...cur,
+        segments: cur.segments.map((seg, i) => {
+          if (i !== segIdx) return seg;
+          if (wpIdx <= 0 || wpIdx >= seg.waypoints.length - 1) return seg;
+          const nextWps = seg.waypoints.filter((_, wi) => wi !== wpIdx);
+          return { ...seg, waypoints: nextWps, isManualLocked: true };
+        }),
+      }));
+    },
+    [mutateActiveGroup]
+  );
+
+  /** 组内自由新增一段（起点自动衔接上一段终点，上限 16 段） */
+  const addSegment = useCallback(
+    (toStation: StationId): boolean => {
+      if (activeGroup.segments.length >= 16) return false;
+      const nextIdx = activeGroup.segments.length;
+      mutateActiveGroup((cur) => {
+        const lastSeg = cur.segments[cur.segments.length - 1];
+        const fromStation: StationId = lastSeg ? lastSeg.toStation : cur.startParking;
+        const curStations = getStationPositions(cur.qrBoardYGrid, cur.stationOffsets);
+        const grid = cur.plannerEngine === 'astar' ? buildDilatedOccupancyGrid(cur.obstacles) : undefined;
+        const newSeg = computeSegmentWaypoints(
+          {
+            id: `seg-${Date.now()}-${cur.segments.length}`,
+            index: cur.segments.length,
+            name: `${STATION_META[fromStation].name} → ${STATION_META[toStation].name}`,
+            fromStation,
+            toStation,
+            color: SEGMENT_COLORS[cur.segments.length % SEGMENT_COLORS.length],
+            cornerRadiusM: lastSeg?.cornerRadiusM ?? FW_CFG.DEFAULT_RADIUS_M,
+            maxVelMps: lastSeg?.maxVelMps ?? FW_CFG.DEFAULT_VMAX_MPS,
+            goalYawDeg: defaultYawForStation(toStation, cur.startParking),
+            dwellMs: toStation === 'parking1' || toStation === 'parking2' ? 0 : 2500,
+            action: defaultActionForStation(toStation),
+            isManualLocked: false,
+          },
+          cur.plannerEngine,
+          curStations,
+          new Set(cur.blockedEdges),
+          cur.obstacles,
+          cur.narrowCorridorPenalty,
+          grid
+        );
+        return { ...cur, segments: [...cur.segments, newSeg] };
+      });
+      setSelectedSegmentIndex(nextIdx);
+      return true;
+    },
+    [activeGroup.segments.length, mutateActiveGroup]
+  );
+
+  /** 组内删除指定段（至少保留 1 段） */
+  const removeSegment = useCallback(
+    (segIdx: number): boolean => {
+      if (activeGroup.segments.length <= 1) return false;
+      mutateActiveGroup((cur) => {
+        if (cur.segments.length <= 1) return cur;
+        const filtered = cur.segments
+          .filter((_, i) => i !== segIdx)
+          .map((s, idx) => ({ ...s, index: idx }));
+        return { ...cur, segments: filtered };
+      });
+      setSelectedSegmentIndex((prev) => Math.max(0, Math.min(prev, activeGroup.segments.length - 2)));
+      return true;
+    },
+    [activeGroup.segments.length, mutateActiveGroup]
+  );
+
+  /** 将当前路线组恢复为干净的标准 8 段赛程（清除误删/误封，保留当前组启停区、速度/圆角与微调） */
+  const resetActiveGroupToStandard8 = useCallback(() => {
+    mutateActiveGroup((cur) => {
+      const refVel = cur.segments[0]?.maxVelMps ?? FW_CFG.DEFAULT_VMAX_MPS;
+      const refRad = cur.segments[0]?.cornerRadiusM ?? FW_CFG.DEFAULT_RADIUS_M;
+      const tpls = createDefaultSegmentsTemplate(cur.startParking).map((t) => ({
+        ...t,
+        maxVelMps: refVel,
+        cornerRadiusM: refRad,
+      }));
+      const segments = buildSegmentsFromTemplates(
+        tpls,
+        cur.qrBoardYGrid,
+        cur.plannerEngine,
+        [],
+        [],
+        cur.narrowCorridorPenalty,
+        cur.stationOffsets
+      );
+      return {
+        ...cur,
+        blockedEdges: [],
+        obstacles: [],
+        segments,
+      };
+    });
+    setSelectedSegmentIndex(0);
+  }, [mutateActiveGroup]);
 
   const replanSegment = useCallback(
     (segIdx: number) => {
-      runReplan({ onlySegmentIndex: segIdx, forceUnlock: true });
+      mutateActiveGroup((cur) =>
+        replanGroupSegments(cur, { onlySegmentIndex: segIdx, forceUnlock: true })
+      );
     },
-    [runReplan]
+    [mutateActiveGroup]
   );
 
   const replanAllSegments = useCallback(
     (forceUnlock = false) => {
-      runReplan({ forceUnlock });
+      mutateActiveGroup((cur) => replanGroupSegments(cur, { forceUnlock }));
     },
-    [runReplan]
+    [mutateActiveGroup]
   );
 
-  /** 一键切换全部 8 段的巡航速度档位（如稳健 0.55 / 爽快 0.72 / 高速 0.85 m/s） */
-  const applyGlobalMaxVel = useCallback((maxVelMps: number) => {
-    setSegments((prev) => prev.map((seg) => ({ ...seg, maxVelMps })));
-  }, []);
+  const applyGlobalMaxVel = useCallback(
+    (maxVelMps: number) => {
+      mutateActiveGroup((cur) => ({
+        ...cur,
+        segments: cur.segments.map((seg) => ({ ...seg, maxVelMps })),
+      }));
+    },
+    [mutateActiveGroup]
+  );
 
-  const loadProjectFile = useCallback((project: RouteProjectFile) => {
-    setPlannerEngineState(project.plannerEngine);
-    setNarrowCorridorPenaltyState(project.narrowCorridorPenalty);
-    setStartParkingState(project.startParking);
-    setQrBoardYGridState(project.qrBoardYGrid);
-    setStationOffsetsState(sanitizeStationOffsets(project.stationOffsets));
-    setBlockedEdges(project.blockedEdges);
-    setObstacles(project.obstacles);
-    setSegments(project.segments as RouteSegmentConfig[]);
+  /** 导入单路线旧版 route_config.json（覆盖当前活跃组） */
+  const loadProjectFile = useCallback(
+    (project: RouteProjectFile) => {
+      mutateActiveGroup((cur) => ({
+        ...cur,
+        plannerEngine: project.plannerEngine,
+        narrowCorridorPenalty: project.narrowCorridorPenalty,
+        startParking: project.startParking,
+        qrBoardYGrid: project.qrBoardYGrid,
+        stationOffsets: sanitizeStationOffsets(project.stationOffsets),
+        blockedEdges: project.blockedEdges,
+        obstacles: project.obstacles,
+        segments: (project.segments as RouteSegmentConfig[]).map((s, idx) => ({ ...s, index: idx })),
+      }));
+      setSelectedSegmentIndex(0);
+    },
+    [mutateActiveGroup]
+  );
+
+  /** 导入多路线组整库 route_groups.json */
+  const loadRouteGroupsFile = useCallback((importedGroups: RouteGroup[], nextActiveId: string) => {
+    if (importedGroups.length === 0) return;
+    setGroups(importedGroups);
+    setActiveGroupId(
+      importedGroups.some((g) => g.id === nextActiveId) ? nextActiveId : importedGroups[0].id
+    );
+    setUndoStacks({});
     setSelectedSegmentIndex(0);
   }, []);
 
+  /** 恢复全部内置默认路线组（清除一切自定义与误操作） */
   const resetToDefault = useCallback(() => {
-    setPlannerEngineState('topology');
-    setNarrowCorridorPenaltyState(1.15);
-    setStartParkingState('parking1');
-    setQrBoardYGridState(24);
-    setStationOffsetsState({});
-    setBlockedEdges([]);
-    setObstacles([]);
-    setSegments(buildInitialSegments('parking1', 24, 'topology', [], [], 1.15, {}));
+    const builtins = createBuiltinRouteGroups();
+    setGroups(builtins);
+    setActiveGroupId(builtins[0].id);
+    setUndoStacks({});
     setSelectedSegmentIndex(0);
   }, []);
 
   return {
+    // 多路线组管理
+    groups,
+    activeGroup,
+    activeGroupId: activeGroup.id,
+    selectGroup,
+    createGroup,
+    duplicateActiveGroup,
+    renameGroup,
+    deleteGroup,
+    // 撤销栈
+    canUndo,
+    undoCount: activeUndoStack.length,
+    undo,
+    // 组内自由增删段
+    addSegment,
+    removeSegment,
+    resetActiveGroupToStandard8,
+    // 当前组字段（保持既有调用方 100% 兼容）
     plannerEngine,
     setPlannerEngine,
     narrowCorridorPenalty,
@@ -623,6 +1034,7 @@ export function useRoutePlanner() {
     replanAllSegments,
     applyGlobalMaxVel,
     loadProjectFile,
+    loadRouteGroupsFile,
     resetToDefault,
   };
 }

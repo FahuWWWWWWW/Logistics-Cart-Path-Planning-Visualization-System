@@ -8,6 +8,7 @@ interface RightWorkbenchProps {
   onTabChange: (tab: WorkbenchTab) => void;
   isSerialConnected: boolean;
   unsafeSegmentCount: number;
+  topExtra?: React.ReactNode;
   segmentsContent: React.ReactNode;
   serialContent: React.ReactNode;
   fieldContent: React.ReactNode;
@@ -20,6 +21,7 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   onTabChange,
   isSerialConnected,
   unsafeSegmentCount,
+  topExtra,
   segmentsContent,
   serialContent,
   fieldContent,
@@ -184,6 +186,9 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
           <ChevronRight className="w-4 h-4" />
         </button>
       </div>
+
+      {/* 顶部全局路线组管理条 */}
+      {topExtra}
 
       {/* 内容区 */}
       <div className="flex-1 min-h-0 overflow-y-auto p-3">

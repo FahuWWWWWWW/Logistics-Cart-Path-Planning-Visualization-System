@@ -124,7 +124,7 @@ export const LeftToolDock: React.FC<
       {/* 全部重算 */}
       <button
         onClick={onReplanAll}
-        title="按当前引擎重算全部 8 段路线 (R)"
+        title="按当前引擎重算当前路线组所有路段 (R)"
         className="w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
         style={{ color: 'var(--text-secondary)' }}
       >
@@ -193,7 +193,7 @@ export const TopHudPill: React.FC<
                 color: isAct ? 'var(--accent-fg)' : 'var(--text-muted)',
                 fontWeight: isAct ? 700 : 500,
               }}
-              title={`切换全部 8 段巡航速度为 ${preset.vMax.toFixed(2)} m/s`}
+              title={`切换当前路线组所有路段巡航速度为 ${preset.vMax.toFixed(2)} m/s`}
             >
               {preset.label} {preset.vMax.toFixed(2)}
             </button>

@@ -2,8 +2,10 @@ import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import {
   DynamicObstacle,
+  HeaderExportMode,
   ParkingId,
   PlannerEngine,
+  RouteGroup,
   RouteSegmentConfig,
   StationId,
   StationOffsetMm,
@@ -20,9 +22,15 @@ import {
   TOPO_EDGES,
   TUNABLE_STATIONS,
 } from '../../core/constants';
-import { generatePresetRouteHeader } from '../../core/exporter';
+import { generatePresetRouteHeader, generatePresetRouteHeaderBundle } from '../../core/exporter';
 
 interface FieldExportTabProps {
+  groups: RouteGroup[];
+  activeGroupId: string;
+  headerExportMode: HeaderExportMode;
+  onHeaderExportModeChange: (mode: HeaderExportMode) => void;
+  bundleGroupIds: string[];
+  onToggleBundleGroupId: (groupId: string) => void;
   plannerEngine: PlannerEngine;
   narrowCorridorPenalty: number;
   onNarrowPenaltyChange: (val: number) => void;
@@ -44,11 +52,18 @@ interface FieldExportTabProps {
   onDownloadHeader: () => void;
   onCopyHeader: (code: string) => void;
   onExportJson: () => void;
+  onExportAllGroupsJson: () => void;
   onImportJsonClick: () => void;
   onResetAll: () => void;
 }
 
 const FieldExportTab: React.FC<FieldExportTabProps> = ({
+  groups,
+  activeGroupId,
+  headerExportMode,
+  onHeaderExportModeChange,
+  bundleGroupIds,
+  onToggleBundleGroupId,
   plannerEngine,
   narrowCorridorPenalty,
   onNarrowPenaltyChange,
@@ -70,6 +85,7 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
   onDownloadHeader,
   onCopyHeader,
   onExportJson,
+  onExportAllGroupsJson,
   onImportJsonClick,
   onResetAll,
 }) => {
@@ -84,18 +100,42 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
     [stationOffsets]
   );
 
-  const headerPreview = useMemo(
-    () =>
-      generatePresetRouteHeader({
-        startParking,
-        qrBoardYGrid,
-        stationOffsets,
-        blockedEdges,
-        narrowCorridorPenalty,
-        segments,
-      }),
-    [startParking, qrBoardYGrid, stationOffsets, blockedEdges, narrowCorridorPenalty, segments]
+  const activeGroupName = useMemo(
+    () => groups.find((g) => g.id === activeGroupId)?.name,
+    [groups, activeGroupId]
   );
+
+  const headerPreview = useMemo(() => {
+    if (headerExportMode === 'bundle') {
+      const picked = groups.filter((g) => bundleGroupIds.includes(g.id));
+      const exportGroups = picked.length > 0 ? picked : groups;
+      return generatePresetRouteHeaderBundle({
+        groups: exportGroups,
+        defaultGroupId: activeGroupId,
+      });
+    }
+    return generatePresetRouteHeader({
+      routeName: activeGroupName,
+      startParking,
+      qrBoardYGrid,
+      stationOffsets,
+      blockedEdges,
+      narrowCorridorPenalty,
+      segments,
+    });
+  }, [
+    headerExportMode,
+    groups,
+    bundleGroupIds,
+    activeGroupId,
+    activeGroupName,
+    startParking,
+    qrBoardYGrid,
+    stationOffsets,
+    blockedEdges,
+    narrowCorridorPenalty,
+    segments,
+  ]);
 
   const qrWorldX = qrBoardYGrid * CELL_SIZE_M;
 
@@ -339,11 +379,11 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
         )}
       </div>
 
-      {/* 3. 固件头文件实时预览与双格式导入导出 */}
+      {/* 3. 固件头文件实时预览与双模式/双格式导入导出 */}
       <div className="wb-card p-3 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-            chassis_preset_route.h 预览
+            chassis_preset_route.h 导出
           </span>
           <div className="flex gap-1">
             <button onClick={() => onCopyHeader(headerPreview)} className="wb-btn text-[10px] py-0.5 px-2">
@@ -354,6 +394,65 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
             </button>
           </div>
         </div>
+
+        {/* 单路线 vs 多路线合集模式切换 */}
+        <div className="wb-segmented w-full grid grid-cols-2">
+          <button
+            type="button"
+            onClick={() => onHeaderExportModeChange('single')}
+            className={`wb-seg-btn !py-1 ${headerExportMode === 'single' ? 'active' : ''}`}
+            title="仅导出当前选中路线组（100% 兼容现有固件零改动）"
+          >
+            当前路线 .h
+          </button>
+          <button
+            type="button"
+            onClick={() => onHeaderExportModeChange('bundle')}
+            className={`wb-seg-btn !py-1 ${headerExportMode === 'bundle' ? 'active' : ''}`}
+            title="导出多路线合集 g_preset_route_groups[N]（同时保持 g_preset_route 兼容）"
+          >
+            多路线合集 ({Math.max(1, bundleGroupIds.length)}组)
+          </button>
+        </div>
+
+        {headerExportMode === 'bundle' && (
+          <div
+            className="p-2 rounded-lg border space-y-1.5"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          >
+            <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+              勾选要打包进固件的路线组（当前活跃组自动作为默认启动组 DEFAULT）
+            </div>
+            <div className="space-y-1 max-h-28 overflow-y-auto">
+              {groups.map((g, gi) => {
+                const checked = bundleGroupIds.includes(g.id);
+                const isDef = g.id === activeGroupId;
+                return (
+                  <label
+                    key={g.id}
+                    className="flex items-center justify-between gap-2 px-2 py-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer text-[11px]"
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={checked && bundleGroupIds.length <= 1}
+                        onChange={() => onToggleBundleGroupId(g.id)}
+                      />
+                      <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
+                        [{gi}] {g.name}
+                      </span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 shrink-0 font-mono-num text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      <span>P{g.startParking === 'parking1' ? 1 : 2} · {g.segments.length}段</span>
+                      {isDef && <span className="ef-tag">DEF</span>}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <pre
           className="p-2.5 rounded-md font-mono-num text-[10px] leading-relaxed overflow-auto max-h-52 border"
@@ -366,15 +465,18 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
           {headerPreview}
         </pre>
 
-        <div className="grid grid-cols-3 gap-1.5 pt-1">
-          <button onClick={onExportJson} className="wb-btn text-[11px]">
-            导出 JSON
+        <div className="grid grid-cols-2 gap-1.5 pt-1">
+          <button onClick={onExportJson} className="wb-btn text-[11px]" title="仅保存当前路线组为 route_config.json">
+            导出当前组 JSON
           </button>
-          <button onClick={onImportJsonClick} className="wb-btn text-[11px]">
+          <button onClick={onExportAllGroupsJson} className="wb-btn text-[11px]" title="打包保存全部路线组为 route_groups.json">
+            导出全部组 JSON
+          </button>
+          <button onClick={onImportJsonClick} className="wb-btn text-[11px]" title="支持导入单路线或多路线组 JSON">
             导入 JSON
           </button>
-          <button onClick={onResetAll} className="wb-btn wb-btn-danger text-[11px]">
-            恢复默认
+          <button onClick={onResetAll} className="wb-btn wb-btn-danger text-[11px]" title="恢复全部内置默认路线组">
+            恢复全部默认
           </button>
         </div>
       </div>
