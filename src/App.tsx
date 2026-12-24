@@ -349,6 +349,19 @@ const App: React.FC = () => {
     }
   }, [planner, pushToast]);
 
+  const handleSyncLatestBaseline = useCallback(() => {
+    const ok = window.confirm(
+      '将全部路线组同步至最新实车精校基准？\n\n' +
+        '• 原料 (2.180, 1.175) / 粗加工 (0.350, 1.185) / 暂存 (1.235, 2.050)\n' +
+        '• 启停区 2 对齐 (0.180, 0.150, 180°)\n' +
+        '• 保留各路线组自定义障碍、封锁边与手动锁定中间拐点（可通过 Ctrl+Z 撤销）'
+    );
+    if (!ok) return;
+    planner.syncAllGroupsToLatestBaseline();
+    playback.reset();
+    pushToast('已将全部路线组同步至最新实车基准（保留自定义绕障与锁定拐点）', 'success');
+  }, [planner, playback, pushToast]);
+
   const handleSelectSegment = useCallback(
     (idx: number) => {
       planner.setSelectedSegmentIndex(idx);
@@ -526,7 +539,7 @@ const App: React.FC = () => {
       {
         id: 'p2',
         category: 'START',
-        title: '切换发车点：启停区 2（左下 0°）',
+        title: '切换发车点：启停区 2（左下 180°）',
         keywords: 'parking2 p2',
         action: () => {
           planner.setStartParking('parking2');
@@ -870,6 +883,7 @@ const App: React.FC = () => {
                     pushToast(`已删除路线组「${target?.name ?? ''}」`, 'info');
                   }
                 }}
+                onSyncLatestBaseline={handleSyncLatestBaseline}
                 onUndo={handleUndo}
               />
             }
@@ -943,12 +957,14 @@ const App: React.FC = () => {
                 segments={planner.segments}
                 selectedSegmentIndex={planner.selectedSegmentIndex}
                 startParking={planner.startParking}
+                activeGroupIndex={planner.activeGroupIndex}
+                activeGroupName={planner.activeGroup.name}
                 onConnect={serial.connect}
                 onDisconnect={serial.disconnect}
                 onEmergencyStop={serial.emergencyStop}
                 onSendStart={() =>
                   serial.client
-                    .sendStart(planner.startParking === 'parking1' ? 1 : 2)
+                    .sendStart(planner.startParking === 'parking1' ? 1 : 2, planner.activeGroupIndex)
                     .catch((e) => pushToast(`发送 START 失败: ${e}`, 'error'))
                 }
                 onSendReqStatus={() =>
@@ -997,12 +1013,13 @@ const App: React.FC = () => {
                 onStationOffsetChange={planner.setStationOffset}
                 onApplyTrainingFieldPreset={() => {
                   planner.applyTrainingFieldPreset();
-                  pushToast('已恢复当前训练场默认（粗加工 Y=1.225）', 'info');
+                  pushToast('已恢复当前训练场默认（原料 Y=1.175 / 粗加工 Y=1.185 / 暂存 X=1.235）', 'info');
                 }}
                 onApplyNationalStandardPreset={() => {
                   planner.applyNationalStandardPreset();
                   pushToast('已重置为国赛理论标准（全部工位归 1.200）', 'info');
                 }}
+                onSyncLatestBaseline={handleSyncLatestBaseline}
                 blockedEdges={planner.blockedEdges}
                 onToggleTopoEdge={handleToggleTopoEdge}
                 obstacles={planner.obstacles}

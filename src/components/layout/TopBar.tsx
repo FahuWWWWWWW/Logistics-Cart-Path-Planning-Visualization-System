@@ -135,9 +135,9 @@ const TopBar: React.FC<TopBarProps> = ({
           <button
             onClick={() => onStartParkingChange('parking2')}
             className={`wb-seg-btn !py-0.5 !px-2.5 ${startParking === 'parking2' ? 'active' : ''}`}
-            title="左下角 300×300mm 启停框居中 (0.15, 0.15)m，初始朝向 0°"
+            title="左下角 300×300mm 启停框基准 (0.18, 0.15)m，初始朝向 180°（与 P1 单侧扫码一致）"
           >
-            P2 0°
+            P2 180°
           </button>
         </div>
 

@@ -162,12 +162,40 @@ function solvePivotBlendExitU(absDeltaYawRad: number): number {
   return 1.0;
 }
 
+export interface EffectiveKinematics {
+  isBoosted: boolean;
+  boost: number;
+  accelMps2: number;
+  decelMps2: number;
+  latAccelMps2: number;
+  yawRateRadps: number;
+  narrowPreStopM: number;
+}
+
+/** 1:1 对齐固件 chassis_path_planner.c 的档位自适应动力学包络（<=0.90m/s 黄金档；>0.90m/s 极速自适应放宽） */
+export function computeEffectiveKinematics(maxVelMps: number): EffectiveKinematics {
+  const v = maxVelMps > 0 ? maxVelMps : FW_CFG.DEFAULT_VMAX_MPS;
+  let boost = 0;
+  if (v > FW_CFG.DEFAULT_VMAX_MPS + 0.02) {
+    boost = clamp((v - FW_CFG.DEFAULT_VMAX_MPS) / (1.05 - FW_CFG.DEFAULT_VMAX_MPS), 0, 1.5);
+  }
+  return {
+    isBoosted: boost > 1e-3,
+    boost,
+    accelMps2: FW_CFG.MAX_ACCEL_MPS2 + boost * 0.20,
+    decelMps2: FW_CFG.MAX_DECEL_MPS2 + boost * 0.15,
+    latAccelMps2: FW_CFG.MAX_LAT_ACCEL_MPS2 + boost * 0.25,
+    yawRateRadps: FW_CFG.MAX_YAW_RATE_RADPS + boost * 0.35,
+    narrowPreStopM: 0.08,
+  };
+}
+
 /**
  * 1:1 复现固件 chassis_path_planner.c -> ChassisPath_Build() 与 chassis_pure_pursuit.c 阶段 A0
  * 支持：
- * - 分支 A：窄安全窗 (< 0.45m) 且大转角 (>= 110°) -> 中心定点纯原地时间域 C1 S 曲线转身（停顿 20ms + T_rot + 尾段提前衔接）
- * - 分支 B：宽安全区或中小转角 -> 弧长域 C1 S 曲线 (3r^2 - 2r^3) 连续边走边转不停车 + 2.30 rad/s 耦合限速
- * - 加减速分离：前向加速 0.88 m/s² / 后向减速 0.72 m/s²
+ * - 统一旋转允许点：180° 大掉头优先拐角顶点或原料区退后 18cm 首块安全区纯原地 S 曲线转身，避免 E 点二次刹停；
+ * - 宽区 90° 边走边转：弧长域 C1 S 曲线并在进入窄道前提前 0.08m 完成航向收口；
+ * - 档位自适应动力学包络：<=0.90m/s 黄金抓地档；>0.90m/s 极速自适应放宽。
  */
 export function buildSegmentTrajectory(
   segment: RouteSegmentConfig,
@@ -436,7 +464,14 @@ export function buildSegmentTrajectory(
     kappaArr[i] = kappa;
   }
 
-  // ==================== 1. 统一旋转允许点航向规划（1:1 对齐 chassis_path_planner.c:267-361） ====================
+  // ==================== 0b. 档位自适应动力学包络（1:1 对齐 chassis_path_planner.c） ====================
+  const kin = computeEffectiveKinematics(maxVelMps);
+  const effAccel = kin.accelMps2;
+  const effDecel = kin.decelMps2;
+  const effLat = kin.latAccelMps2;
+  const effYawRate = kin.yawRateRadps;
+
+  // ==================== 1. 统一旋转允许点航向规划（1:1 对齐 chassis_path_planner.c） ====================
   yawArr[0] = wrapRad(kfs[0].yawRad);
   for (let segIdx = 0; segIdx + 1 < kfs.length; segIdx++) {
     const idxA = Math.min(kfs[segIdx].sampleIdx, n - 1);
@@ -454,10 +489,15 @@ export function buildSegmentTrajectory(
       continue;
     }
 
-    // 寻找子区间内「单块最长连续安全旋转区」[bestA .. bestB]
+    // 寻找子区间内「单块最长连续安全旋转区」[bestA .. bestB] 与「首块安全旋转区」[firstA .. firstB]
     let bestA = idxA;
     let bestB = idxA;
     let bestLen = 0;
+    let firstA = idxA;
+    let firstB = idxA;
+    let firstLen = 0;
+    let firstStarted = false;
+    let firstClosed = false;
     let curA = idxA;
     let inRun = false;
 
@@ -466,22 +506,34 @@ export function buildSegmentTrajectory(
         if (!inRun) {
           curA = i;
           inRun = true;
+          if (!firstStarted) {
+            firstStarted = true;
+            firstA = i;
+          }
         }
         const runLen = pts[i].s - pts[curA].s;
+        if (firstStarted && !firstClosed) {
+          firstB = i;
+          firstLen = runLen;
+        }
         if (runLen > bestLen) {
           bestLen = runLen;
           bestA = curA;
           bestB = i;
         }
       } else {
+        if (inRun && firstStarted && !firstClosed) {
+          firstClosed = true;
+        }
         inRun = false;
       }
     }
 
     if (bestLen > 1e-3) {
-      // 统一旋转原则：凡 180° 大掉头 (|Δyaw| >= 150° / 2.60rad) 或窄安全窗大转角 (< 0.45m 且 >= 110°)，
-      // 一律在旋转允许点（有显著拐角取最大曲率拐角顶点，直道取几何中心）纯原地 S 曲线转够再继续；
-      // 其余宽区中小角度（如 90° 外环过弯）保持连续边走边转不停车
+      // 统一旋转原则：
+      // 1) 有显著拐角取最大曲率拐角顶点；
+      // 2) 直道 180° 调头若首块安全区紧邻起点 (<= 0.35m，如原料区退后 18cm 到 x=2.00)，优先即刻转身直穿 E 区；
+      // 3) 其余直道取最长安全区几何中心；宽区 90° 过弯保持连续边走边转并提前 0.08m 稳角收口
       const needPivot =
         Math.abs(dyaw) >= FW_CFG.PIVOT_FORCE_DYAW_RAD ||
         (Math.abs(dyaw) >= FW_CFG.PIVOT_MIN_DYAW_RAD && bestLen < FW_CFG.PIVOT_WINDOW_MAX_LEN_M);
@@ -496,6 +548,12 @@ export function buildSegmentTrajectory(
             }
           }
         }
+        if (maxK <= FW_CFG.PIVOT_CORNER_KAPPA_MIN && firstStarted && firstLen >= 0.015) {
+          const sFirstMid = 0.5 * (pts[firstA].s + pts[firstB].s) - pts[idxA].s;
+          if (sFirstMid <= 0.35) {
+            pivot = Math.floor((firstA + firstB) / 2);
+          }
+        }
         pivotIdx = pivot;
         pivotStartYawRad = yawA;
         pivotDeltaYawRad = dyaw;
@@ -503,14 +561,15 @@ export function buildSegmentTrajectory(
           yawArr[i] = i < pivot ? yawA : yawB;
         }
       } else {
-        // 宽区中小转角 -> 弧长域 C1 S 曲线 (3r^2 - 2r^3) 连续边走边转不停车
+        // 宽区中小转角 -> 弧长域 C1 S 曲线 (3r^2 - 2r^3)，安全区后紧接窄道时提前 0.08m 稳角收口
+        const rotLen = bestB < idxB && bestLen > 0.25 ? bestLen - 0.08 : bestLen;
         for (let i = idxA; i <= idxB; i++) {
           if (i <= bestA) {
             yawArr[i] = yawA;
           } else if (i >= bestB) {
             yawArr[i] = yawB;
           } else {
-            const r = clamp((pts[i].s - pts[bestA].s) / bestLen, 0, 1);
+            const r = clamp((pts[i].s - pts[bestA].s) / rotLen, 0, 1);
             const smoothR = r * r * (3 - 2 * r);
             yawArr[i] = wrapRad(yawA + smoothR * dyaw);
           }
@@ -535,7 +594,7 @@ export function buildSegmentTrajectory(
       continue;
     }
 
-    let vCap = kappa > 1e-3 ? Math.sqrt(FW_CFG.MAX_LAT_ACCEL_MPS2 / kappa) : maxVelMps;
+    let vCap = kappa > 1e-3 ? Math.sqrt(effLat / kappa) : maxVelMps;
 
     // 旋转角速度耦合限速（跳过定点转身处的航向阶跃边）
     let maxDpsiDs = 0;
@@ -554,28 +613,28 @@ export function buildSegmentTrajectory(
       }
     }
     if (maxDpsiDs > 1e-3) {
-      const vYaw = FW_CFG.MAX_YAW_RATE_RADPS / maxDpsiDs;
+      const vYaw = effYawRate / maxDpsiDs;
       if (vYaw < vCap) vCap = vYaw;
     }
 
     vRefArr[i] = clamp(vCap, FW_CFG.MIN_V_MPS, maxVelMps);
   }
 
-  // ==================== 3. 前向加速扫描（MAX_ACCEL = 0.88 m/s²） ====================
+  // ==================== 3. 前向加速扫描（自适应 effAccel） ====================
   vRefArr[0] = Math.min(vRefArr[0], FW_CFG.MIN_V_MPS * 1.5);
   for (let i = 1; i < n; i++) {
     const ds = Math.max(0, pts[i].s - pts[i - 1].s);
     const vPrev = vRefArr[i - 1];
-    const vAcc = Math.sqrt(vPrev * vPrev + 2 * FW_CFG.MAX_ACCEL_MPS2 * ds);
+    const vAcc = Math.sqrt(vPrev * vPrev + 2 * effAccel * ds);
     if (vRefArr[i] > vAcc) vRefArr[i] = vAcc;
   }
 
-  // ==================== 4. 后向减速扫描（独立减速度 MAX_DECEL = 0.72 m/s²） ====================
+  // ==================== 4. 后向减速扫描（自适应 effDecel） ====================
   vRefArr[n - 1] = 0;
   for (let i = n - 2; i >= 0; i--) {
     const ds = Math.max(0, pts[i + 1].s - pts[i].s);
     const vNext = vRefArr[i + 1];
-    const vDec = Math.sqrt(vNext * vNext + 2 * FW_CFG.MAX_DECEL_MPS2 * ds);
+    const vDec = Math.sqrt(vNext * vNext + 2 * effDecel * ds);
     if (vRefArr[i] > vDec) vRefArr[i] = vDec;
   }
 

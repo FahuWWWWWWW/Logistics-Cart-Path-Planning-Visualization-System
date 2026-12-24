@@ -89,7 +89,7 @@ export const WORLD_ZONES: WorldZone[] = [
   { id: 'table4', label: '禁区 4', xMin: 1.40, xMax: 1.85, yMin: 0.55, yMax: 1.00, kind: 'table', isObstacle: true, dilateInAstar: true },
 
   // 3 个功能区（官方精确尺寸：原料区 480×150 右墙、暂存区 580×150 顶墙、粗加工区 580×150 左墙）
-  // 原料区转盘实际位于场地右黑线 (x=2.400) 外侧，停靠 (2.180, 1.200) 车前缘距右墙留 +70mm，故设为非碰撞参考带但保留 218mm 旋转禁区
+  // 原料区转盘实际位于场地右黑线 (x=2.400) 外侧，停靠 (2.180, 1.175) 车前缘距右墙留 +70mm，故设为非碰撞参考带但保留 218mm 旋转禁区
   { id: 'material', label: '原料区', xMin: 2.25, xMax: 2.40, yMin: 0.96, yMax: 1.44, kind: 'nogo', isObstacle: false, isRotationBarrier: true, dilateInAstar: false },
   { id: 'tempStorage', label: '暂存区', xMin: 0.91, xMax: 1.49, yMin: 2.25, yMax: 2.40, kind: 'nogo', isObstacle: true, isRotationBarrier: true, dilateInAstar: false },
   { id: 'roughProcess', label: '粗加工区', xMin: 0.00, xMax: 0.15, yMin: 0.91, yMax: 1.49, kind: 'nogo', isObstacle: true, isRotationBarrier: true, dilateInAstar: false },
@@ -101,11 +101,11 @@ export const WORLD_ZONES: WorldZone[] = [
 // F 原料区口靠右墙边线 x=2.180（车前缘距右黑线留 +70mm 安全余量）
 export const TOPO_NODES: TopoNodeDef[] = [
   { id: 'A', x: 0.320, y: 2.080, label: 'A 左上路口' },
-  { id: 'B', x: 1.200, y: 2.050, label: 'B 暂存区口', station: 'tempStorage' },
+  { id: 'B', x: 1.235, y: 2.050, label: 'B 暂存区口', station: 'tempStorage' },
   { id: 'C', x: 2.080, y: 2.080, label: 'C 右上路口' },
-  { id: 'D', x: 0.350, y: 1.225, label: 'D 粗加工口', station: 'roughProcess' },
+  { id: 'D', x: 0.350, y: 1.185, label: 'D 粗加工口', station: 'roughProcess' },
   { id: 'E', x: 1.200, y: 1.200, label: 'E 中央十字' },
-  { id: 'F', x: 2.180, y: 1.200, label: 'F 原料区口', station: 'material' },
+  { id: 'F', x: 2.180, y: 1.175, label: 'F 原料区口', station: 'material' },
   { id: 'G', x: 0.320, y: 0.250, label: 'G 启停区2口', station: 'parking2' },
   { id: 'H', x: 1.200, y: 0.250, label: 'H 二维码口', station: 'qrcode' },
   { id: 'I', x: 2.080, y: 0.250, label: 'I 启停区1口', station: 'parking1' },
@@ -188,11 +188,11 @@ export function getStationPositions(
   const qrX = qrBoardXGrid * CELL_SIZE_M; // 默认 24 -> 1.200m（底墙随机 X=22~26 格）
   const base: Record<StationId, WorldPoint> = {
     parking1:     { x: 2.250, y: 0.150 }, // 右下角 300×300mm 启停区 1 精确中心 (180°)
-    parking2:     { x: 0.150, y: 0.150 }, // 左下角 300×300mm 启停区 2 精确中心 (0°)
+    parking2:     { x: 0.180, y: 0.150 }, // 左下角 300×300mm 启停区 2 基准中心 (180°，实车 X+30mm 对齐 P1 世界系)
     qrcode:       { x: Number(qrX.toFixed(3)), y: 0.250 }, // 底墙二维码板前
-    material:     { x: 2.180, y: 1.200 }, // 右墙原料区前（靠右黑线边线，车前缘 x=2.330 距右墙留 +70mm 余量）
-    roughProcess: { x: 0.350, y: 1.225 }, // 左墙粗加工区前（对齐当前实物场地布 ② 号环 y=1.225）
-    tempStorage:  { x: 1.200, y: 2.050 }, // 顶墙暂存区前（距暂存区 +50mm、距禁区 +50mm）
+    material:     { x: 2.180, y: 1.175 }, // 右墙原料区前（靠右黑线边线，实测向启停区微调 -25mm）
+    roughProcess: { x: 0.350, y: 1.185 }, // 左墙粗加工区前（对齐实物 ② 号环 y=1.185）
+    tempStorage:  { x: 1.235, y: 2.050 }, // 顶墙暂存区前（对齐实物 ② 号环 x=1.235）
   };
 
   if (!stationOffsets) return base;
@@ -232,10 +232,9 @@ export function getEffectiveTopoNodes(stations: Record<StationId, WorldPoint>): 
   });
 }
 
-export function getStartYawDeg(parking: ParkingId): number {
-  // 启停区 1（右下）：朝左 180°（面向底墙二维码板）
-  // 启停区 2（左下）：朝右 0°（面向底墙二维码板）
-  return parking === 'parking1' ? 180 : 0;
+export function getStartYawDeg(_parking: ParkingId): number {
+  // 启停区 1（右下）与启停区 2（左下）统一朝左 180°（保持发车摆放与底墙二维码单侧扫码朝向 100% 一致）
+  return 180;
 }
 
 export const STATION_META: Record<StationId, { short: string; name: string; color: string }> = {
@@ -282,7 +281,7 @@ export function createDefaultSegmentsTemplate(startParking: ParkingId): Omit<Rou
       color: SEGMENT_COLORS[0],
       cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
-      goalYawDeg: initYaw, // 保持发车朝向 (180° / 0°)
+      goalYawDeg: initYaw, // 保持发车朝向 (P1/P2 统一 180°)
       dwellMs: 800,
       action: 'PRESET_ACT_SCAN_QR',
       isManualLocked: false,
@@ -310,7 +309,7 @@ export function createDefaultSegmentsTemplate(startParking: ParkingId): Omit<Rou
       color: SEGMENT_COLORS[2],
       cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
-      goalYawDeg: 180, // 面向左墙粗加工区（经中央 E 触发 180° 原地转身）
+      goalYawDeg: 180, // 面向左墙粗加工区（原料区退后 18cm 在 (2.00, 1.18) 原地 180° 转身后全速直穿 E）
       dwellMs: 2500,
       action: 'PRESET_ACT_PLACE_ROUGH_BATCH1',
       isManualLocked: false,

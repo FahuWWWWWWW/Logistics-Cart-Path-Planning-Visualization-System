@@ -211,7 +211,7 @@ export function checkSegmentCollision(
     }
   }
 
-  // 若包含分支 A 中心定点原地转身（如中央 E 路口 180° 调头），对原地转身全角域每 5° 扫掠校验
+  // 若包含定点原地转身（如原料区退后 18cm 在 (2.00, 1.18) 或拐角/直道允许点 180° 调头），对原地转身全角域每 5° 扫掠校验
   if (traj.pivot) {
     const piv = traj.pivot;
     const steps = Math.max(12, Math.ceil((Math.abs(piv.deltaYawRad) * 180) / Math.PI / 5));

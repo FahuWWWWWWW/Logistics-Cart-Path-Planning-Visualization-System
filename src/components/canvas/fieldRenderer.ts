@@ -814,7 +814,7 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
       }
     }
 
-    // 分支 A：窄安全窗中心定点原地 C1 S 曲线转身点（Pivot Marker，如中央 E 路口 180° 调头）
+    // 旋转允许点纯原地 C1 S 曲线转身点（Pivot Marker，如原料区退后 18cm 在 (2.00, 1.18) 或拐角顶点 180° 调头）
     if (traj.pivot) {
       const piv = traj.pivot;
       const pp = worldToCanvas({ x: piv.x, y: piv.y }, w, h);
@@ -844,18 +844,41 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
 
       if (isSelected) {
         const arrow = pivDeg >= 0 ? '↺' : '↻';
+        const startSample = traj.samples[0];
+        const distFromStartM = startSample
+          ? Math.hypot(piv.x - startSample.x, piv.y - startSample.y)
+          : 9;
+        const isMaterialBackoffPivot =
+          distFromStartM > 0.08 && distFromStartM <= 0.35 && piv.x >= 1.85 && Math.abs(piv.y - 1.2) < 0.25;
+        const backCm = Math.round(distFromStartM * 100);
+        const pivotText = isMaterialBackoffPivot
+          ? `${Math.abs(pivDeg)}° 退${backCm}cm原地转 · ${piv.effectiveTimeS.toFixed(2)}s`
+          : `原地转身 ${arrow}${pivDeg > 0 ? '+' : ''}${pivDeg}° · ${piv.effectiveTimeS.toFixed(2)}s`;
+
         // 若仿真小车正在该 Pivot 附近，将静态标注自动移到圆环下方，彻底避免与车体上方动态标叠压
         const carNearPivot =
           Boolean(playbackPose) &&
           Math.hypot((playbackPose?.x ?? -9) - piv.x, (playbackPose?.y ?? -9) - piv.y) < 0.28;
-        const labelOffsetY = carNearPivot ? Math.max(28, CAR_HALF_M * pxPerM + 14) : -21;
-        const nearRight = pp.px > w - 105;
-        const nearLeft = pp.px < 105;
-        const labelAlign: CanvasTextAlign = nearRight ? 'right' : nearLeft ? 'left' : 'center';
-        const labelX = nearRight ? Math.min(w - 8, pp.px + 14) : nearLeft ? Math.max(8, pp.px - 14) : pp.px;
+        const labelOffsetY = carNearPivot ? Math.max(28, CAR_HALF_M * pxPerM + 14) : -22;
+
+        // 原料区退后 18cm 转身点位于 (2.00, 1.18)，紧邻右侧 F/M 节点与原料区红框：
+        // 强制左移并右对齐到通道内侧，彻底避免与 F/M 圆标及原料区标签叠压
+        let labelAlign: CanvasTextAlign = 'center';
+        let labelX = pp.px;
+        if (isMaterialBackoffPivot) {
+          labelAlign = 'right';
+          labelX = Math.max(120, pp.px - 6);
+        } else if (pp.px > w - 110) {
+          labelAlign = 'right';
+          labelX = Math.min(w - 8, pp.px + 14);
+        } else if (pp.px < 110) {
+          labelAlign = 'left';
+          labelX = Math.max(8, pp.px - 14);
+        }
+
         drawOutlinedText(
           ctx,
-          `原地转身 ${arrow}${pivDeg > 0 ? '+' : ''}${pivDeg}° · ${piv.effectiveTimeS.toFixed(2)}s`,
+          pivotText,
           labelX,
           pp.py + labelOffsetY,
           pivotColor,

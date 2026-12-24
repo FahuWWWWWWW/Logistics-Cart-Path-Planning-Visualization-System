@@ -135,7 +135,7 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
       { field: 'y', type: 'number', required: true, desc: '目标世界 Y (m)' },
       { field: 'theta', type: 'number', required: false, desc: '目标朝向 (rad)，省略时保持当前航向' },
     ],
-    example: '{"ver":"1.0.0","type":"SET_TARGET","seq":2,"ts":1700000000,"data":{"x":1.200,"y":2.050,"theta":1.5708}}',
+    example: '{"ver":"1.0.0","type":"SET_TARGET","seq":2,"ts":1700000000,"data":{"x":1.235,"y":2.050,"theta":1.5708}}',
   },
   {
     type: 'EMERGENCY_STOP',
@@ -149,13 +149,14 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
   {
     type: 'START',
     direction: 'TX',
-    name: '触发比赛启动',
+    name: '触发比赛启动 / 板端切组发车',
     firmwareSource: 'json_protocol_dispatch.c:42',
-    description: '调用 VMS_TriggerStart() 将下位机状态从 READY 切入 RUNNING。',
+    description: '调用 VMS_TriggerStart() 将下位机状态从 READY 切入 RUNNING；若携带可选 route_idx，发车前自动切换对应多路线组并重置该组启停区里程计与双 IMU 零偏。',
     fields: [
-      { field: 'parking', type: '1|2', required: false, desc: '出发启停区编号' },
+      { field: 'parking', type: '1|2', required: false, desc: '出发启停区编号（1=右下 180°，2=左下 180°）' },
+      { field: 'route_idx', type: 'number', required: false, desc: '多路线合集组索引 (0..N-1)，发车前自动切组对齐位姿' },
     ],
-    example: '{"ver":"1.0.0","type":"START","seq":4,"ts":1700000000,"data":{"parking":1}}',
+    example: '{"ver":"1.0.0","type":"START","seq":4,"ts":1700000000,"data":{"parking":1,"route_idx":0}}',
   },
   {
     type: 'REQ_STATUS',
@@ -213,7 +214,7 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
       { field: 'theta', type: 'number', required: true, desc: '航向角 (rad)' },
       { field: 'yaw', type: 'number', required: true, desc: '航向角 (°)' },
     ],
-    example: '{"ver":"1.0.0","type":"STATUS","seq":5,"ts":12500,"data":{"x":1.200,"y":2.050,"theta":1.5708,"yaw":90.0}}',
+    example: '{"ver":"1.0.0","type":"STATUS","seq":5,"ts":12500,"data":{"x":2.180,"y":1.175,"theta":0.0000,"yaw":0.0}}',
   },
   {
     type: 'ACK',
@@ -239,7 +240,7 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
       { field: 'y', type: 'number', required: false, desc: '到达 Y (m)' },
       { field: 'yaw', type: 'number', required: false, desc: '到达航向 (°)' },
     ],
-    example: '{"ver":"1.0.0","type":"ARRIVED","seq":1,"ts":18200,"data":{"step":0,"x":1.200,"y":0.250,"yaw":180.0}}',
+    example: '{"ver":"1.0.0","type":"ARRIVED","seq":1,"ts":18200,"data":{"step":2,"x":0.350,"y":1.185,"yaw":180.0}}',
   },
   {
     type: 'TASK_CODE / QR_RESULT',

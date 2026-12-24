@@ -59,6 +59,8 @@ interface SerialTelemetryTabProps {
   segments: RouteSegmentConfig[];
   selectedSegmentIndex: number;
   startParking: ParkingId;
+  activeGroupIndex: number;
+  activeGroupName: string;
   onConnect: () => void;
   onDisconnect: (closeRemotePort?: boolean) => void;
   onEmergencyStop: () => void;
@@ -108,6 +110,8 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
   segments,
   selectedSegmentIndex,
   startParking,
+  activeGroupIndex,
+  activeGroupName,
   onConnect,
   onDisconnect,
   onEmergencyStop,
@@ -445,7 +449,7 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
             className="wb-btn wb-btn-primary"
           >
             <Play className="w-3.5 h-3.5" />
-            <span>整圈串行 1→8</span>
+            <span>整圈串行 1→{segments.length}</span>
           </button>
           <button
             onClick={() => onSendSingleSegment(segments[selectedSegmentIndex])}
@@ -479,9 +483,14 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
         )}
 
         <div className="grid grid-cols-3 gap-1.5 pt-1">
-          <button onClick={onSendStart} disabled={!isConnected} className="wb-btn text-[11px]">
+          <button
+            onClick={onSendStart}
+            disabled={!isConnected}
+            className="wb-btn text-[11px]"
+            title={`下发 START {parking:${startParking === 'parking1' ? 1 : 2}, route_idx:${activeGroupIndex}} · 切至「${activeGroupName}」并自动重置里程计与双 IMU`}
+          >
             <Radio className="w-3 h-3" />
-            <span>START P{startParking === 'parking1' ? 1 : 2}</span>
+            <span>START P{startParking === 'parking1' ? 1 : 2}·组{activeGroupIndex}</span>
           </button>
           <button onClick={onSendReqStatus} disabled={!isConnected} className="wb-btn text-[11px]">
             <Crosshair className="w-3 h-3" />

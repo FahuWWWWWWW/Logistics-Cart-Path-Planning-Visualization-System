@@ -1,6 +1,7 @@
 import React, { useMemo, useRef } from 'react';
 import { BuiltSegmentTrajectory, RouteSegmentConfig, SegmentCollisionReport } from '../../types';
 import { FW_CFG } from '../../core/constants';
+import { computeEffectiveKinematics } from '../../core/trajectory';
 import { PlaybackScope } from '../../hooks/usePlayback';
 
 interface TelemetryProfileChartProps {
@@ -46,7 +47,7 @@ const TelemetryProfileChart: React.FC<TelemetryProfileChartProps> = ({
   const svgRef = useRef<SVGSVGElement>(null);
   const draggingRef = useRef(false);
 
-  const { velLineD, velAreaD, omgLineD, pivotBands, unsafeBands, segDividers, maxV, maxOmg } = useMemo(() => {
+  const { velLineD, velAreaD, omgLineD, pivotBands, unsafeBands, segDividers, maxV, maxOmg, effKin } = useMemo(() => {
     const indices =
       scope === 'selected'
         ? [Math.min(selectedSegmentIndex, segments.length - 1)]
@@ -60,12 +61,14 @@ const TelemetryProfileChart: React.FC<TelemetryProfileChartProps> = ({
     let cursor = 0;
     let peakV: number = FW_CFG.DEFAULT_VMAX_MPS;
     let peakOmg: number = FW_CFG.PIVOT_MAX_YAW_RATE_RADPS;
+    let maxConfiguredVmax = 0;
 
     for (const idx of indices) {
       const tr = trajectories[idx];
       const seg = segments[idx];
       const col = collisionReports[idx];
       if (!tr || !tr.valid || !seg) continue;
+      if (seg.maxVelMps > maxConfiguredVmax) maxConfiguredVmax = seg.maxVelMps;
 
       if (cursor > 0.01) {
         dividers.push({ t: cursor, label: `S${idx + 1}` });
@@ -155,6 +158,7 @@ const TelemetryProfileChart: React.FC<TelemetryProfileChartProps> = ({
       segDividers: dividers.map((d) => ({ x: toX(d.t), label: d.label })),
       maxV: peakV,
       maxOmg: peakOmg,
+      effKin: computeEffectiveKinematics(maxConfiguredVmax || FW_CFG.DEFAULT_VMAX_MPS),
     };
   }, [scope, selectedSegmentIndex, segments, trajectories, collisionReports]);
 
@@ -239,27 +243,35 @@ const TelemetryProfileChart: React.FC<TelemetryProfileChartProps> = ({
         <circle cx={cursorX} cy={PAD_TOP} r="3" fill="var(--accent)" />
       </svg>
 
-      {/* 左上角精简图例（点击穿透） */}
-      <div className="pointer-events-none absolute top-1 left-2.5 flex items-center gap-3 text-[10px] font-mono-num">
-        <span className="inline-flex items-center gap-1" style={{ color: 'var(--cyan)' }}>
-          <span className="w-2.5 h-0.5 inline-block" style={{ backgroundColor: 'var(--cyan)' }} />
-          V(t) ≤{maxV.toFixed(2)}m/s
-        </span>
-        <span className="inline-flex items-center gap-1" style={{ color: 'var(--accent)' }}>
-          <span className="w-2.5 h-0.5 inline-block" style={{ backgroundColor: 'var(--accent)' }} />
-          |ω(t)| ≤{maxOmg.toFixed(2)}rad/s
-        </span>
-        {pivotBands.length > 0 && (
-          <span style={{ color: 'var(--warning)' }}>■ 原地S曲线</span>
-        )}
-      </div>
-
-      {/* 右上角提示 */}
-      <div
-        className="pointer-events-none absolute top-1 right-2.5 text-[10px] font-mono-num"
-        style={{ color: 'var(--text-muted)' }}
-      >
-        拖动波形精准定位
+      {/* 顶部合并单行图例 + 实时动力学包络（flex 防重叠） */}
+      <div className="pointer-events-none absolute top-1 left-2.5 right-2.5 flex items-center justify-between gap-2 text-[10px] font-mono-num">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <span className="inline-flex items-center gap-1" style={{ color: 'var(--cyan)' }}>
+            <span className="w-2 h-0.5 inline-block" style={{ backgroundColor: 'var(--cyan)' }} />
+            V≤{maxV.toFixed(2)}
+          </span>
+          <span className="inline-flex items-center gap-1" style={{ color: 'var(--accent)' }}>
+            <span className="w-2 h-0.5 inline-block" style={{ backgroundColor: 'var(--accent)' }} />
+            |ω|≤{maxOmg.toFixed(2)}
+          </span>
+          {pivotBands.length > 0 && (
+            <span style={{ color: 'var(--warning)' }}>■ 原地S</span>
+          )}
+        </div>
+        <div
+          className="flex items-center gap-1.5 min-w-0"
+          style={{ color: effKin.isBoosted ? 'var(--accent-text)' : 'var(--text-muted)' }}
+        >
+          <span
+            className="hidden sm:inline px-1.5 rounded-full truncate"
+            style={{
+              backgroundColor: effKin.isBoosted ? 'var(--accent-soft)' : 'transparent',
+            }}
+          >
+            {effKin.isBoosted ? '⚡极速' : '黄金'} {effKin.accelMps2.toFixed(2)}/{effKin.decelMps2.toFixed(2)}/{effKin.latAccelMps2.toFixed(2)}/ω{effKin.yawRateRadps.toFixed(2)} · 8cm稳角
+          </span>
+          <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>拖动定位</span>
+        </div>
       </div>
     </div>
   );

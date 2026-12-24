@@ -8,6 +8,7 @@ import {
 } from '../../types';
 import { PRESET_ACTION_LABELS, SPEED_PRESETS } from '../../core/constants';
 import { radToDeg } from '../../core/coords';
+import { computeEffectiveKinematics } from '../../core/trajectory';
 
 interface SegmentEditorProps {
   segment: RouteSegmentConfig;
@@ -48,6 +49,7 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
   onPlaySegment,
   onSendSegment,
 }) => {
+  const effKin = computeEffectiveKinematics(segment.maxVelMps);
   return (
     <div className="wb-card p-3 space-y-3">
       {/* 标题与快捷操作 */}
@@ -160,6 +162,15 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
               {collision ? `${collision.minClearanceMm.toFixed(1)}mm` : '--'}
             </strong>
           </span>
+          <div
+            className="w-full text-[10px] pt-1 border-t flex flex-wrap items-center justify-between gap-1"
+            style={{ borderColor: 'var(--border-subtle)', color: effKin.isBoosted ? 'var(--accent-text)' : 'var(--text-muted)' }}
+          >
+            <span>
+              {effKin.isBoosted ? '⚡极速自适应包络' : '黄金抓地包络'}: a+{effKin.accelMps2.toFixed(2)} / a-{effKin.decelMps2.toFixed(2)} / a⊥{effKin.latAccelMps2.toFixed(2)} / ω{effKin.yawRateRadps.toFixed(2)}
+            </span>
+            <span style={{ color: 'var(--cyan)' }}>宽区提前8cm稳角</span>
+          </div>
           {trajectory.pivot && (
             <div className="w-full text-[10px] pt-1 border-t" style={{ borderColor: 'var(--border-subtle)', color: 'var(--warning)' }}>
               旋转允许点原地 S 曲线转身: ({trajectory.pivot.x.toFixed(2)}, {trajectory.pivot.y.toFixed(2)})m ·{' '}

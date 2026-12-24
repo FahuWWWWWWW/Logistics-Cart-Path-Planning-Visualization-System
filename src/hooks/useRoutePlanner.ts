@@ -42,6 +42,7 @@ import { buildSegmentTrajectory } from '../core/trajectory';
 import { checkSegmentCollision } from '../core/collision';
 
 const STORAGE_KEY = 'gc2027_route_groups_v1';
+const STORAGE_SCHEMA_VERSION = 2; // v2: P2=(0.180,0.150,180°) + 3工位实车精校 (M 1.175 / RP 1.185 / TS 1.235)
 const MAX_UNDO_STEPS = 25;
 
 function cloneGroup(g: RouteGroup): RouteGroup {
@@ -70,9 +71,8 @@ function defaultYawForStation(station: StationId, startParking: ParkingId): numb
     case 'qrcode':
       return getStartYawDeg(startParking);
     case 'parking1':
-      return 180;
     case 'parking2':
-      return 0;
+      return getStartYawDeg(station);
   }
 }
 
@@ -163,6 +163,7 @@ function buildGroupFromTemplate(
     maxVelMps?: number;
     cornerRadiusM?: number;
     stationOffsets?: StationOffsetsMap;
+    blockedEdges?: TopoEdgeId[];
   }
 ): RouteGroup {
   const startParking: ParkingId = template === 'full8_p2' ? 'parking2' : 'parking1';
@@ -184,13 +185,21 @@ function buildGroupFromTemplate(
     defaultName = '自由单段测试';
   }
 
+  const blockedEdges = opts?.blockedEdges ? [...opts.blockedEdges] : [];
+  const obstacles: DynamicObstacle[] = blockedEdges.map((eid, i) => ({
+    id: `obs-builtin-${eid}-${i}`,
+    x: TOPO_EDGE_MAP[eid].center.x,
+    y: TOPO_EDGE_MAP[eid].center.y,
+    diameterM: DEFAULT_OBSTACLE_DIAMETER_M,
+    edgeId: eid,
+  }));
   const stationOffsets = sanitizeStationOffsets(opts?.stationOffsets);
   const segments = buildSegmentsFromTemplates(
     pickedTpls,
     24,
     'topology',
-    [],
-    [],
+    blockedEdges,
+    obstacles,
     1.15,
     stationOffsets
   );
@@ -203,13 +212,13 @@ function buildGroupFromTemplate(
     startParking,
     qrBoardYGrid: 24,
     ...(Object.keys(stationOffsets).length > 0 ? { stationOffsets } : {}),
-    blockedEdges: [],
-    obstacles: [],
+    blockedEdges,
+    obstacles,
     segments,
   };
 }
 
-/** 开箱内置 3 套即用路线组（P1 黄金甜点 / P2 黄金甜点 / P1 极速竞速） */
+/** 开箱内置 4 套即用路线组（与固件多路线合集 100% 对齐：P1 黄金 / P2 黄金 / P1 极速 / P1 DG-HI 绕障） */
 export function createBuiltinRouteGroups(): RouteGroup[] {
   return [
     buildGroupFromTemplate('full8_p1', {
@@ -230,12 +239,48 @@ export function createBuiltinRouteGroups(): RouteGroup[] {
       maxVelMps: 1.05,
       cornerRadiusM: 0.22,
     }),
+    buildGroupFromTemplate('full8_p1', {
+      id: 'grp-p1-dg-hi',
+      name: 'P1 黄金甜点 (8段) - 两段随机障碍（DG-HI）',
+      maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
+      cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
+      blockedEdges: ['D-G', 'H-I'],
+    }),
   ];
 }
 
 interface PersistedGroupsStore {
+  schemaVersion?: number;
   activeGroupId: string;
   groups: RouteGroup[];
+}
+
+/**
+ * 向后兼容迁移单个路线组至最新实车基准（不破坏用户自定义绕障、障碍物与手动锁定中间拐点）：
+ * - 对 P2 路线将旧版 0° 扫码/返航朝向统一迁移为 180°；
+ * - 未手动锁定段按最新 P2 (0.180, 0.150) 与 3 工位精校基准重算，手动锁定段仅同步首尾站点基准。
+ */
+function migrateGroupToLatestBaseline(g: RouteGroup): RouteGroup {
+  const initYaw = getStartYawDeg(g.startParking);
+  const patched: RouteGroup = {
+    ...g,
+    segments: g.segments.map((seg, idx) => {
+      const isP2OldScan =
+        g.startParking === 'parking2' &&
+        idx === 0 &&
+        seg.toStation === 'qrcode' &&
+        Math.abs(seg.goalYawDeg) < 1;
+      const isP2OldReturn =
+        g.startParking === 'parking2' &&
+        (seg.toStation === 'parking2' || seg.action === 'PRESET_ACT_RETURN_PARK') &&
+        Math.abs(seg.goalYawDeg) < 1;
+      if (!seg.isManualLocked && (isP2OldScan || isP2OldReturn)) {
+        return { ...seg, goalYawDeg: initYaw };
+      }
+      return seg;
+    }),
+  };
+  return replanGroupSegments(patched);
 }
 
 function loadSavedGroupsStore(): PersistedGroupsStore | null {
@@ -246,7 +291,8 @@ function loadSavedGroupsStore(): PersistedGroupsStore | null {
     if (!parsed || !Array.isArray(parsed.groups) || parsed.groups.length === 0) {
       return null;
     }
-    const validGroups: RouteGroup[] = parsed.groups
+    const storedVersion = typeof parsed.schemaVersion === 'number' ? parsed.schemaVersion : 1;
+    let validGroups: RouteGroup[] = parsed.groups
       .filter((g: any) => g && typeof g.id === 'string' && Array.isArray(g.segments) && g.segments.length > 0)
       .map((g: any) => ({
         id: g.id,
@@ -261,10 +307,13 @@ function loadSavedGroupsStore(): PersistedGroupsStore | null {
         segments: g.segments.map((s: RouteSegmentConfig, idx: number) => ({ ...s, index: idx })),
       }));
     if (validGroups.length === 0) return null;
+    if (storedVersion < STORAGE_SCHEMA_VERSION) {
+      validGroups = validGroups.map((g) => migrateGroupToLatestBaseline(g));
+    }
     const activeGroupId = validGroups.some((g) => g.id === parsed.activeGroupId)
       ? parsed.activeGroupId
       : validGroups[0].id;
-    return { activeGroupId, groups: validGroups };
+    return { schemaVersion: STORAGE_SCHEMA_VERSION, activeGroupId, groups: validGroups };
   } catch {
     return null;
   }
@@ -344,9 +393,12 @@ export function useRoutePlanner() {
   const [undoStacks, setUndoStacks] = useState<Record<string, RouteGroup[]>>({});
   const lastDragUndoRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
 
-  const activeGroup = useMemo<RouteGroup>(() => {
-    return groups.find((g) => g.id === activeGroupId) ?? groups[0];
+  const activeGroupIndex = useMemo<number>(() => {
+    const idx = groups.findIndex((g) => g.id === activeGroupId);
+    return idx >= 0 ? idx : 0;
   }, [groups, activeGroupId]);
+
+  const activeGroup = groups[activeGroupIndex] ?? groups[0];
 
   const activeUndoStack = undoStacks[activeGroup.id] ?? [];
   const canUndo = activeUndoStack.length > 0;
@@ -358,10 +410,11 @@ export function useRoutePlanner() {
     }
   }, [activeGroup.segments.length, selectedSegmentIndex]);
 
-  // 自动持久化多路线组到 localStorage
+  // 自动持久化多路线组到 localStorage（写入 schemaVersion 避免重复迁移）
   useEffect(() => {
     try {
       const payload: PersistedGroupsStore = {
+        schemaVersion: STORAGE_SCHEMA_VERSION,
         activeGroupId: activeGroup.id,
         groups: groups.map((g) => ({
           ...g,
@@ -625,7 +678,11 @@ export function useRoutePlanner() {
       replanGroupSegments({
         ...cur,
         qrBoardYGrid: 24,
-        stationOffsets: { roughProcess: { dxMm: 0, dyMm: -25 } },
+        stationOffsets: {
+          material: { dxMm: 0, dyMm: 25 },
+          roughProcess: { dxMm: 0, dyMm: 15 },
+          tempStorage: { dxMm: -35, dyMm: 0 },
+        },
       })
     );
   }, [mutateActiveGroup]);
@@ -968,6 +1025,12 @@ export function useRoutePlanner() {
     setSelectedSegmentIndex(0);
   }, []);
 
+  /** 一键同步全部路线组到最新实车基准（保留用户自定义绕障、障碍物与手工锁定中间拐点） */
+  const syncAllGroupsToLatestBaseline = useCallback(() => {
+    setGroups((prevGroups) => prevGroups.map((g) => migrateGroupToLatestBaseline(g)));
+    setUndoStacks({});
+  }, []);
+
   /** 恢复全部内置默认路线组（清除一切自定义与误操作） */
   const resetToDefault = useCallback(() => {
     const builtins = createBuiltinRouteGroups();
@@ -982,11 +1045,13 @@ export function useRoutePlanner() {
     groups,
     activeGroup,
     activeGroupId: activeGroup.id,
+    activeGroupIndex,
     selectGroup,
     createGroup,
     duplicateActiveGroup,
     renameGroup,
     deleteGroup,
+    syncAllGroupsToLatestBaseline,
     // 撤销栈
     canUndo,
     undoCount: activeUndoStack.length,

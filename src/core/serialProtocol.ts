@@ -519,8 +519,12 @@ export class H7SerialClient {
     return this.sendFrame('EMERGENCY_STOP', {}, { priority: true });
   }
 
-  async sendStart(parking: 1 | 2): Promise<number> {
-    return this.sendFrame('START', { parking, task_mode: 'auto' });
+  async sendStart(parking: 1 | 2, routeIdx?: number): Promise<number> {
+    const payload: Record<string, number | string> = { parking, task_mode: 'auto' };
+    if (typeof routeIdx === 'number' && Number.isInteger(routeIdx) && routeIdx >= 0) {
+      payload.route_idx = routeIdx;
+    }
+    return this.sendFrame('START', payload);
   }
 
   async sendReqStatus(): Promise<number> {

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Check, Copy, Layers, Pencil, Plus, Trash2, Undo2, X } from 'lucide-react';
+import { Check, Copy, Layers, Pencil, Plus, RefreshCw, Trash2, Undo2, X } from 'lucide-react';
 import { RouteGroup, RouteGroupTemplateId } from '../../types';
 
 interface RouteGroupBarProps {
@@ -12,12 +12,13 @@ interface RouteGroupBarProps {
   onDuplicateGroup: () => void;
   onRenameGroup: (groupId: string, name: string) => void;
   onDeleteGroup: (groupId: string) => void;
+  onSyncLatestBaseline: () => void;
   onUndo: () => void;
 }
 
 const TEMPLATE_OPTIONS: { id: RouteGroupTemplateId; title: string; desc: string }[] = [
   { id: 'full8_p1', title: '标准 8 段 · 启停区 1', desc: '右下 180° · 0.88 m/s · R=0.16m' },
-  { id: 'full8_p2', title: '标准 8 段 · 启停区 2', desc: '左下 0° · 0.88 m/s · R=0.16m' },
+  { id: 'full8_p2', title: '标准 8 段 · 启停区 2', desc: '左下 180° (X=0.180) · 0.88 m/s · R=0.16m' },
   { id: 'batch1_4', title: '第一批单测 (4 段)', desc: '启停→QR→原料→粗加工→暂存' },
   { id: 'single1', title: '自由单段测试 (1 段)', desc: '最小起点模板，可自由追加任意段' },
 ];
@@ -32,6 +33,7 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
   onDuplicateGroup,
   onRenameGroup,
   onDeleteGroup,
+  onSyncLatestBaseline,
   onUndo,
 }) => {
   const [showNewMenu, setShowNewMenu] = useState(false);
@@ -191,6 +193,15 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
         </div>
 
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onSyncLatestBaseline}
+            className="wb-btn text-[10px] !py-0.5 !px-1.5"
+            title="一键同步所有路线组至最新实车基准（P2 0.180/180° + 3工位精校，保留自定义障碍与绕障）"
+          >
+            <RefreshCw className="w-2.5 h-2.5" />
+            <span>同步基准</span>
+          </button>
           <button
             type="button"
             onClick={onDuplicateGroup}

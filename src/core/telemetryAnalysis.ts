@@ -319,7 +319,7 @@ export function generateTelemetryMarkdownReport(
     '# GC-2027 实车遥测轨迹复盘分析报告',
     '',
     `- **录制时间**：${recording.recordedAt}`,
-    `- **发车区**：${recording.startParking === 'parking1' ? '启停区 1 (180°)' : '启停区 2 (0°)'}`,
+    `- **发车区**：${recording.startParking === 'parking1' ? '启停区 1 (右下 180°)' : '启停区 2 (左下 180°)'}`,
     `- **有效采样帧数**：${report.frameCount} 帧（实测时长 **${report.durationS.toFixed(2)}s** / 仿真纯动预估 ${report.simTotalTravelTimeS.toFixed(2)}s）`,
     `- **全圈最大横向偏差 (Max CTE)**：**${report.maxCteMm.toFixed(1)} mm**`,
     `- **全圈均方根偏差 (RMS CTE)**：**${report.rmsCteMm.toFixed(1)} mm**`,

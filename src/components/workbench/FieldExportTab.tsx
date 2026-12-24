@@ -42,6 +42,7 @@ interface FieldExportTabProps {
   onStationOffsetChange: (station: TunableStationId, patch: Partial<StationOffsetMm>) => void;
   onApplyTrainingFieldPreset: () => void;
   onApplyNationalStandardPreset: () => void;
+  onSyncLatestBaseline: () => void;
   blockedEdges: TopoEdgeId[];
   onToggleTopoEdge: (edgeId: TopoEdgeId) => void;
   obstacles: DynamicObstacle[];
@@ -75,6 +76,7 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
   onStationOffsetChange,
   onApplyTrainingFieldPreset,
   onApplyNationalStandardPreset,
+  onSyncLatestBaseline,
   blockedEdges,
   onToggleTopoEdge,
   obstacles,
@@ -221,7 +223,7 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
         {showOffsetPanel && (
           <div className="px-3 pb-3 pt-1 space-y-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
             <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-              相对当前训练场基准（粗加工 Y=1.225 / 原料 X=2.180）叠加偏移，实时同步画布、SAT、.h 与 SET_PATH
+              相对实车精校基准（原料 Y=1.175 / 粗加工 Y=1.185 / 暂存 X=1.235 / P2 X=0.180, 180°）叠加偏移，实时同步画布、SAT、.h 与 SET_PATH
             </div>
 
             <div className="space-y-1.5">
@@ -297,7 +299,7 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
                 onClick={onApplyTrainingFieldPreset}
                 className="wb-btn text-[10px] py-1 w-full"
               >
-                恢复当前训练场默认（粗加工 Y=1.225）
+                恢复当前训练场实车基准（M 1.175 / RP 1.185 / TS 1.235）
               </button>
               <button
                 type="button"
@@ -305,6 +307,15 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
                 className="wb-btn text-[10px] py-1 w-full"
               >
                 重置国赛理论标准（全部归 1.200）
+              </button>
+              <button
+                type="button"
+                onClick={onSyncLatestBaseline}
+                className="wb-btn text-[10px] py-1 w-full"
+                style={{ color: 'var(--cyan)' }}
+                title="保留所有组的绕障与自定义障碍，仅同步最新工位基准与 P2 180° 朝向"
+              >
+                一键同步全部路线组到最新实车基准（保留绕障）
               </button>
             </div>
           </div>
@@ -453,6 +464,22 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
             </div>
           </div>
         )}
+
+        <div
+          className="px-2.5 py-1.5 rounded-lg border text-[10px] leading-relaxed"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-muted)',
+          }}
+        >
+          <div>
+            <strong style={{ color: 'var(--text-primary)' }}>板端切组提示：</strong>
+            待机双击 <code className="font-mono-num">USR_KEY</code> 循环切组，蜂鸣器鸣响{' '}
+            <code className="font-mono-num">group_idx + 1</code> 声；串口{' '}
+            <code className="font-mono-num">START</code> 支持携带 <code className="font-mono-num">route_idx</code> 自动切组对齐，黑匣子支持 1~16 段。
+          </div>
+        </div>
 
         <pre
           className="p-2.5 rounded-md font-mono-num text-[10px] leading-relaxed overflow-auto max-h-52 border"
