@@ -180,33 +180,45 @@ export const PiTaskCodeBanner: React.FC<{
                 key={`p-${idx}`}
                 char={ch}
                 dimmed={!hasDigits}
-                accentHex={hasDigits ? (isStrictValid ? 'var(--cyan)' : 'var(--warning)') : undefined}
+                accentHex={hasDigits ? (COLOR_CODE[ch] || 'var(--cyan)') : undefined}
               />
             ))}
           </div>
         </div>
 
-        {/* 右侧紧凑色环语义摘要（宽屏完整显示，7寸 1024px 屏让位保巨字宽度） */}
-        <div className="hidden xl:flex flex-col gap-1 shrink-0 w-[132px]">
+        {/* 右侧紧凑 6 色双序语义摘要（宽屏完整显示，7寸 1024px 屏让位保巨字宽度） */}
+        <div className="hidden xl:flex flex-col gap-1 shrink-0 w-[136px]">
           {isStrictValid ? (
-            leftGroup.map((key, idx) => (
-              <div
-                key={idx}
-                className="flex items-center justify-between px-2 py-0.5 rounded-lg border text-[11px] font-mono-num"
-                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    className="w-3 h-3 rounded-full border border-white/25 inline-block shrink-0"
-                    style={{ backgroundColor: COLOR_CODE[key] ?? '#64748b' }}
-                  />
-                  <span className="font-sans font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    {COLOR_MAP[key] ?? `色${key}`}
+            leftGroup.map((key, idx) => {
+              const rKey = rightGroup[idx];
+              return (
+                <div
+                  key={idx}
+                  className="flex items-center justify-between px-2 py-0.5 rounded-lg border text-[11px] font-mono-num"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <span className="inline-flex items-center gap-1">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-white/25 inline-block shrink-0"
+                      style={{ backgroundColor: COLOR_CODE[key] ?? '#64748b' }}
+                    />
+                    <span className="font-sans font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {COLOR_MAP[key] ?? key}
+                    </span>
                   </span>
-                </span>
-                <span style={{ color: 'var(--cyan)' }}>环{rightGroup[idx]}</span>
-              </div>
-            ))
+                  <span style={{ color: 'var(--text-muted)' }}>→</span>
+                  <span className="inline-flex items-center gap-1">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-white/25 inline-block shrink-0"
+                      style={{ backgroundColor: COLOR_CODE[rKey] ?? '#64748b' }}
+                    />
+                    <span className="font-sans font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {COLOR_MAP[rKey] ?? rKey}
+                    </span>
+                  </span>
+                </div>
+              );
+            })
           ) : (
             <div
               className="text-[10px] text-center px-2 py-2 rounded-xl border border-dashed leading-snug"

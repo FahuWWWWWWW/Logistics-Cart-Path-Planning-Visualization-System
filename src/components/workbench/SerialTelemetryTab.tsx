@@ -41,7 +41,7 @@ import {
 } from '../../types';
 import { FW_CFG } from '../../core/constants';
 import { TelemetryAnalysisReport } from '../../core/telemetryAnalysis';
-import { QrScannerStatus } from '../../hooks/useQrScannerSession';
+import { QrForwardMode, QrScannerStatus } from '../../hooks/useQrScannerSession';
 import { RaceRunnerState } from '../../hooks/useSerialSession';
 
 interface SerialTelemetryTabProps {
@@ -96,8 +96,8 @@ interface SerialTelemetryTabProps {
   onQrSelectPort?: (port: string) => void;
   qrBaudRate?: number;
   onQrBaudChange?: (baud: number) => void;
-  qrForwardToH7?: boolean;
-  onQrForwardToH7Change?: (v: boolean) => void;
+  onQrForwardModeChange?: (mode: QrForwardMode) => void;
+  onQrResendToH7?: () => void;
   onQrOpenPort?: () => void;
   onQrClosePort?: () => void;
   // 05 · 实车录包与误差复盘
@@ -166,8 +166,8 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
   onQrSelectPort,
   qrBaudRate = 9600,
   onQrBaudChange,
-  qrForwardToH7 = false,
-  onQrForwardToH7Change,
+  onQrForwardModeChange,
+  onQrResendToH7,
   onQrOpenPort,
   onQrClosePort,
   autoRecord,
@@ -496,7 +496,7 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             {qrStatus.open ? (
               <button
                 type="button"
@@ -519,34 +519,90 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
               </button>
             )}
 
-            {onQrForwardToH7Change && (
-              <label
-                className="inline-flex items-center gap-1.5 text-[10px] cursor-pointer"
-                style={{ color: 'var(--text-secondary)' }}
-                title="开启后，扫码串口收到合法四组任务码时同步转发 TASK_CODE 给已连接的 STM32H7"
-              >
-                <input
-                  type="checkbox"
-                  checked={qrForwardToH7}
-                  onChange={(e) => onQrForwardToH7Change(e.target.checked)}
-                  className="accent-[var(--accent)]"
-                />
-                <span>透传给 H7</span>
-              </label>
+            {/* 后端直通 H7 vs 仅调试拦截切换（Pi 模式自动强制切回直通） */}
+            {onQrForwardModeChange && (
+              <div className="wb-segmented" title="现场直通：服务端自动发 TASK_CODE 给 H7（400ms×3 重发等 ACK + 迟连补发）；调试拦截：仅上位机展示不发 H7">
+                <button
+                  type="button"
+                  onClick={() => onQrForwardModeChange('live')}
+                  className={`wb-seg-btn !py-0.5 !px-2 text-[10px] ${qrStatus.forwardMode === 'live' ? 'active' : ''}`}
+                >
+                  现场直通 H7
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onQrForwardModeChange('debug_intercept')}
+                  className={`wb-seg-btn !py-0.5 !px-2 text-[10px] ${qrStatus.forwardMode === 'debug_intercept' ? 'active' : ''}`}
+                >
+                  调试拦截
+                </button>
+              </div>
             )}
           </div>
 
+          {qrStatus.forwardMode === 'debug_intercept' && (
+            <div
+              className="px-2 py-1 rounded-lg border text-[10px]"
+              style={{ backgroundColor: 'var(--warning-soft)', borderColor: 'var(--warning)', color: 'var(--warning)' }}
+            >
+              当前处于【仅调试拦截】态：扫码结果仅展示在上位机，不会下发给 H7（切入 Pi 端侧将自动恢复直通）。
+            </div>
+          )}
+
           {qrStatus.lastScan && (
             <div
-              className="px-2 py-1 rounded-lg border font-mono-num text-[10px] flex items-center justify-between gap-2"
+              className="px-2 py-1.5 rounded-lg border font-mono-num text-[10px] space-y-1"
               style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
             >
-              <span className="truncate" style={{ color: qrStatus.lastScan.matchedTaskCode ? 'var(--accent-text)' : 'var(--text-secondary)' }}>
-                最近扫码: <strong>{qrStatus.lastScan.code}</strong>
-              </span>
-              <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
-                #{qrStatus.scanCount}
-              </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate" style={{ color: qrStatus.lastScan.valid2027 ? 'var(--accent-text)' : 'var(--text-secondary)' }}>
+                  最近扫码: <strong>{qrStatus.lastScan.code}</strong>
+                </span>
+                <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
+                  #{qrStatus.scanCount}
+                </span>
+              </div>
+
+              {/* H7 可靠投递回执状态 + 一键重发 */}
+              <div className="flex items-center justify-between gap-1.5 pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                <span
+                  className="font-sans font-semibold truncate"
+                  style={{
+                    color:
+                      qrStatus.h7Delivery.state === 'acked'
+                        ? 'var(--success)'
+                        : qrStatus.h7Delivery.state === 'timeout' || qrStatus.h7Delivery.state === 'intercepted'
+                          ? 'var(--warning)'
+                          : qrStatus.h7Delivery.state === 'sending'
+                            ? 'var(--cyan)'
+                            : 'var(--text-muted)',
+                  }}
+                  title={qrStatus.h7Delivery.lastError || ''}
+                >
+                  {qrStatus.h7Delivery.state === 'acked'
+                    ? 'H7 已确认收到 (ACK ✓)'
+                    : qrStatus.h7Delivery.state === 'sending'
+                      ? `向 H7 发送中 (${qrStatus.h7Delivery.attempts}/${qrStatus.h7Delivery.maxAttempts})…`
+                      : qrStatus.h7Delivery.state === 'waiting_h7'
+                        ? '已缓存 · 待 H7 连上自动补发'
+                        : qrStatus.h7Delivery.state === 'timeout'
+                          ? '未收到 H7 ACK（已重发 3 次）'
+                          : qrStatus.h7Delivery.state === 'intercepted'
+                            ? '调试拦截 · 未发 H7'
+                            : '等待合法四组任务码'}
+                </span>
+                {onQrResendToH7 && (
+                  <button
+                    type="button"
+                    onClick={onQrResendToH7}
+                    className="wb-btn !py-0.5 !px-1.5 text-[10px] shrink-0"
+                    title="立即向 STM32H7 重发当前任务码"
+                  >
+                    <Send className="w-2.5 h-2.5" />
+                    <span>重发 H7</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>

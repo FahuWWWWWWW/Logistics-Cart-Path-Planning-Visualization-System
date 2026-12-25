@@ -160,22 +160,36 @@ const App: React.FC = () => {
   const [visionUrl, setVisionUrl] = useState<string>(() => getDefaultVisionBaseUrl());
   const visionPoll = useVisionHealthPoll(visionUrl, monitorMode, 500);
 
-  // 独立二维码模块纯 ASCII 第二串口（默认 9600，PC 与 Pi 端侧同步刷新）
+  // 独立二维码模块纯 ASCII 第二串口（后端默认现场直通必达 H7 + 400ms×3 ACK 重发 + 迟连补发）
   const qrScanner = useQrScannerSession({
     bridgeUrl: serial.bridgeUrl,
     onTaskCodeScanned: (code) => {
       handleTaskCodeChange(code);
       pushToast(`二维码串口识别任务码: ${code}`, 'success');
     },
-    onForwardToH7: (code) => {
-      if (serial.isConnected) {
+    onWebSerialFallbackForward: (scan) => {
+      // 仅当浏览器走本机 Web Serial 直连 H7（未走后端 WS 串口桥）时，由前端兜底补发
+      if (serial.isConnected && serial.transportMode === 'webserial') {
         serial.sendRawLine(
-          JSON.stringify({ ver: '1.0', type: 'TASK_CODE', seq: 0, ts: Date.now(), data: { code } })
+          JSON.stringify({
+            ver: '1.0',
+            type: 'TASK_CODE',
+            seq: 0,
+            ts: Date.now(),
+            data: { code: scan.code, groups: scan.groups ?? [], digits: scan.digits ?? [] },
+          })
         );
       }
     },
     onToast: pushToast,
   });
+
+  // 安全防呆：切入 Pi 端侧赛场模式时自动强制恢复「现场直通 H7」，彻底杜绝比赛忘关调试拦截
+  useEffect(() => {
+    if (workbenchRole === 'pi' && qrScanner.status.forwardMode === 'debug_intercept') {
+      qrScanner.setForwardMode('live', true);
+    }
+  }, [workbenchRole, qrScanner.status.forwardMode, qrScanner.setForwardMode]);
 
   // 若暂无录包自动关闭双车同轴回放
   useEffect(() => {
@@ -1116,6 +1130,7 @@ const App: React.FC = () => {
           blackboxLoading={serial.blackboxLoading}
           qrPortOpen={qrScanner.status.open}
           qrPortName={qrScanner.status.port}
+          qrH7Delivery={qrScanner.status.h7Delivery}
         />
       ) : (
         <TopBar
@@ -1550,8 +1565,8 @@ const App: React.FC = () => {
                 onQrSelectPort={qrScanner.setSelectedPort}
                 qrBaudRate={qrScanner.baudRate}
                 onQrBaudChange={qrScanner.setBaudRate}
-                qrForwardToH7={qrScanner.forwardToH7}
-                onQrForwardToH7Change={qrScanner.setForwardToH7}
+                onQrForwardModeChange={(mode) => qrScanner.setForwardMode(mode)}
+                onQrResendToH7={qrScanner.resendToH7}
                 onQrOpenPort={() => qrScanner.openQrPort()}
                 onQrClosePort={() => qrScanner.closeQrPort()}
                 onClearTrail={serial.clearTrail}

@@ -7,6 +7,8 @@ const execFileAsync = promisify(execFile);
 const IDLE_FLUSH_MS = 80;
 const RX_MAX_BUF = 512;
 const TASK_CODE_REGEX = /(\d{3})\s*\+\s*(\d{3})\s*\+\s*(\d{3})\s*\+\s*(\d{3})/;
+const H7_ACK_RETRY_MS = 400;
+const H7_MAX_ATTEMPTS = 3;
 
 let serialportPkg = null;
 let serialportChecked = false;
@@ -23,32 +25,57 @@ async function loadSerialPortPkg() {
   return serialportPkg;
 }
 
-/** 从原始纯 ASCII 字符串提取 2027 四组任务码（如 123+321+156+651） */
+/**
+ * 从原始纯 ASCII 字符串提取并校验 2027 四组任务码（如 134+341+256+652）
+ * 规则：4 组 3 位数字，全部每位 ∈ 1..6 且每组内部 3 位互不重复
+ */
 export function extractQrTaskCode(rawText) {
   const cleaned = String(rawText ?? '')
     .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
     .trim();
   if (!cleaned) return null;
+
   const m = cleaned.match(TASK_CODE_REGEX);
-  if (m) {
+  if (!m) {
     return {
       raw: cleaned,
-      code: `${m[1]}+${m[2]}+${m[3]}+${m[4]}`,
-      matchedTaskCode: true,
+      code: cleaned,
+      matchedTaskCode: false,
+      valid2027: false,
+      groups: null,
+      digits: null,
     };
   }
+
+  const parts = [m[1], m[2], m[3], m[4]];
+  const code = parts.join('+');
+  const groups = parts.map((p) => parseInt(p, 10));
+  const digits = parts.map((p) => p.split('').map((c) => parseInt(c, 10)));
+
+  let valid2027 = true;
+  for (const arr of digits) {
+    if (arr.some((d) => d < 1 || d > 6) || new Set(arr).size !== 3) {
+      valid2027 = false;
+      break;
+    }
+  }
+
   return {
     raw: cleaned,
-    code: cleaned,
-    matchedTaskCode: false,
+    code,
+    matchedTaskCode: true,
+    valid2027,
+    groups,
+    digits,
   };
 }
 
 /**
- * 独立二维码模块纯 ASCII 第二串口桥（默认 9600 波特率）
- * - 与 STM32H7 JSON 串口完全解耦，零干扰底盘 10Hz 遥测与控制
- * - 同时兼容 \r\n / \r / \n 结束符与 80ms 无换行静默自动截断
- * - 多端 WebSocket (/ws/qr) 广播：PC 调试端与树莓派 7 寸端侧同步刷新
+ * 独立二维码模块纯 ASCII 第二串口桥 + STM32H7 可靠直通投递引擎
+ * - 默认波特率 9600，同时兼容 \r\n 换行与 80ms 无换行静默自动截断
+ * - 默认现场直通模式 (forwardMode='live')：扫到合法任务码在服务端直接发给已连 H7（400ms × 3 次重发等 ACK）
+ * - 支持迟连自动补发：先扫码后连 H7 时，H7 串口一打开自动补发最近合法任务码
+ * - 支持 PC 临时切换调试拦截态 (forwardMode='debug_intercept')，绝不干扰桌测底盘
  */
 export class QrSerialBridge {
   constructor() {
@@ -66,6 +93,23 @@ export class QrSerialBridge {
     this.flushTimer = null;
     this.lastScan = null;
     this.scanCount = 0;
+
+    // STM32H7 直通投递状态机
+    this.h7Bridge = null;
+    this.forwardMode = 'live'; // 'live' | 'debug_intercept'
+    this.txSeqCounter = 7000;
+    this.retryTimer = null;
+    this.lateSyncTimer = null;
+    this.h7Delivery = {
+      state: 'idle', // 'idle' | 'sending' | 'acked' | 'timeout' | 'intercepted' | 'waiting_h7'
+      code: null,
+      seq: 0,
+      attempts: 0,
+      maxAttempts: H7_MAX_ATTEMPTS,
+      ackedAt: null,
+      lastError: null,
+      ts: 0,
+    };
   }
 
   async init() {
@@ -80,6 +124,28 @@ export class QrSerialBridge {
     return this.driver;
   }
 
+  /** 绑定主串口桥（STM32H7），实现服务端零依赖浏览器的可靠直通与迟连补发 */
+  bindH7Bridge(h7Bridge) {
+    this.h7Bridge = h7Bridge;
+    if (!h7Bridge) return;
+
+    h7Bridge.onRxLine((line) => this.handleH7RxLine(line));
+    h7Bridge.onPortOpened(() => {
+      // H7 串口刚连上：若处于现场直通模式且最近有未确认的合法任务码，延迟 250ms 自动补发
+      if (this.forwardMode !== 'live') return;
+      if (!this.lastScan?.valid2027) return;
+      if (this.h7Delivery.state === 'acked' && this.h7Delivery.code === this.lastScan.code) return;
+
+      if (this.lateSyncTimer) clearTimeout(this.lateSyncTimer);
+      this.lateSyncTimer = setTimeout(() => {
+        this.lateSyncTimer = null;
+        if (this.h7Bridge?.isOpen && this.forwardMode === 'live' && this.lastScan?.valid2027) {
+          this.dispatchTaskCodeToH7(this.lastScan);
+        }
+      }, 250);
+    });
+  }
+
   getStatus() {
     return {
       driver: this.driver,
@@ -89,7 +155,175 @@ export class QrSerialBridge {
       clients: this.clients.size,
       lastScan: this.lastScan,
       scanCount: this.scanCount,
+      forwardMode: this.forwardMode,
+      h7Connected: Boolean(this.h7Bridge?.isOpen),
+      h7Delivery: this.h7Delivery,
     };
+  }
+
+  setForwardMode(mode) {
+    const next = mode === 'debug_intercept' ? 'debug_intercept' : 'live';
+    this.forwardMode = next;
+    if (next === 'debug_intercept') {
+      this.clearRetryTimer();
+      if (this.h7Delivery.state === 'sending' || this.h7Delivery.state === 'waiting_h7') {
+        this.updateDelivery({ state: 'intercepted', lastError: '已切至调试拦截态' });
+      }
+    } else if (
+      this.lastScan?.valid2027 &&
+      this.h7Delivery.code === this.lastScan.code &&
+      this.h7Delivery.state === 'intercepted' &&
+      this.h7Bridge?.isOpen
+    ) {
+      // 从调试拦截切回现场直通，且 H7 已在线时立即补发当前码
+      this.dispatchTaskCodeToH7(this.lastScan);
+    }
+    this.broadcast({ kind: 'status', ...this.getStatus() });
+    return this.getStatus();
+  }
+
+  resendToH7() {
+    if (!this.lastScan?.matchedTaskCode) {
+      throw new Error('当前暂无可发送的扫码结果');
+    }
+    if (!this.h7Bridge?.isOpen) {
+      this.updateDelivery({
+        state: 'waiting_h7',
+        code: this.lastScan.code,
+        attempts: 0,
+        lastError: 'H7 串口未连接，已登记待连接后自动补发',
+      });
+      return this.getStatus();
+    }
+    this.dispatchTaskCodeToH7(this.lastScan);
+    return this.getStatus();
+  }
+
+  clearRetryTimer() {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
+  updateDelivery(patch) {
+    this.h7Delivery = {
+      ...this.h7Delivery,
+      ...patch,
+      ts: Date.now(),
+    };
+    this.broadcast({ kind: 'h7_delivery', h7Delivery: this.h7Delivery, forwardMode: this.forwardMode });
+  }
+
+  handleH7RxLine(line) {
+    if (this.h7Delivery.state !== 'sending') return;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (!obj || obj.type !== 'ACK') return;
+    const d = obj.data || {};
+    const refSeq = Number(d.ref_seq ?? d.seq ?? obj.seq ?? -1);
+    const cmd = String(d.cmd ?? d.ref_type ?? d.type ?? '').toUpperCase();
+    if (refSeq === this.h7Delivery.seq || cmd === 'TASK_CODE') {
+      this.clearRetryTimer();
+      this.updateDelivery({
+        state: 'acked',
+        ackedAt: Date.now(),
+        lastError: null,
+      });
+    }
+  }
+
+  dispatchTaskCodeToH7(scanObj) {
+    this.clearRetryTimer();
+
+    if (this.forwardMode === 'debug_intercept') {
+      this.updateDelivery({
+        state: 'intercepted',
+        code: scanObj.code,
+        seq: 0,
+        attempts: 0,
+        ackedAt: null,
+        lastError: null,
+      });
+      return;
+    }
+
+    if (!this.h7Bridge?.isOpen) {
+      this.updateDelivery({
+        state: 'waiting_h7',
+        code: scanObj.code,
+        seq: 0,
+        attempts: 0,
+        ackedAt: null,
+        lastError: null,
+      });
+      return;
+    }
+
+    const seq = ++this.txSeqCounter;
+    const frame = {
+      ver: '1.0',
+      type: 'TASK_CODE',
+      seq,
+      ts: Date.now(),
+      data: {
+        code: scanObj.code,
+        groups: scanObj.groups || [],
+        digits: scanObj.digits || [],
+      },
+    };
+    const jsonLine = JSON.stringify(frame);
+
+    const attemptSend = (attemptNo) => {
+      if (!this.h7Bridge?.isOpen) {
+        this.clearRetryTimer();
+        this.updateDelivery({
+          state: 'waiting_h7',
+          code: scanObj.code,
+          seq,
+          attempts: attemptNo - 1,
+          lastError: '发送期间 H7 断开，待重连自动补发',
+        });
+        return;
+      }
+
+      this.updateDelivery({
+        state: 'sending',
+        code: scanObj.code,
+        seq,
+        attempts: attemptNo,
+        maxAttempts: H7_MAX_ATTEMPTS,
+        ackedAt: null,
+        lastError: null,
+      });
+
+      this.h7Bridge
+        .enqueueTx(jsonLine, true, null)
+        .catch((err) => {
+          this.updateDelivery({
+            lastError: err instanceof Error ? err.message : String(err),
+          });
+        });
+
+      this.clearRetryTimer();
+      this.retryTimer = setTimeout(() => {
+        if (this.h7Delivery.state !== 'sending' || this.h7Delivery.seq !== seq) return;
+        if (attemptNo < H7_MAX_ATTEMPTS) {
+          attemptSend(attemptNo + 1);
+        } else {
+          this.updateDelivery({
+            state: 'timeout',
+            lastError: '已连续发送 3 次但未收到 H7 ACK（请确认固件已接入 TASK_CODE 分支）',
+          });
+        }
+      }, H7_ACK_RETRY_MS);
+    };
+
+    attemptSend(1);
   }
 
   async openPort(portPath, config = {}) {
@@ -203,6 +437,11 @@ export class QrSerialBridge {
 
   async closePort(reason = '已断开二维码串口') {
     this.clearFlushTimer();
+    this.clearRetryTimer();
+    if (this.lateSyncTimer) {
+      clearTimeout(this.lateSyncTimer);
+      this.lateSyncTimer = null;
+    }
     this.rxBuffer = '';
 
     if (this.spInstance) {
@@ -256,7 +495,6 @@ export class QrSerialBridge {
       this.rxBuffer = this.rxBuffer.slice(-RX_MAX_BUF);
     }
 
-    // 1. 优先按 \r 或 \n 立即切分发射
     if (/[\r\n]/.test(this.rxBuffer)) {
       this.clearFlushTimer();
       const parts = this.rxBuffer.split(/[\r\n]+/);
@@ -268,7 +506,6 @@ export class QrSerialBridge {
       }
     }
 
-    // 2. 兼容无结束符扫码模块：残留字符 80ms 静默后自动冲刷成一条完整码
     if (this.rxBuffer.trim().length > 0) {
       this.clearFlushTimer();
       this.flushTimer = setTimeout(() => {
@@ -287,7 +524,6 @@ export class QrSerialBridge {
     if (!parsed) return null;
 
     const now = Date.now();
-    // 250ms 内完全相同的重发防抖，避免扫码器一次扫出双行重复触发
     if (this.lastScan && this.lastScan.raw === parsed.raw && now - this.lastScan.ts < 250) {
       return this.lastScan;
     }
@@ -301,6 +537,12 @@ export class QrSerialBridge {
     };
     this.lastScan = scanObj;
     this.broadcast({ kind: 'qr_scan', scan: scanObj });
+
+    // 只要符合四组 1~6 合法任务码，立即走后端直通投递状态机（必达 H7）
+    if (scanObj.valid2027) {
+      this.dispatchTaskCodeToH7(scanObj);
+    }
+
     return scanObj;
   }
 

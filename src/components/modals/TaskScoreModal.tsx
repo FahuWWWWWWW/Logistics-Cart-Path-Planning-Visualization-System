@@ -65,7 +65,7 @@ const TaskScoreModal: React.FC<TaskScoreModalProps> = ({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
                 <QrCode className="w-3.5 h-3.5" style={{ color: 'var(--accent-text)' }} />
-                <span>MCU 上报任务码（2027 四组规范 ABC+DEF+GHI+JKL）</span>
+                <span>二维码串口任务码（2027 四组 1~6 规范）</span>
               </div>
               <span className={`wb-badge text-[10px] ${taskInfo?.valid ? 'wb-badge-success' : ''}`}>
                 {taskInfo?.valid ? '已同步' : taskCode ? '格式异常' : '等待上报'}
@@ -108,7 +108,7 @@ const TaskScoreModal: React.FC<TaskScoreModalProps> = ({
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                        颜色:
+                        序 1:
                       </span>
                       {batch.colorIds.map((cid, i) => {
                         const key = String(cid);
@@ -129,24 +129,31 @@ const TaskScoreModal: React.FC<TaskScoreModalProps> = ({
                     </div>
                     <div className="flex items-center gap-1.5 font-mono-num text-[11px]">
                       <span className="text-[10px] font-sans" style={{ color: 'var(--text-muted)' }}>
-                        靶位:
+                        序 2:
                       </span>
-                      {batch.positions.map((pos, i) => (
-                        <span
-                          key={i}
-                          className="px-1.5 py-0.5 rounded-md border text-[10px] font-semibold"
-                          style={{ borderColor: 'var(--border-strong)', color: 'var(--cyan)' }}
-                        >
-                          环{pos}
-                        </span>
-                      ))}
+                      {batch.positions.map((cid, i) => {
+                        const key = String(cid);
+                        return (
+                          <span
+                            key={i}
+                            className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[11px] font-bold font-mono-num border border-white/25"
+                            style={{
+                              backgroundColor: COLOR_CODE[key] || '#64748b',
+                              color: key === '2' ? '#0b0e14' : '#ffffff',
+                            }}
+                            title={COLOR_MAP[key] || `色${cid}`}
+                          >
+                            {cid}
+                          </span>
+                        );
+                      })}
                     </div>
                   </div>
                 ))}
               </div>
             ) : !taskCode ? (
               <div className="text-[11px] text-center py-1" style={{ color: 'var(--text-muted)' }}>
-                连接 STM32H7 后，收到 <code className="font-mono-num">QR_RESULT / TASK_CODE</code> 自动更新
+                连接二维码串口模块（9600 ASCII）扫码后自动更新并直通下发给 STM32H7
               </div>
             ) : null}
 

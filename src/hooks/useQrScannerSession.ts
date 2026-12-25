@@ -1,13 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isElectronDesktop } from '../types';
 
+export type QrForwardMode = 'live' | 'debug_intercept';
+
 export interface QrScanEvent {
   raw: string;
   code: string;
   matchedTaskCode: boolean;
+  valid2027?: boolean;
+  groups?: number[] | null;
+  digits?: number[][] | null;
   ts: number;
   source: 'serial' | 'http' | string;
   seq: number;
+}
+
+export interface QrH7DeliveryStatus {
+  state: 'idle' | 'sending' | 'acked' | 'timeout' | 'intercepted' | 'waiting_h7';
+  code: string | null;
+  seq: number;
+  attempts: number;
+  maxAttempts: number;
+  ackedAt: number | null;
+  lastError: string | null;
+  ts: number;
 }
 
 export interface QrScannerStatus {
@@ -18,18 +34,32 @@ export interface QrScannerStatus {
   baudRate: number;
   lastScan: QrScanEvent | null;
   scanCount: number;
+  forwardMode: QrForwardMode;
+  h7Connected: boolean;
+  h7Delivery: QrH7DeliveryStatus;
 }
 
 interface UseQrScannerOptions {
   bridgeUrl: string;
   onTaskCodeScanned: (code: string, event: QrScanEvent) => void;
-  onForwardToH7?: (code: string) => void;
+  /** 当浏览器使用本机 Web Serial 直连 H7（未走后端 WS 桥）时的兜底转发回调 */
+  onWebSerialFallbackForward?: (scan: QrScanEvent) => void;
   onToast?: (msg: string, level?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
 const QR_PORT_KEY = 'gc2027_qr_port_v1';
 const QR_BAUD_KEY = 'gc2027_qr_baud_v1';
-const QR_FORWARD_H7_KEY = 'gc2027_qr_forward_h7_v1';
+
+const INITIAL_DELIVERY: QrH7DeliveryStatus = {
+  state: 'idle',
+  code: null,
+  seq: 0,
+  attempts: 0,
+  maxAttempts: 3,
+  ackedAt: null,
+  lastError: null,
+  ts: 0,
+};
 
 function wsToHttpOrigin(wsUrl: string): string {
   try {
@@ -54,11 +84,11 @@ function wsToQrWsUrl(wsUrl: string): string {
 
 /**
  * 独立二维码模块纯 ASCII 第二串口会话管理 Hook
- * - 通过 /ws/qr 实时订阅扫码结果（支持 PC 端与 Pi 7寸端侧同屏联动）
- * - 默认波特率 9600，支持选口开关与「可选透传给 H7」开关
+ * - 后端 server/ 负责默认直通 H7（400ms × 3 ACK 重发 + 迟连自动补发），零依赖浏览器存活
+ * - 前端同步订阅 /ws/qr 获取扫码事件与 H7 投递回执状态
  */
 export function useQrScannerSession(options: UseQrScannerOptions) {
-  const { bridgeUrl, onTaskCodeScanned, onForwardToH7, onToast } = options;
+  const { bridgeUrl, onTaskCodeScanned, onWebSerialFallbackForward, onToast } = options;
 
   const [selectedPort, setSelectedPortState] = useState<string>(() => {
     try {
@@ -75,13 +105,6 @@ export function useQrScannerSession(options: UseQrScannerOptions) {
       return 9600;
     }
   });
-  const [forwardToH7, setForwardToH7State] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(QR_FORWARD_H7_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<QrScannerStatus>({
     wsReady: false,
@@ -91,16 +114,19 @@ export function useQrScannerSession(options: UseQrScannerOptions) {
     baudRate: 9600,
     lastScan: null,
     scanCount: 0,
+    forwardMode: 'live',
+    h7Connected: false,
+    h7Delivery: INITIAL_DELIVERY,
   });
 
   const onScanRef = useRef(onTaskCodeScanned);
   onScanRef.current = onTaskCodeScanned;
-  const onForwardRef = useRef(onForwardToH7);
-  onForwardRef.current = onForwardToH7;
+  const onWebSerialRef = useRef(onWebSerialFallbackForward);
+  onWebSerialRef.current = onWebSerialFallbackForward;
   const onToastRef = useRef(onToast);
   onToastRef.current = onToast;
-  const forwardToH7Ref = useRef(forwardToH7);
-  forwardToH7Ref.current = forwardToH7;
+  const forwardModeRef = useRef<QrForwardMode>('live');
+  forwardModeRef.current = status.forwardMode;
   const lastSeqRef = useRef<number>(0);
 
   const setSelectedPort = useCallback((port: string) => {
@@ -121,16 +147,6 @@ export function useQrScannerSession(options: UseQrScannerOptions) {
     }
   }, []);
 
-  const setForwardToH7 = useCallback((v: boolean) => {
-    setForwardToH7State(v);
-    try {
-      localStorage.setItem(QR_FORWARD_H7_KEY, v ? '1' : '0');
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  // 自动连接 /ws/qr 并断线重连（无论 PC 还是 Pi 端侧，一开即监听）
   useEffect(() => {
     let alive = true;
     let ws: WebSocket | null = null;
@@ -170,15 +186,23 @@ export function useQrScannerSession(options: UseQrScannerOptions) {
             baudRate: Number(msg.config?.baudRate ?? prev.baudRate),
             lastScan: msg.lastScan ?? prev.lastScan,
             scanCount: Number(msg.scanCount ?? prev.scanCount),
+            forwardMode: msg.forwardMode === 'debug_intercept' ? 'debug_intercept' : 'live',
+            h7Connected: Boolean(msg.h7Connected ?? prev.h7Connected),
+            h7Delivery: msg.h7Delivery ?? prev.h7Delivery,
           }));
           if (msg.port) {
             setSelectedPortState(msg.port);
           }
-          // 刚连上时若服务端已有有效扫码且序号更新，同步显示到当前页面
           if (msg.kind === 'welcome' && msg.lastScan?.matchedTaskCode && msg.lastScan.seq > lastSeqRef.current) {
             lastSeqRef.current = msg.lastScan.seq;
             onScanRef.current(msg.lastScan.code, msg.lastScan);
           }
+        } else if (msg.kind === 'h7_delivery' && msg.h7Delivery) {
+          setStatus((prev) => ({
+            ...prev,
+            forwardMode: msg.forwardMode === 'debug_intercept' ? 'debug_intercept' : prev.forwardMode,
+            h7Delivery: msg.h7Delivery,
+          }));
         } else if (msg.kind === 'qr_scan' && msg.scan) {
           const scan: QrScanEvent = msg.scan;
           setStatus((prev) => ({
@@ -190,11 +214,11 @@ export function useQrScannerSession(options: UseQrScannerOptions) {
             lastSeqRef.current = scan.seq;
             if (scan.matchedTaskCode) {
               onScanRef.current(scan.code, scan);
-              if (forwardToH7Ref.current && onForwardRef.current) {
-                onForwardRef.current(scan.code);
+              if (forwardModeRef.current === 'live' && scan.valid2027 && onWebSerialRef.current) {
+                onWebSerialRef.current(scan);
               }
             } else {
-              onToastRef.current?.(`扫码串口收到原始 ASCII: ${scan.raw}（非 2027 四组格式）`, 'info');
+              onToastRef.current?.(`扫码串口收到原始 ASCII: ${scan.raw}（非四组格式）`, 'info');
             }
           }
         } else if (msg.kind === 'error' && msg.message) {
@@ -209,7 +233,7 @@ export function useQrScannerSession(options: UseQrScannerOptions) {
       };
 
       ws.onerror = () => {
-        // onclose 会接管重连
+        // onclose 自动重连
       };
     };
 
@@ -272,18 +296,54 @@ export function useQrScannerSession(options: UseQrScannerOptions) {
     }
   }, [bridgeUrl]);
 
-  const pushTestScan = useCallback(
-    async (code: string) => {
-      const origin = wsToHttpOrigin(bridgeUrl);
-      const res = await fetch(`${origin}/api/qr/push`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code }),
-      });
-      return res.ok;
+  const setForwardMode = useCallback(
+    async (mode: QrForwardMode, silent = false) => {
+      try {
+        const origin = wsToHttpOrigin(bridgeUrl);
+        const res = await fetch(`${origin}/api/qr/config`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ forwardMode: mode }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        setStatus((prev) => ({
+          ...prev,
+          forwardMode: mode,
+          h7Delivery: data.h7Delivery ?? prev.h7Delivery,
+        }));
+        if (!silent) {
+          onToastRef.current?.(
+            mode === 'live'
+              ? '扫码通道已切回【现场直通 H7】（自动重发等 ACK + 迟连补发）'
+              : '扫码通道已切至【仅调试拦截】（不向 H7 发送 TASK_CODE）',
+            mode === 'live' ? 'success' : 'warning'
+          );
+        }
+      } catch (err) {
+        if (!silent) {
+          onToastRef.current?.(err instanceof Error ? err.message : String(err), 'error');
+        }
+      }
     },
     [bridgeUrl]
   );
+
+  const resendToH7 = useCallback(async () => {
+    try {
+      const origin = wsToHttpOrigin(bridgeUrl);
+      const res = await fetch(`${origin}/api/qr/resend`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setStatus((prev) => ({
+        ...prev,
+        h7Delivery: data.h7Delivery ?? prev.h7Delivery,
+      }));
+      onToastRef.current?.('已触发向 STM32H7 重发当前任务码', 'info');
+    } catch (err) {
+      onToastRef.current?.(err instanceof Error ? err.message : String(err), 'error');
+    }
+  }, [bridgeUrl]);
 
   return {
     status,
@@ -292,10 +352,9 @@ export function useQrScannerSession(options: UseQrScannerOptions) {
     setSelectedPort,
     baudRate,
     setBaudRate,
-    forwardToH7,
-    setForwardToH7,
     openQrPort,
     closeQrPort,
-    pushTestScan,
+    setForwardMode,
+    resendToH7,
   };
 }

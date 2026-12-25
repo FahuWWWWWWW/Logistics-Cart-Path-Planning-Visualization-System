@@ -100,34 +100,46 @@ export function parseTaskCode(code: string): ParsedTaskCode {
     }
   }
 
-  const batch1Colors = parts[0].split('').map(c => COLOR_MAP[c] || '未知');
-  const batch1ColorIds = parts[0].split('').map(c => parseInt(c));
-  const batch1ColorHexes = parts[0].split('').map(c => COLOR_CODE[c] || '#64748b');
-  const batch1Positions = parts[1].split('').map(c => parseInt(c));
-  const batch2Colors = parts[2].split('').map(c => COLOR_MAP[c] || '未知');
-  const batch2ColorIds = parts[2].split('').map(c => parseInt(c));
-  const batch2ColorHexes = parts[2].split('').map(c => COLOR_CODE[c] || '#64748b');
-  const batch2Positions = parts[3].split('').map(c => parseInt(c));
+  /** 校验 4 组 3 位数字：全部 ∈ 1..6 且每组内部 3 位互不重复 */
+  const groups: [number[], number[], number[], number[]] = [
+    parts[0].split('').map((c) => parseInt(c, 10)),
+    parts[1].split('').map((c) => parseInt(c, 10)),
+    parts[2].split('').map((c) => parseInt(c, 10)),
+    parts[3].split('').map((c) => parseInt(c, 10)),
+  ];
 
-  // 校验颜色编号合法性（1-6）
-  for (let i = 0; i < 3; i++) {
-    if (batch1ColorIds[i] < 1 || batch1ColorIds[i] > 6) {
-      return { raw: code, batch1: { colors: [], colorIds: [], colorHexes: [], positions: [] }, batch2: { colors: [], colorIds: [], colorHexes: [], positions: [] }, valid: false, error: `第一批第${i + 1}个颜色编号${batch1ColorIds[i]}不合法（应为1-6）` };
+  for (let g = 0; g < 4; g++) {
+    const arr = groups[g];
+    for (let i = 0; i < 3; i++) {
+      if (arr[i] < 1 || arr[i] > 6) {
+        return {
+          raw: code,
+          batch1: { colors: [], colorIds: [], colorHexes: [], positions: [] },
+          batch2: { colors: [], colorIds: [], colorHexes: [], positions: [] },
+          valid: false,
+          error: `第${g + 1}组第${i + 1}位数字 ${arr[i]} 不合法（应为 1-6）`,
+        };
+      }
     }
-    if (batch2ColorIds[i] < 1 || batch2ColorIds[i] > 6) {
-      return { raw: code, batch1: { colors: [], colorIds: [], colorHexes: [], positions: [] }, batch2: { colors: [], colorIds: [], colorHexes: [], positions: [] }, valid: false, error: `第二批第${i + 1}个颜色编号${batch2ColorIds[i]}不合法（应为1-6）` };
+    if (new Set(arr).size !== 3) {
+      return {
+        raw: code,
+        batch1: { colors: [], colorIds: [], colorHexes: [], positions: [] },
+        batch2: { colors: [], colorIds: [], colorHexes: [], positions: [] },
+        valid: false,
+        error: `第${g + 1}组 (${parts[g]}) 存在重复数字（组内 3 位须互不重复）`,
+      };
     }
   }
 
-  // 校验位置编号合法性（1-3）
-  for (let i = 0; i < 3; i++) {
-    if (batch1Positions[i] < 1 || batch1Positions[i] > 3) {
-      return { raw: code, batch1: { colors: [], colorIds: [], colorHexes: [], positions: [] }, batch2: { colors: [], colorIds: [], colorHexes: [], positions: [] }, valid: false, error: `第一批第${i + 1}个位置编号${batch1Positions[i]}不合法（应为1-3）` };
-    }
-    if (batch2Positions[i] < 1 || batch2Positions[i] > 3) {
-      return { raw: code, batch1: { colors: [], colorIds: [], colorHexes: [], positions: [] }, batch2: { colors: [], colorIds: [], colorHexes: [], positions: [] }, valid: false, error: `第二批第${i + 1}个位置编号${batch2Positions[i]}不合法（应为1-3）` };
-    }
-  }
+  const batch1Colors = parts[0].split('').map((c) => COLOR_MAP[c] || '未知');
+  const batch1ColorIds = groups[0];
+  const batch1ColorHexes = parts[0].split('').map((c) => COLOR_CODE[c] || '#64748b');
+  const batch1Positions = groups[1];
+  const batch2Colors = parts[2].split('').map((c) => COLOR_MAP[c] || '未知');
+  const batch2ColorIds = groups[2];
+  const batch2ColorHexes = parts[2].split('').map((c) => COLOR_CODE[c] || '#64748b');
+  const batch2Positions = groups[3];
 
   return {
     raw: code,

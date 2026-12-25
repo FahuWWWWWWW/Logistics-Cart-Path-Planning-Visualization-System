@@ -45,6 +45,18 @@ export class SerialBridge {
     this.rxBuffer = '';
     this.writeQueue = [];
     this.isWriting = false;
+    this.rxListeners = new Set();
+    this.openListeners = new Set();
+  }
+
+  onRxLine(cb) {
+    this.rxListeners.add(cb);
+    return () => this.rxListeners.delete(cb);
+  }
+
+  onPortOpened(cb) {
+    this.openListeners.add(cb);
+    return () => this.openListeners.delete(cb);
   }
 
   async init() {
@@ -221,6 +233,13 @@ export class SerialBridge {
     }
 
     this.broadcast({ kind: 'status', ...this.getStatus(), reason: `已打开 ${portPath}` });
+    for (const cb of this.openListeners) {
+      try {
+        cb(portPath, cfg);
+      } catch {
+        // ignore
+      }
+    }
     return this.getStatus();
   }
 
@@ -271,6 +290,13 @@ export class SerialBridge {
       this.rxBuffer = this.rxBuffer.slice(idx + 1);
       if (line.length > 0) {
         this.broadcast({ kind: 'rx', line, ts: Date.now() });
+        for (const cb of this.rxListeners) {
+          try {
+            cb(line);
+          } catch {
+            // ignore
+          }
+        }
       }
       idx = this.rxBuffer.indexOf('\n');
     }

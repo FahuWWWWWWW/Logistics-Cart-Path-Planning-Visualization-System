@@ -33,6 +33,7 @@ import { PlaybackPose } from '../../hooks/usePlayback';
 import { Theme } from '../../hooks/useTheme';
 import { COLOR_CODE, COLOR_MAP, ParsedTaskCode } from '../../utils/taskCode';
 import { RaceStats } from '../../hooks/useRaceStats';
+import { QrH7DeliveryStatus } from '../../hooks/useQrScannerSession';
 import { VisionRealtimeStatsBlock } from './PiCockpitView';
 
 interface AttitudeCompassHudProps {
@@ -286,6 +287,7 @@ interface MonitorTopBarProps {
   blackboxLoading?: boolean;
   qrPortOpen?: boolean;
   qrPortName?: string | null;
+  qrH7Delivery?: QrH7DeliveryStatus;
 }
 
 /** 赛场监控 / Pi 端侧自适应全宽精简顶栏（实测溢出 0→4 级渐进收纳，7寸屏与 140% 高缩放零互压） */
@@ -315,6 +317,7 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
   blackboxLoading = false,
   qrPortOpen = false,
   qrPortName = null,
+  qrH7Delivery,
 }) => {
   const phaseMeta = MATCH_PHASE_LABELS[telemetry.matchPhase] ?? MATCH_PHASE_LABELS[0];
   const isDesktop = isElectronDesktop();
@@ -493,13 +496,33 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
           </button>
         )}
 
-        {isPiMode && qrPortOpen && (
+        {isPiMode && (qrPortOpen || (qrH7Delivery && qrH7Delivery.state !== 'idle')) && (
           <span
-            className="wb-badge wb-badge-success text-[10px] whitespace-nowrap shrink-0"
-            title={`二维码纯 ASCII 扫码串口已就绪 (${qrPortName || 'QR'})`}
+            className={`wb-badge text-[10px] whitespace-nowrap shrink-0 ${
+              qrH7Delivery?.state === 'acked'
+                ? 'wb-badge-success'
+                : qrH7Delivery?.state === 'timeout' || qrH7Delivery?.state === 'intercepted'
+                  ? 'wb-badge-warning'
+                  : qrPortOpen
+                    ? 'wb-badge-success'
+                    : ''
+            }`}
+            title={`二维码扫码串口 (${qrPortName || 'QR'}) · H7投递状态: ${qrH7Delivery?.state ?? 'idle'}${qrH7Delivery?.lastError ? ` · ${qrH7Delivery.lastError}` : ''}`}
           >
             <QrCode className="w-3 h-3 shrink-0" />
-            <span>QR</span>
+            <span>
+              {qrH7Delivery?.state === 'acked'
+                ? 'QR·H7✓'
+                : qrH7Delivery?.state === 'sending'
+                  ? `QR·发${qrH7Delivery.attempts}/${qrH7Delivery.maxAttempts}`
+                  : qrH7Delivery?.state === 'waiting_h7'
+                    ? 'QR·待H7'
+                    : qrH7Delivery?.state === 'timeout'
+                      ? 'QR·无ACK'
+                      : qrH7Delivery?.state === 'intercepted'
+                        ? 'QR·拦截'
+                        : 'QR'}
+            </span>
           </span>
         )}
       </div>
@@ -877,7 +900,7 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
     ? { backgroundColor: 'var(--success-soft)', color: 'var(--success)' }
     : { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' };
 
-  const renderBatchRow = (title: string, tag: string, colorIds: number[], positions: number[]) => (
+  const renderBatchRow = (title: string, tag: string, groupA: number[], groupB: number[]) => (
     <div
       className="p-2 rounded-xl border space-y-1.5"
       style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
@@ -888,39 +911,41 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
         </span>
         <span className="ef-tag">{tag}</span>
       </div>
-      <div className="grid grid-cols-3 gap-1.5">
-        {colorIds.map((cid, idx) => {
-          const key = String(cid);
-          const colorHex = COLOR_CODE[key] ?? '#64748b';
-          const colorName = COLOR_MAP[key] ?? `色${cid}`;
-          const ringPos = positions[idx] ?? idx + 1;
-          return (
-            <div
-              key={idx}
-              className="py-1.5 px-1.5 rounded-xl border flex flex-col items-center gap-0.5"
-              style={{
-                backgroundColor: 'var(--bg-elevated)',
-                borderColor: 'var(--border-subtle)',
-              }}
-            >
-              <span
-                className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold font-mono-num shadow-sm border border-white/25"
-                style={{
-                  backgroundColor: colorHex,
-                  color: key === '2' ? '#0b0e14' : '#ffffff',
-                }}
-              >
-                {cid}
-              </span>
-              <span className="text-[11px] font-semibold leading-tight" style={{ color: 'var(--text-primary)' }}>
-                {colorName}
-              </span>
-              <span className="text-[10px] font-mono-num leading-tight" style={{ color: 'var(--cyan)' }}>
-                → 环 {ringPos}
-              </span>
+      <div className="grid grid-cols-2 gap-1.5">
+        {[
+          { label: '序 1', arr: groupA },
+          { label: '序 2', arr: groupB },
+        ].map(({ label, arr }) => (
+          <div
+            key={label}
+            className="py-1.5 px-2 rounded-xl border flex items-center justify-between gap-1"
+            style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+          >
+            <span className="text-[10px] font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>
+              {label}
+            </span>
+            <div className="flex items-center gap-1">
+              {arr.map((cid, idx) => {
+                const key = String(cid);
+                const colorHex = COLOR_CODE[key] ?? '#64748b';
+                const colorName = COLOR_MAP[key] ?? `色${cid}`;
+                return (
+                  <span
+                    key={idx}
+                    className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold font-mono-num shadow-sm border border-white/25"
+                    style={{
+                      backgroundColor: colorHex,
+                      color: key === '2' ? '#0b0e14' : '#ffffff',
+                    }}
+                    title={colorName}
+                  >
+                    {cid}
+                  </span>
+                );
+              })}
             </div>
-          );
-        })}
+          </div>
+        ))}
       </div>
     </div>
   );

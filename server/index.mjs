@@ -157,6 +157,7 @@ export async function startWorkbenchServer(options = {}) {
   const bridge = new SerialBridge();
   const qrBridge = new QrSerialBridge();
   const [driver] = await Promise.all([bridge.init(), qrBridge.init()]);
+  qrBridge.bindH7Bridge(bridge);
 
   const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url || '/', 'http://localhost');
@@ -241,11 +242,44 @@ export async function startWorkbenchServer(options = {}) {
         if (!rawCode) throw new Error('缺少 code 字段');
         const scan = qrBridge.pushExternalCode(rawCode, 'http');
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: true, scan }));
+        res.end(JSON.stringify({ ok: true, scan, h7Delivery: qrBridge.h7Delivery }));
       } catch (err) {
         res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
       }
+      return;
+    }
+
+    if (pathname === '/api/qr/config' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const mode = body.forwardMode === 'debug_intercept' ? 'debug_intercept' : 'live';
+        const st = qrBridge.setForwardMode(mode);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, ...st }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+      }
+      return;
+    }
+
+    if (pathname === '/api/qr/resend' && req.method === 'POST') {
+      try {
+        const st = qrBridge.resendToH7();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, ...st }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+      }
+      return;
+    }
+
+    // 兜底：任何未匹配的 /api/* 一律返回 JSON 404，杜绝落入 SPA HTML 引发解析异常
+    if (pathname.startsWith('/api/')) {
+      res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: false, error: `未知接口: ${req.method} ${pathname}` }));
       return;
     }
 
