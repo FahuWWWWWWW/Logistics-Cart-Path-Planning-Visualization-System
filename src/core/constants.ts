@@ -160,11 +160,11 @@ export const TOPO_EDGE_MAP: Record<TopoEdgeId, TopoEdgeDef> = TOPO_EDGES.reduce(
 // ==================== 工位现场微调与站点物理坐标（顺时针旋转 90° + 方案 A） ====================
 function clampOffsetMm(v: unknown): number {
   const n = typeof v === 'number' && Number.isFinite(v) ? v : 0;
-  const snapped = Math.round(n / STATION_OFFSET_STEP_MM) * STATION_OFFSET_STEP_MM;
-  return Math.max(STATION_OFFSET_MIN_MM, Math.min(STATION_OFFSET_MAX_MM, snapped));
+  const rounded = Math.round(n);
+  return Math.max(STATION_OFFSET_MIN_MM, Math.min(STATION_OFFSET_MAX_MM, rounded));
 }
 
-/** 清洗并规范化工位微调偏移（限幅 [-50, +50]mm、5mm 步进，剔除全零项） */
+/** 清洗并规范化工位微调偏移（限幅 [-50, +50]mm、1mm 精度，剔除全零项） */
 export function sanitizeStationOffsets(raw?: StationOffsetsMap | null): StationOffsetsMap {
   if (!raw || typeof raw !== 'object') return {};
   const out: StationOffsetsMap = {};

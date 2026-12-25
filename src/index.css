@@ -100,6 +100,18 @@
   --dock-blur: none;
 }
 
+/* Electron 无边框深色 HUD 原生窗口拖动区 */
+.app-drag {
+  -webkit-app-region: drag;
+}
+.app-no-drag,
+.app-drag button,
+.app-drag input,
+.app-drag select,
+.app-drag a {
+  -webkit-app-region: no-drag;
+}
+
 * {
   box-sizing: border-box;
 }

@@ -1,8 +1,9 @@
 {
   "name": "logistics-cart-path-planning",
   "private": true,
-  "version": "2.2.0",
+  "version": "2.3.0",
   "type": "module",
+  "main": "electron/main.mjs",
   "scripts": {
     "dev": "vite",
     "dev:bridge": "node server/index.mjs --bridge-only",
@@ -10,7 +11,12 @@
     "build": "tsc -b && vite build",
     "start": "node server/index.mjs",
     "app": "node server/index.mjs --app",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "icons:generate": "electron scripts/generate-icons.mjs",
+    "electron:start": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win --x64",
+    "dist:linux": "npm run build && electron-builder --linux --x64",
+    "dist:linux-arm64": "npm run build && electron-builder --linux --arm64"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
@@ -26,6 +32,8 @@
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
     "typescript": "~5.6.2",

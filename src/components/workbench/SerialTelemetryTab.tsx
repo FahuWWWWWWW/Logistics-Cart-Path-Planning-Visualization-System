@@ -12,9 +12,11 @@ import {
   OctagonAlert,
   Play,
   Plug,
+  QrCode,
   Radio,
   RefreshCw,
   RotateCcw,
+  Ruler,
   Send,
   SkipForward,
   Square,
@@ -39,6 +41,7 @@ import {
 } from '../../types';
 import { FW_CFG } from '../../core/constants';
 import { TelemetryAnalysisReport } from '../../core/telemetryAnalysis';
+import { QrScannerStatus } from '../../hooks/useQrScannerSession';
 import { RaceRunnerState } from '../../hooks/useSerialSession';
 
 interface SerialTelemetryTabProps {
@@ -84,7 +87,19 @@ interface SerialTelemetryTabProps {
   blackboxLoading: boolean;
   onRequestBlackbox: () => void;
   onCopyBlackboxMarkdown: (md: string) => void;
+  onOpenBlackboxCalibration: () => void;
   onClearTrail: () => void;
+  // 独立二维码模块纯 ASCII 第二串口
+  qrStatus?: QrScannerStatus;
+  qrBusy?: boolean;
+  qrSelectedPort?: string;
+  onQrSelectPort?: (port: string) => void;
+  qrBaudRate?: number;
+  onQrBaudChange?: (baud: number) => void;
+  qrForwardToH7?: boolean;
+  onQrForwardToH7Change?: (v: boolean) => void;
+  onQrOpenPort?: () => void;
+  onQrClosePort?: () => void;
   // 05 · 实车录包与误差复盘
   autoRecord: boolean;
   onAutoRecordChange: (val: boolean) => void;
@@ -143,7 +158,18 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
   blackboxLoading,
   onRequestBlackbox,
   onCopyBlackboxMarkdown,
+  onOpenBlackboxCalibration,
   onClearTrail,
+  qrStatus,
+  qrBusy = false,
+  qrSelectedPort = '',
+  onQrSelectPort,
+  qrBaudRate = 9600,
+  onQrBaudChange,
+  qrForwardToH7 = false,
+  onQrForwardToH7Change,
+  onQrOpenPort,
+  onQrClosePort,
   autoRecord,
   onAutoRecordChange,
   isRecording,
@@ -405,6 +431,127 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
         )}
       </div>
 
+      {/* 01.5 · 二维码扫码模块独立第二串口（纯 ASCII 直出，默认 9600 波特率） */}
+      {qrStatus && onQrSelectPort && onQrBaudChange && onQrOpenPort && onQrClosePort && (
+        <div className="wb-card p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="ef-tag">QR</span>
+              <QrCode className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
+              <span className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                二维码模块串口 (ASCII)
+              </span>
+            </div>
+            <span className={`wb-badge text-[10px] shrink-0 ${qrStatus.open ? 'wb-badge-success' : ''}`}>
+              {qrStatus.open ? `${qrStatus.port} · ${qrStatus.baudRate}` : '未连接'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-12 gap-1.5 items-center">
+            <select
+              value={qrSelectedPort}
+              disabled={qrStatus.open || qrBusy}
+              onChange={(e) => onQrSelectPort(e.target.value)}
+              className="col-span-7 px-2 py-1 rounded-lg border text-[11px] font-mono-num"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+              title="选择独立二维码扫码模块串口（与 H7 串口互不冲突）"
+            >
+              <option value="">{bridgePorts.length > 0 ? '选择扫码串口…' : '点右侧刷新串口'}</option>
+              {bridgePorts.map((p) => (
+                <option key={p.path} value={p.path}>
+                  {p.path}{p.friendlyName ? ` · ${p.friendlyName}` : ''}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={qrBaudRate}
+              disabled={qrStatus.open || qrBusy}
+              onChange={(e) => onQrBaudChange(Number(e.target.value))}
+              className="col-span-3 px-1.5 py-1 rounded-lg border text-[11px] font-mono-num"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+              title="二维码模块默认波特率 9600"
+            >
+              {[9600, 19200, 38400, 57600, 115200].map((b) => (
+                <option key={b} value={b}>{b}</option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={onRefreshBridgePorts}
+              disabled={bridgeLoading}
+              className="col-span-2 wb-btn !py-1 !px-1 justify-center"
+              title="刷新本机/树莓派串口列表"
+            >
+              <RefreshCw className={`w-3 h-3 ${bridgeLoading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            {qrStatus.open ? (
+              <button
+                type="button"
+                disabled={qrBusy}
+                onClick={onQrClosePort}
+                className="wb-btn text-[11px] !py-1 !px-2.5"
+              >
+                <Unplug className="w-3 h-3" />
+                <span>断开扫码口</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={qrBusy || !qrSelectedPort}
+                onClick={onQrOpenPort}
+                className="wb-btn wb-btn-primary text-[11px] !py-1 !px-2.5"
+              >
+                <Plug className="w-3 h-3" />
+                <span>连接扫码模块</span>
+              </button>
+            )}
+
+            {onQrForwardToH7Change && (
+              <label
+                className="inline-flex items-center gap-1.5 text-[10px] cursor-pointer"
+                style={{ color: 'var(--text-secondary)' }}
+                title="开启后，扫码串口收到合法四组任务码时同步转发 TASK_CODE 给已连接的 STM32H7"
+              >
+                <input
+                  type="checkbox"
+                  checked={qrForwardToH7}
+                  onChange={(e) => onQrForwardToH7Change(e.target.checked)}
+                  className="accent-[var(--accent)]"
+                />
+                <span>透传给 H7</span>
+              </label>
+            )}
+          </div>
+
+          {qrStatus.lastScan && (
+            <div
+              className="px-2 py-1 rounded-lg border font-mono-num text-[10px] flex items-center justify-between gap-2"
+              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+            >
+              <span className="truncate" style={{ color: qrStatus.lastScan.matchedTaskCode ? 'var(--accent-text)' : 'var(--text-secondary)' }}>
+                最近扫码: <strong>{qrStatus.lastScan.code}</strong>
+              </span>
+              <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
+                #{qrStatus.scanCount}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 02 · 10Hz TELEMETRY 遥测面板 */}
       <div className="wb-card p-3 space-y-2.5">
         <div className="flex items-center justify-between">
@@ -623,6 +770,14 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
             >
               <RefreshCw className={`w-3 h-3 ${blackboxLoading ? 'animate-spin' : ''}`} />
               <span>{blackboxLoading ? '读取中…' : '读取黑匣子'}</span>
+            </button>
+            <button
+              onClick={onOpenBlackboxCalibration}
+              className="wb-btn !py-1 !px-2 text-[10px]"
+              title="依据黑匣子残差与尺子实测偏差，一键反推工位微调偏移 (dx/dy mm)"
+            >
+              <Ruler className="w-3 h-3" />
+              <span>反推补偿</span>
             </button>
             {blackbox?.valid && blackbox.segs.length > 0 && (
               <button

@@ -5,6 +5,7 @@ import {
   BlackboxSegEntry,
   BridgeMeta,
   BridgePortInfo,
+  isElectronDesktop,
   LogEntry,
   ParkingId,
   ProtocolFrame,
@@ -71,9 +72,22 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     parity: 'none',
   });
   const [transportMode, setTransportMode] = useState<SerialTransportMode>(() =>
-    H7SerialClient.shouldPreferBridge() ? 'ws-bridge' : 'webserial'
+    isElectronDesktop() || H7SerialClient.shouldPreferBridge() ? 'ws-bridge' : 'webserial'
   );
   const [bridgeUrl, setBridgeUrl] = useState<string>(() => H7SerialClient.getDefaultBridgeUrl());
+
+  // Electron 桌面端启动后自动绑定主进程内嵌串口桥真实端口
+  useEffect(() => {
+    if (!isElectronDesktop() || !window.gcDesktop) return;
+    window.gcDesktop
+      .getMeta()
+      .then((meta) => {
+        if (meta?.port) {
+          setBridgeUrl(`ws://localhost:${meta.port}/ws/serial`);
+        }
+      })
+      .catch(() => {});
+  }, []);
   const [bridgePorts, setBridgePorts] = useState<BridgePortInfo[]>([]);
   const [selectedBridgePort, setSelectedBridgePort] = useState<string>('');
   const [bridgeMeta, setBridgeMeta] = useState<BridgeMeta>({
@@ -920,6 +934,29 @@ export function useSerialSession(options: UseSerialSessionOptions) {
   const clearBlackbox = useCallback(() => setBlackbox(null), []);
 
   const clearLogs = useCallback(() => setLogs([]), []);
+
+  const appendSystemLog = useCallback(
+    (summary: string, raw?: string, frameType = 'FW') => {
+      const ts = new Date().toLocaleTimeString('zh-CN', {
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      setLogs((prev) => [
+        ...prev.slice(-399),
+        {
+          id: Date.now() + Math.random(),
+          timestamp: ts,
+          direction: 'SYS',
+          frameType,
+          summary,
+          raw: raw ?? summary,
+        },
+      ]);
+    },
+    []
+  );
   const clearTrail = useCallback(() => setTelemetryTrail([]), []);
 
   const exportLogs = useCallback(() => {
@@ -971,6 +1008,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     requestBlackbox,
     clearBlackbox,
     clearLogs,
+    appendSystemLog,
     clearTrail,
     exportLogs,
     autoRecord,

@@ -310,6 +310,80 @@ export function parseTelemetryRecordingJson(rawText: string): TelemetryRecording
   };
 }
 
+/** 双车同轴回放：任意时刻 t 插值得到的录包实车位姿 */
+export interface RecordedCarPose {
+  x: number;
+  y: number;
+  yawDeg: number;
+  tMs: number;
+  ended: boolean;
+}
+
+/** 仿真蓝车与录包绿车同轴同步误差 */
+export interface DualCarSyncDelta {
+  posErrMm: number;
+  yawErrDeg: number;
+}
+
+/**
+ * 按回放时间轴（含可调对齐偏移 timeOffsetS）对 10Hz 实车录包做二分 + 线性/最短角插值
+ */
+export function sampleRecordingAtTime(
+  recording: TelemetryRecordingFile | null,
+  timeS: number,
+  timeOffsetS = 0
+): RecordedCarPose | null {
+  if (!recording || !Array.isArray(recording.frames) || recording.frames.length === 0) {
+    return null;
+  }
+  const frames = recording.frames;
+  const t0 = frames[0].tMs;
+  const targetMs = t0 + (timeS + timeOffsetS) * 1000;
+
+  if (targetMs <= frames[0].tMs) {
+    const f = frames[0];
+    return { x: f.x, y: f.y, yawDeg: f.yawDeg, tMs: f.tMs, ended: false };
+  }
+  const last = frames[frames.length - 1];
+  if (targetMs >= last.tMs) {
+    return { x: last.x, y: last.y, yawDeg: last.yawDeg, tMs: last.tMs, ended: true };
+  }
+
+  let lo = 0;
+  let hi = frames.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (frames[mid].tMs <= targetMs) lo = mid;
+    else hi = mid;
+  }
+
+  const a = frames[lo];
+  const b = frames[hi];
+  const dt = Math.max(1e-3, b.tMs - a.tMs);
+  const alpha = Math.max(0, Math.min(1, (targetMs - a.tMs) / dt));
+  const dyaw = wrapDeg(b.yawDeg - a.yawDeg);
+
+  return {
+    x: a.x + (b.x - a.x) * alpha,
+    y: a.y + (b.y - a.y) * alpha,
+    yawDeg: wrapDeg(a.yawDeg + dyaw * alpha),
+    tMs: targetMs,
+    ended: false,
+  };
+}
+
+/** 计算同期仿真蓝车与录包实车绿车的位置差 (mm) 与航向差 (°) */
+export function computeDualCarSyncDelta(
+  sim: { x: number; y: number; yawDeg: number } | null,
+  rec: RecordedCarPose | null
+): DualCarSyncDelta | null {
+  if (!sim || !rec) return null;
+  return {
+    posErrMm: Math.hypot(rec.x - sim.x, rec.y - sim.y) * 1000,
+    yawErrDeg: wrapDeg(rec.yawDeg - sim.yawDeg),
+  };
+}
+
 /** 生成可存档/答辩使用的 Markdown 实车误差复盘报告 */
 export function generateTelemetryMarkdownReport(
   recording: TelemetryRecordingFile,

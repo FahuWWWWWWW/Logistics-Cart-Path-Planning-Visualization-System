@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   Activity,
   Compass,
@@ -6,6 +6,10 @@ import {
   Database,
   Laptop,
   Minimize2,
+  Minus,
+  Monitor,
+  Moon,
+  MoreHorizontal,
   OctagonAlert,
   Play,
   Plug,
@@ -13,6 +17,8 @@ import {
   Radio,
   RefreshCw,
   ShieldCheck,
+  Square,
+  Sun,
   Trophy,
   Usb,
   Video,
@@ -20,12 +26,14 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { BlackboxReport, MATCH_PHASE_LABELS, SerialTransportMode, TelemetryState, WorkbenchRole } from '../../types';
+import { BlackboxReport, isElectronDesktop, MATCH_PHASE_LABELS, SerialTransportMode, TelemetryState, WorkbenchRole } from '../../types';
 import { FW_CFG } from '../../core/constants';
-import { getVisionStreamUrl, VisionViewType } from '../../core/visionClient';
+import { getVisionStreamUrl, VisionHealthResponse, VisionViewType } from '../../core/visionClient';
 import { PlaybackPose } from '../../hooks/usePlayback';
+import { Theme } from '../../hooks/useTheme';
 import { COLOR_CODE, COLOR_MAP, ParsedTaskCode } from '../../utils/taskCode';
 import { RaceStats } from '../../hooks/useRaceStats';
+import { VisionRealtimeStatsBlock } from './PiCockpitView';
 
 interface AttitudeCompassHudProps {
   playbackPose: PlaybackPose | null;
@@ -184,6 +192,74 @@ export const AttitudeCompassHud: React.FC<AttitudeCompassHudProps> = ({
   );
 };
 
+/** 紧凑单行姿态胶囊（嵌入底部状态栏，取代原先悬浮在地图右下角、高缩放时会压住启停区的罗盘大卡片） */
+export const AttitudeCompactChip: React.FC<AttitudeCompassHudProps> = ({
+  playbackPose,
+  telemetry,
+  isSerialConnected,
+}) => {
+  const hasRealPose = isSerialConnected && telemetry.hasPose;
+  const yawDeg = hasRealPose ? telemetry.yawDeg : (playbackPose?.yawDeg ?? 180);
+  const vel = hasRealPose ? null : (playbackPose?.vRef ?? 0);
+
+  let modeLabel = 'SIM 待命';
+  let modeStyle: React.CSSProperties = { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' };
+  if (hasRealPose) {
+    modeLabel = 'LIVE MCU';
+    modeStyle = { backgroundColor: 'var(--success-soft)', color: 'var(--success)' };
+  } else if (playbackPose?.isPivoting) {
+    modeLabel = 'SIM 原地转身';
+    modeStyle = { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' };
+  } else if (playbackPose?.isMovingRotate) {
+    modeLabel = 'SIM 边走边转';
+    modeStyle = { backgroundColor: 'var(--cyan-soft)', color: 'var(--cyan)' };
+  } else if (playbackPose?.isDwelling) {
+    modeLabel = `SIM 作业 ${playbackPose.dwellRemainingS.toFixed(1)}s`;
+    modeStyle = { backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' };
+  } else if (playbackPose && playbackPose.vRef > 0.01) {
+    modeLabel = 'SIM 锁角直行';
+    modeStyle = { backgroundColor: 'var(--success-soft)', color: 'var(--success)' };
+  }
+
+  const needleColor = hasRealPose
+    ? 'var(--success)'
+    : playbackPose?.isPivoting
+      ? 'var(--warning)'
+      : 'var(--accent)';
+
+  return (
+    <div
+      className="inline-flex items-center gap-2 pl-1 pr-2 py-0.5 rounded-full border text-[10px] font-mono-num select-none"
+      style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+      title={hasRealPose ? '当前显示 STM32H7 MCU 真实 10Hz 融合姿态' : '当前显示物理仿真器位姿与动力学'}
+    >
+      <CompassDialSvg yawDeg={yawDeg} needleColor={needleColor} size={26} />
+      <span>
+        YAW{' '}
+        <strong style={{ color: 'var(--text-primary)' }}>
+          {yawDeg >= 0 ? '+' : ''}
+          {yawDeg.toFixed(1)}°
+        </strong>
+      </span>
+      {hasRealPose ? (
+        <span>
+          XY{' '}
+          <strong style={{ color: 'var(--cyan)' }}>
+            {telemetry.odomX.toFixed(2)},{telemetry.odomY.toFixed(2)}
+          </strong>
+        </span>
+      ) : (
+        <span>
+          VEL <strong style={{ color: 'var(--cyan)' }}>{(vel ?? 0).toFixed(2)}</strong>
+        </span>
+      )}
+      <span className="px-1.5 py-px rounded-full font-sans font-semibold whitespace-nowrap" style={modeStyle}>
+        {modeLabel}
+      </span>
+    </div>
+  );
+};
+
 interface MonitorTopBarProps {
   workbenchRole: WorkbenchRole;
   onWorkbenchRoleChange: (role: WorkbenchRole) => void;
@@ -199,9 +275,20 @@ interface MonitorTopBarProps {
   onOpenSerialConnect: () => void;
   onExitMonitor: () => void;
   onEmergencyStop: () => void;
+  theme?: Theme;
+  onCycleTheme?: () => void;
+  uiScalePercent?: number;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  onResetZoom?: () => void;
+  onSendStart?: () => void;
+  onRequestBlackbox?: () => void;
+  blackboxLoading?: boolean;
+  qrPortOpen?: boolean;
+  qrPortName?: string | null;
 }
 
-/** 赛场监控模式全宽精简顶栏（解放右侧面板宽度，永不折行，承载图例与紧急控制） */
+/** 赛场监控 / Pi 端侧自适应全宽精简顶栏（实测溢出 0→4 级渐进收纳，7寸屏与 140% 高缩放零互压） */
 export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
   workbenchRole,
   onWorkbenchRoleChange,
@@ -217,26 +304,140 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
   onOpenSerialConnect,
   onExitMonitor,
   onEmergencyStop,
+  theme = 'dark',
+  onCycleTheme,
+  uiScalePercent = 100,
+  onZoomIn,
+  onZoomOut,
+  onResetZoom,
+  onSendStart,
+  onRequestBlackbox,
+  blackboxLoading = false,
+  qrPortOpen = false,
+  qrPortName = null,
 }) => {
   const phaseMeta = MATCH_PHASE_LABELS[telemetry.matchPhase] ?? MATCH_PHASE_LABELS[0];
+  const isDesktop = isElectronDesktop();
+  const isPiMode = workbenchRole === 'pi';
+  const hasRealVoltage = isSerialConnected && telemetry.busVoltage > 0.5;
+  const isLowBatt = hasRealVoltage && telemetry.busVoltage < FW_CFG.LOW_BATTERY_V;
+  const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
+
+  const [collapseLevel, setCollapseLevel] = useState<0 | 1 | 2 | 3 | 4>(0);
+  const [measureTick, setMeasureTick] = useState(0);
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  const headerRef = useRef<HTMLElement>(null);
+  const leftRef = useRef<HTMLDivElement>(null);
+  const rightRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const lastWidthRef = useRef<number>(0);
+
+  useEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+    const onResize = () => {
+      const w = header.clientWidth;
+      if (Math.abs(w - lastWidthRef.current) > 2) {
+        const grew = w > lastWidthRef.current;
+        lastWidthRef.current = w;
+        if (grew) setCollapseLevel(0);
+        setMeasureTick((t) => t + 1);
+      }
+    };
+    lastWidthRef.current = header.clientWidth;
+    const ro = new ResizeObserver(onResize);
+    ro.observe(header);
+    window.addEventListener('resize', onResize);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', onResize);
+    };
+  }, []);
+
+  useEffect(() => {
+    setCollapseLevel(0);
+    setMeasureTick((t) => t + 1);
+  }, [workbenchRole, isSerialConnected, hasCteOverlay, unsafeSegmentCount]);
+
+  useLayoutEffect(() => {
+    if (moreOpen) return;
+    const header = headerRef.current;
+    if (!header) return;
+    const left = leftRef.current;
+    const right = rightRef.current;
+    const headerOverflow = header.scrollWidth > header.clientWidth + 1;
+    const leftClipped = left ? left.scrollWidth > left.clientWidth + 1 : false;
+    const rightClipped = right ? right.scrollWidth > right.clientWidth + 1 : false;
+    if ((headerOverflow || leftClipped || rightClipped) && collapseLevel < 4) {
+      setCollapseLevel((prev) => (prev < 4 ? ((prev + 1) as 0 | 1 | 2 | 3 | 4) : prev));
+    }
+  }, [collapseLevel, measureTick, moreOpen, uiScalePercent]);
+
+  useEffect(() => {
+    if (collapseLevel < 2 && moreOpen) setMoreOpen(false);
+  }, [collapseLevel, moreOpen]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setMoreOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [moreOpen]);
+
+  const showCenterLegend = !isPiMode && collapseLevel === 0;
+  const showFullTitle = collapseLevel < 2;
+  const showRoleText = collapseLevel < 3;
+  const foldActions = collapseLevel >= 2;
+  const showZoomInline = collapseLevel < 3;
+  const showConnectInline = !isSerialConnected && collapseLevel < 3;
 
   return (
     <header
-      className="h-12 shrink-0 px-3.5 border-b flex items-center justify-between gap-3 select-none z-30"
+      ref={headerRef}
+      className={`${isPiMode ? 'h-10' : 'h-12'} shrink-0 px-2.5 sm:px-3 border-b flex items-center justify-between gap-2 select-none z-30 ${isDesktop ? 'app-drag' : ''}`}
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-subtle)',
       }}
     >
-      {/* 左侧：品牌标识 + 双端模式切换 + MCU 实时连接状态 */}
-      <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-        <span className="ef-tag">{workbenchRole === 'pi' ? 'RPI' : 'MCU'}</span>
-        <span
-          className="text-sm font-bold tracking-tight whitespace-nowrap"
-          style={{ color: 'var(--text-primary)' }}
+      {/* 左侧：品牌标识 + 双端模式切换 + MCU 实时连接/电压状态 */}
+      <div ref={leftRef} className="flex items-center gap-1.5 sm:gap-2 min-w-0 overflow-hidden">
+        <div
+          className={`${isPiMode ? 'h-7 px-1.5' : 'h-8 px-2'} rounded-xl border flex items-center justify-center shrink-0 bg-[rgba(39,85,197,0.09)] border-[rgba(39,85,197,0.28)] dark:bg-[rgba(255,208,31,0.12)] dark:border-[rgba(255,208,31,0.40)]`}
+          title="SZTU 工创工作室"
         >
-          {workbenchRole === 'pi' ? 'Raspberry Pi 端侧竞赛 HUD' : '赛场实车监控 HUD'}
-        </span>
+          <img
+            src="/studio-logo-gold.png"
+            alt="工创 SZTU"
+            draggable={false}
+            className={`hidden dark:block ${isPiMode ? 'h-[17px]' : 'h-[20px]'} w-auto select-none`}
+          />
+          <img
+            src="/studio-logo-blue.png"
+            alt="工创 SZTU"
+            draggable={false}
+            className={`block dark:hidden ${isPiMode ? 'h-[17px]' : 'h-[20px]'} w-auto select-none`}
+          />
+        </div>
+        <span className="ef-tag shrink-0">{isPiMode ? 'RPI' : 'MCU'}</span>
+        {showFullTitle && (
+          <span
+            className="text-xs sm:text-sm font-bold tracking-tight whitespace-nowrap shrink-0"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            {isPiMode ? 'Pi 端侧赛场驾驶舱' : '赛场实车监控 HUD'}
+          </span>
+        )}
 
         <div className="wb-segmented shrink-0">
           <button
@@ -245,22 +446,24 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
             title="切回 PC 调试端（完整路线编辑/串口固化/黑匣子详表）"
           >
             <Laptop className="w-3 h-3" />
-            <span>PC 调试</span>
+            {showRoleText && <span>{collapseLevel === 0 ? 'PC 调试' : 'PC'}</span>}
           </button>
           <button
             onClick={() => onWorkbenchRoleChange('pi')}
             className={`wb-seg-btn !py-0.5 !px-2 text-[11px] ${workbenchRole === 'pi' ? 'active' : ''}`}
-            title="保持 Raspberry Pi 端侧精简竞赛 HUD"
+            title="保持 Raspberry Pi 端侧零触控赛场驾驶舱"
           >
             <Cpu className="w-3 h-3" />
-            <span>Pi 端侧</span>
+            {showRoleText && <span>{collapseLevel === 0 ? 'Pi 端侧' : 'Pi'}</span>}
           </button>
         </div>
 
+        {/* MCU 状态 / 电压紧凑药丸 */}
         <span
-          className={`wb-badge text-[11px] whitespace-nowrap ${
-            isSerialConnected ? 'wb-badge-success' : 'wb-badge-warning'
+          className={`wb-badge text-[10px] sm:text-[11px] whitespace-nowrap shrink-0 ${
+            isLowBatt ? 'wb-badge-danger' : isSerialConnected ? 'wb-badge-success' : 'wb-badge-warning'
           }`}
+          title={isSerialConnected ? `阶段: ${phaseMeta.label} · 电压: ${hasRealVoltage ? `${telemetry.busVoltage.toFixed(2)}V` : '--'}` : 'STM32H7 未连接'}
         >
           {isSerialConnected ? (
             transportMode === 'ws-bridge' ? (
@@ -271,96 +474,345 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
           ) : (
             <Radio className="w-3 h-3 shrink-0" />
           )}
-          <span>{isSerialConnected ? phaseMeta.label : 'MCU 未连接'}</span>
+          <span>{isSerialConnected ? phaseMeta.label : 'MCU 未连'}</span>
+          {isPiMode && hasRealVoltage && (
+            <span className="font-mono-num font-bold pl-1 border-l border-current/30">
+              {telemetry.busVoltage.toFixed(1)}V
+            </span>
+          )}
         </span>
 
-        {!isSerialConnected && (
+        {showConnectInline && (
           <button
             onClick={onOpenSerialConnect}
-            className="wb-btn wb-btn-primary text-[11px] !py-1 !px-2.5"
+            className="wb-btn wb-btn-primary text-[10px] sm:text-[11px] !py-0.5 !px-2 shrink-0 whitespace-nowrap"
             title="前往实车联调页连接 STM32H7 USB 或远程 WS 串口桥"
           >
             <Plug className="w-3 h-3" />
-            <span>连接 MCU</span>
+            <span>连接</span>
           </button>
         )}
-      </div>
 
-      {/* 中间：轨迹图例 + 路线净空校验（替代画布内右上角浮标，彻底不遮挡 P1 启停区） */}
-      <div
-        className="hidden lg:flex items-center gap-3 px-3 py-1 rounded-full border text-[11px] font-mono-num whitespace-nowrap overflow-hidden"
-        style={{
-          backgroundColor: 'var(--bg-elevated)',
-          borderColor: 'var(--border-subtle)',
-          color: 'var(--text-secondary)',
-        }}
-      >
-        <span className="inline-flex items-center gap-1.5">
-          <span>0.08</span>
+        {isPiMode && qrPortOpen && (
           <span
-            className="inline-block w-10 h-1.5 rounded-full"
-            style={{ background: 'linear-gradient(90deg, #f59e0b 0%, #22d3ee 50%, #10b981 100%)' }}
-          />
-          <span>Vmax</span>
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--cyan)' }} />
-          <span className="font-sans">边走边转</span>
-        </span>
-        <span className="inline-flex items-center gap-1">
-          <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--warning)' }} />
-          <span className="font-sans">原地转身</span>
-        </span>
-        {hasCteOverlay && (
-          <span className="inline-flex items-center gap-1.5 pl-2 border-l" style={{ borderColor: 'var(--border-strong)' }}>
-            <span>CTE</span>
-            <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full bg-[#10b981]" />&lt;15</span>
-            <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full bg-[#f59e0b]" />35</span>
-            <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full bg-[#f43f5e]" />&gt;35mm</span>
+            className="wb-badge wb-badge-success text-[10px] whitespace-nowrap shrink-0"
+            title={`二维码纯 ASCII 扫码串口已就绪 (${qrPortName || 'QR'})`}
+          >
+            <QrCode className="w-3 h-3 shrink-0" />
+            <span>QR</span>
           </span>
         )}
-        <span
-          className="inline-flex items-center gap-1 pl-2 border-l font-semibold"
-          style={{
-            borderColor: 'var(--border-strong)',
-            color: unsafeSegmentCount > 0 ? 'var(--danger)' : 'var(--success)',
-          }}
-        >
-          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-          <span>{unsafeSegmentCount > 0 ? `碰擦 ${unsafeSegmentCount}段` : `净空 +${minClearanceMm.toFixed(0)}mm`}</span>
-        </span>
-        <span className="inline-flex items-center gap-1" style={{ color: 'var(--cyan)' }}>
-          <Activity className="w-3 h-3 shrink-0" />
-          <span>{totalTravelTimeS.toFixed(1)}s</span>
-        </span>
       </div>
 
-      {/* 右侧：视觉停靠栏开关 + 退出监控 + 常驻 E-STOP */}
-      <div className="flex items-center gap-2 shrink-0">
-        <button
-          onClick={onToggleVisionDock}
-          className={`wb-btn text-xs !px-3 ${showVisionDock ? 'wb-btn-active' : ''}`}
-          title="展开/收起左侧并联 SCARA 视觉流独立栏（不遮挡场地画布）"
+      {/* 中间：PC 监控模式专用图例 + 路线净空校验（空间不足自动隐藏，不挤压两侧） */}
+      {showCenterLegend && (
+        <div
+          className="flex items-center gap-2.5 px-2.5 py-1 rounded-full border text-[11px] font-mono-num whitespace-nowrap shrink-0"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)',
+          }}
         >
-          <Video className="w-3.5 h-3.5" />
-          <span>{showVisionDock ? '收起视觉' : '视觉流'}</span>
-        </button>
-        <button
-          onClick={onExitMonitor}
-          className="wb-btn text-xs !px-3"
-          title="退出赛场监控模式 (F / Esc)"
-        >
-          <Minimize2 className="w-3.5 h-3.5" />
-          <span>退出 (F)</span>
-        </button>
+          <span className="inline-flex items-center gap-1.5">
+            <span>0.08</span>
+            <span
+              className="inline-block w-9 h-1.5 rounded-full"
+              style={{ background: 'linear-gradient(90deg, #f59e0b 0%, #22d3ee 50%, #10b981 100%)' }}
+            />
+            <span>Vmax</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--cyan)' }} />
+            <span className="font-sans">边走边转</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--warning)' }} />
+            <span className="font-sans">原地转身</span>
+          </span>
+          {hasCteOverlay && (
+            <span className="inline-flex items-center gap-1 pl-2 border-l" style={{ borderColor: 'var(--border-strong)' }}>
+              <span>CTE</span>
+              <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full bg-[#10b981]" />&lt;15</span>
+              <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full bg-[#f59e0b]" />35</span>
+              <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full bg-[#f43f5e]" />&gt;35</span>
+            </span>
+          )}
+          <span
+            className="inline-flex items-center gap-1 pl-2 border-l font-semibold"
+            style={{
+              borderColor: 'var(--border-strong)',
+              color: unsafeSegmentCount > 0 ? 'var(--danger)' : 'var(--success)',
+            }}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            <span>{unsafeSegmentCount > 0 ? `碰擦 ${unsafeSegmentCount}段` : `+${minClearanceMm.toFixed(0)}mm`}</span>
+          </span>
+          <span className="inline-flex items-center gap-1" style={{ color: 'var(--cyan)' }}>
+            <Activity className="w-3 h-3 shrink-0" />
+            <span>{totalTravelTimeS.toFixed(1)}s</span>
+          </span>
+        </div>
+      )}
+
+      {/* 右侧：自适应操作组 + 缩放 + 急停 + 桌面窗口三键 */}
+      <div ref={rightRef} className="flex items-center gap-1.5 shrink-0">
+        {!foldActions ? (
+          <>
+            {isPiMode ? (
+              <>
+                {onSendStart && (
+                  <button
+                    onClick={onSendStart}
+                    disabled={!isSerialConnected}
+                    className="wb-btn wb-btn-primary text-[11px] !py-1 !px-2.5 whitespace-nowrap"
+                    title="下发 START 指令发车"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>发车</span>
+                  </button>
+                )}
+                {onRequestBlackbox && (
+                  <button
+                    onClick={onRequestBlackbox}
+                    disabled={!isSerialConnected || blackboxLoading}
+                    className="wb-btn text-[11px] !py-1 !px-2 whitespace-nowrap"
+                    title="拉取最近一圈 MCU 黑匣子数据"
+                  >
+                    <Database className="w-3 h-3" />
+                    <span>{blackboxLoading ? '拉取中' : '黑匣子'}</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                onClick={onToggleVisionDock}
+                className={`wb-btn text-[11px] !py-1 !px-2.5 whitespace-nowrap ${showVisionDock ? 'wb-btn-active' : ''}`}
+                title="展开/收起左侧并联 SCARA 视觉流独立栏"
+              >
+                <Video className="w-3.5 h-3.5" />
+                <span>{showVisionDock ? '收起视觉' : '视觉流'}</span>
+              </button>
+            )}
+            <button
+              onClick={onExitMonitor}
+              className="wb-btn text-[11px] !py-1 !px-2.5 whitespace-nowrap"
+              title="退出赛场监控模式 (F / Esc)"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>退出</span>
+            </button>
+          </>
+        ) : (
+          <div ref={moreMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setMoreOpen((v) => !v)}
+              className="p-1.5 rounded-full border transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: moreOpen ? 'var(--accent-soft)' : 'var(--bg-elevated)',
+                color: moreOpen ? 'var(--accent-text)' : 'var(--text-secondary)',
+              }}
+              title="更多端侧控制（发车 / 黑匣子 / 视觉流 / 缩放 / 退出监控）"
+            >
+              <MoreHorizontal className="w-3.5 h-3.5" />
+            </button>
+
+            {moreOpen && (
+              <div
+                className="app-no-drag hud-dock absolute right-0 top-9 w-48 rounded-2xl p-1.5 space-y-0.5 text-xs z-50 border"
+                style={{ borderColor: 'var(--border-strong)' }}
+              >
+                {!isSerialConnected && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onOpenSerialConnect();
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2 hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--accent-text)' }}
+                  >
+                    <Plug className="w-3.5 h-3.5" />
+                    <span>连接 MCU 串口</span>
+                  </button>
+                )}
+                {isPiMode && onSendStart && (
+                  <button
+                    type="button"
+                    disabled={!isSerialConnected}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onSendStart();
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2 hover:bg-[var(--bg-hover)] disabled:opacity-40"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>一键发车 (START)</span>
+                  </button>
+                )}
+                {isPiMode && onRequestBlackbox && (
+                  <button
+                    type="button"
+                    disabled={!isSerialConnected || blackboxLoading}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onRequestBlackbox();
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2 hover:bg-[var(--bg-hover)] disabled:opacity-40"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    <Database className="w-3.5 h-3.5" />
+                    <span>读取 MCU 黑匣子</span>
+                  </button>
+                )}
+                {!isPiMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onToggleVisionDock();
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2 hover:bg-[var(--bg-hover)]"
+                    style={{ color: showVisionDock ? 'var(--accent-text)' : 'var(--text-primary)' }}
+                  >
+                    <Video className="w-3.5 h-3.5" />
+                    <span>{showVisionDock ? '收起视觉流' : '展开视觉流'}</span>
+                  </button>
+                )}
+                {!showZoomInline && onZoomIn && onZoomOut && onResetZoom && (
+                  <div
+                    className="px-2.5 py-1.5 rounded-xl flex items-center justify-between font-mono-num text-[11px]"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    <span className="font-sans">界面缩放</span>
+                    <div className="inline-flex items-center gap-1">
+                      <button type="button" onClick={onZoomOut} className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)]">-</button>
+                      <button type="button" onClick={onResetZoom} className="px-1">{uiScalePercent}%</button>
+                      <button type="button" onClick={onZoomIn} className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)]">+</button>
+                    </div>
+                  </div>
+                )}
+                {onCycleTheme && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onCycleTheme();
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2 hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    <ThemeIcon className="w-3.5 h-3.5" />
+                    <span>切换深/浅色主题</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onExitMonitor();
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2 hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span>退出监控模式 (F)</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {showZoomInline && onZoomIn && onZoomOut && onResetZoom && (
+          <div
+            className="inline-flex items-center px-1 py-0.5 rounded-full border gap-0.5 font-mono-num text-[10px]"
+            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
+            title="全局界面缩放（Ctrl+滚轮 / Ctrl+= / Ctrl+- / Ctrl+0）"
+          >
+            <button
+              type="button"
+              onClick={onZoomOut}
+              className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)]"
+              title="缩小界面"
+            >
+              -
+            </button>
+            <button
+              type="button"
+              onClick={onResetZoom}
+              className="px-1 rounded hover:bg-[var(--bg-hover)] min-w-[32px] text-center"
+              style={{ color: uiScalePercent !== 100 ? 'var(--accent-text)' : 'var(--text-secondary)' }}
+              title="重置为 100%"
+            >
+              {uiScalePercent}%
+            </button>
+            <button
+              type="button"
+              onClick={onZoomIn}
+              className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)]"
+              title="放大界面"
+            >
+              +
+            </button>
+            {onCycleTheme && (
+              <button
+                type="button"
+                onClick={onCycleTheme}
+                className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] ml-0.5"
+                title="切换深/浅色主题"
+              >
+                <ThemeIcon className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+        )}
+
         <button
           onClick={onEmergencyStop}
-          className="wb-btn wb-btn-danger text-xs !px-3.5 font-mono-num"
+          className={`wb-btn wb-btn-danger ${isPiMode ? 'text-[11px] !py-1 !px-2.5' : 'text-xs !px-3'} font-mono-num whitespace-nowrap`}
           title="紧急制动 E-STOP（最高优先级）"
         >
           <OctagonAlert className="w-3.5 h-3.5" />
           <span>E-STOP</span>
         </button>
+
+        {isDesktop && window.gcDesktop && (
+          <div
+            className="app-no-drag inline-flex items-center ml-0.5 pl-1.5 border-l gap-0.5"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <button
+              type="button"
+              onClick={() => window.gcDesktop?.minimize()}
+              className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--text-secondary)' }}
+              title="最小化"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => window.gcDesktop?.toggleMaximize()}
+              className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--text-secondary)' }}
+              title="最大化 / 还原"
+            >
+              <Square className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => window.gcDesktop?.close()}
+              className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[#e11d48] hover:text-white"
+              style={{ color: 'var(--text-secondary)' }}
+              title="关闭桌面客户端"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );
@@ -380,12 +832,14 @@ interface MonitorSidePanelProps {
   blackboxLoading?: boolean;
   onRequestBlackbox?: () => void;
   onSendStart?: () => void;
+  onOpenSerialConnect?: () => void;
+  visionHealth?: VisionHealthResponse | null;
+  visionOnline?: boolean;
 }
 
 /**
  * 赛场监控 HUD 右侧仪表板（纯 MCU USB/串口真实数据驱动，零模拟假数据）
- * 数据源：STM32H7 10Hz TELEMETRY + TASK_CODE/QR_RESULT + GRABBED/PLACED
- * 融合了航空姿态罗盘与里程计，消除画布右下角遮挡与信息重复
+ * 数据源：STM32H7 10Hz TELEMETRY + TASK_CODE/QR_RESULT + GRABBED/PLACED + /api/vision/health
  */
 export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
   telemetry,
@@ -401,6 +855,9 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
   blackboxLoading,
   onRequestBlackbox,
   onSendStart,
+  onOpenSerialConnect,
+  visionHealth = null,
+  visionOnline = false,
 }) => {
   const phaseMeta = MATCH_PHASE_LABELS[telemetry.matchPhase] ?? MATCH_PHASE_LABELS[0];
   const hasRealVoltage = isSerialConnected && telemetry.busVoltage > 0.5;
@@ -470,14 +927,14 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
 
   return (
     <aside
-      className="w-[360px] xl:w-[400px] shrink-0 border-l flex flex-col overflow-hidden select-none"
+      className="w-[320px] xl:w-[376px] h-full min-h-0 shrink-0 border-l flex flex-col overflow-hidden select-none"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-subtle)',
       }}
     >
-      {/* 主监控数据区（全部来自 MCU USB/串口实时帧，紧凑排布确保 720p 一屏完整展示） */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
+      {/* 主监控数据区（全部来自 MCU USB/串口实时帧，内部独立滚动，底部动作栏常驻吸底） */}
+      <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2">
         {/* 01 · 当前任务码（仅消费 MCU TASK_CODE / QR_RESULT 上报） */}
         <div className="wb-card hud-corners p-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -485,7 +942,7 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
               <span className="ef-tag">01</span>
               <QrCode className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
               <span className="text-xs font-bold truncate" style={{ color: 'var(--text-primary)' }}>
-                当前任务码 (MCU 上报)
+                当前任务码 (二维码串口)
               </span>
             </div>
             <span className={`wb-badge text-[10px] shrink-0 ${taskInfo?.valid ? 'wb-badge-success' : ''}`}>
@@ -529,7 +986,7 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
               className="text-[11px] text-center py-2.5 px-2 rounded-xl border border-dashed leading-relaxed"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-muted)' }}
             >
-              等待 STM32H7 上报 2027 四组任务码 (<span className="font-mono-num">TASK_CODE / QR_RESULT</span>)
+              等待二维码模块串口 (ASCII 9600) 或外部推送 2027 四组任务码
             </div>
           )}
         </div>
@@ -685,61 +1142,94 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
               <span>纯运动 {totalTravelTimeS.toFixed(1)}s</span>
             </span>
           </div>
+        </div>
 
-          {/* 端侧快捷动作：一键发车 + 读取黑匣子 */}
-          <div className="grid grid-cols-2 gap-1.5 pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-            {onSendStart && (
-              <button
-                onClick={onSendStart}
-                disabled={!isSerialConnected}
-                className="wb-btn wb-btn-primary text-[11px] !py-1.5"
-                title="下发 START 指令并自动对齐启停区"
-              >
-                <Play className="w-3 h-3" />
-                <span>一键发车</span>
-              </button>
-            )}
-            {onRequestBlackbox && (
-              <button
-                onClick={onRequestBlackbox}
-                disabled={!isSerialConnected || blackboxLoading}
-                className="wb-btn text-[11px] !py-1.5"
-                title="拉取最近一圈 MCU 黑匣子定量数据"
-              >
-                <Database className="w-3 h-3" />
-                <span>{blackboxLoading ? '拉取中…' : '读黑匣子'}</span>
-              </button>
-            )}
-          </div>
-
-          {blackbox?.valid && blackbox.segs.length > 0 && (
-            <div
-              className="px-2 py-1.5 rounded-lg border text-[10px] font-mono-num flex items-center justify-between"
-              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-            >
-              <span style={{ color: 'var(--success)' }}>
-                Lap #{blackbox.lap} · {blackbox.done}/{blackbox.planned}段
-              </span>
-              <span style={{ color: 'var(--cyan)' }}>
-                {(blackbox.runMs / 1000).toFixed(2)}s · Gate {blackbox.segs.reduce((a, s) => a + s.gateMs, 0)}ms
+        {/* 04 · 视觉程序实时结果（低频轮询 /api/vision/health，不开视频流也能看状态） */}
+        <div className="wb-card p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="ef-tag">04</span>
+              <Video className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--cyan)' }} />
+              <span className="text-xs font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                并联 SCARA 视觉实时结果
               </span>
             </div>
+          </div>
+          <VisionRealtimeStatsBlock health={visionHealth} online={visionOnline} compact />
+        </div>
+      </div>
+
+      {/* 底部常驻吸底动作区：高缩放/矮屏下发车、读黑匣子与串口连接永不滚出视野 */}
+      <div
+        className="shrink-0 p-2.5 border-t space-y-1.5"
+        style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+      >
+        <div className="grid grid-cols-2 gap-1.5">
+          {!isSerialConnected && onOpenSerialConnect ? (
+            <button
+              onClick={onOpenSerialConnect}
+              className="col-span-2 wb-btn wb-btn-primary text-[11px] !py-1.5"
+              title="前往实车联调页连接 STM32H7"
+            >
+              <Plug className="w-3 h-3" />
+              <span>连接 STM32H7 串口</span>
+            </button>
+          ) : (
+            <>
+              {onSendStart && (
+                <button
+                  onClick={onSendStart}
+                  disabled={!isSerialConnected}
+                  className="wb-btn wb-btn-primary text-[11px] !py-1.5"
+                  title="下发 START 指令并自动对齐启停区"
+                >
+                  <Play className="w-3 h-3" />
+                  <span>一键发车</span>
+                </button>
+              )}
+              {onRequestBlackbox && (
+                <button
+                  onClick={onRequestBlackbox}
+                  disabled={!isSerialConnected || blackboxLoading}
+                  className="wb-btn text-[11px] !py-1.5"
+                  title="拉取最近一圈 MCU 黑匣子定量数据"
+                >
+                  <Database className="w-3 h-3" />
+                  <span>{blackboxLoading ? '拉取中…' : '读黑匣子'}</span>
+                </button>
+              )}
+            </>
           )}
         </div>
+
+        {blackbox?.valid && blackbox.segs.length > 0 && (
+          <div
+            className="px-2 py-1 rounded-lg border text-[10px] font-mono-num flex items-center justify-between"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          >
+            <span style={{ color: 'var(--success)' }}>
+              Lap #{blackbox.lap} · {blackbox.done}/{blackbox.planned}段
+            </span>
+            <span style={{ color: 'var(--cyan)' }}>
+              {(blackbox.runMs / 1000).toFixed(2)}s · Gate {blackbox.segs.reduce((a, s) => a + s.gateMs, 0)}ms
+            </span>
+          </div>
+        )}
       </div>
     </aside>
   );
 };
 
 /**
- * 赛场监控模式左侧独立视觉流停靠栏（Flex 并排，绝不遮挡 2.40×2.40m 场地画布）
- * 仅在用户点击顶栏「视觉流」开启时渲染，支持原图/标注/掩膜三视图切换与一键重连
+ * PC 赛场监控模式左侧独立视觉流停靠栏（宽屏并排，窄屏/高缩放自动转为滑出抽屉，绝不挤爆场地画布）
  */
 export const VisionMonitorDock: React.FC<{
   visible: boolean;
   visionUrl: string;
+  visionHealth?: VisionHealthResponse | null;
+  visionOnline?: boolean;
   onClose: () => void;
-}> = ({ visible, visionUrl, onClose }) => {
+}> = ({ visible, visionUrl, visionHealth = null, visionOnline = false, onClose }) => {
   const [viewType, setViewType] = useState<VisionViewType>('annotated');
   const [imgError, setImgError] = useState(false);
   const [nonce, setNonce] = useState(0);
@@ -755,7 +1245,7 @@ export const VisionMonitorDock: React.FC<{
 
   return (
     <aside
-      className="w-[300px] xl:w-[340px] shrink-0 border-r flex flex-col overflow-hidden select-none"
+      className="w-[290px] xl:w-[330px] shrink-0 border-r flex flex-col overflow-hidden select-none max-xl:fixed max-xl:top-12 max-xl:bottom-0 max-xl:left-0 max-xl:z-40 max-xl:shadow-2xl"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-subtle)',
@@ -848,6 +1338,9 @@ export const VisionMonitorDock: React.FC<{
             />
           )}
         </div>
+
+        {/* 实时视觉处理结果摘要 */}
+        <VisionRealtimeStatsBlock health={visionHealth} online={visionOnline} compact />
 
         {/* 底部简要信息卡 */}
         <div

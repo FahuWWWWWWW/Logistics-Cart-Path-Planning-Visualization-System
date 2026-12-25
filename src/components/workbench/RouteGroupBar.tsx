@@ -136,8 +136,8 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
       </div>
 
       {/* 第二行：新建自定义组 / 对比体检 / 同步基准 / 复制 / 改名 / 删除 */}
-      <div className="flex items-center justify-between gap-1 text-[10px]">
-        <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={onOpenCreateModal}
@@ -165,24 +165,22 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={onSyncLatestBaseline}
-            className="wb-btn text-[10px] !py-0.5 !px-1.5"
+            className="wb-btn !p-1"
             title="一键同步所有路线组至最新国赛基准（P2 0.150/180° + F 2.130 + 3工位精校，保留自定义障碍与绕障）"
           >
-            <RefreshCw className="w-2.5 h-2.5" />
-            <span>同步基准</span>
+            <RefreshCw className="w-3 h-3" />
           </button>
           <button
             type="button"
             onClick={onDuplicateGroup}
-            className="wb-btn text-[10px] !py-0.5 !px-2"
+            className="wb-btn !p-1"
             title="复制当前路线组为新方案"
           >
-            <Copy className="w-2.5 h-2.5" />
-            <span>复制</span>
+            <Copy className="w-3 h-3" />
           </button>
           <button
             type="button"
@@ -190,21 +188,20 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
               setDraftName(activeGroup.name);
               setRenaming(true);
             }}
-            className="wb-btn text-[10px] !py-0.5 !px-2"
+            className="wb-btn !p-1"
             title="重命名当前路线组"
           >
-            <Pencil className="w-2.5 h-2.5" />
-            <span>改名</span>
+            <Pencil className="w-3 h-3" />
           </button>
           <button
             type="button"
             disabled={groups.length <= 1}
             onClick={() => onDeleteGroup(activeGroup.id)}
-            className="wb-btn text-[10px] !py-0.5 !px-1.5"
+            className="wb-btn !p-1"
             style={{ color: groups.length > 1 ? 'var(--danger)' : undefined }}
             title={groups.length > 1 ? '删除当前路线组' : '至少保留 1 个路线组'}
           >
-            <Trash2 className="w-2.5 h-2.5" />
+            <Trash2 className="w-3 h-3" />
           </button>
         </div>
       </div>

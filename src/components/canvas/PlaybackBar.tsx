@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Activity, ChevronDown, ChevronUp, Pause, Play, RotateCcw } from 'lucide-react';
+import { Activity, ChevronDown, ChevronUp, GitCompareArrows, Pause, Play, RotateCcw } from 'lucide-react';
 import { BuiltSegmentTrajectory, RouteSegmentConfig, SegmentCollisionReport } from '../../types';
+import { DualCarSyncDelta } from '../../core/telemetryAnalysis';
 import { PlaybackPose, PlaybackScope, PlaybackSpeed } from '../../hooks/usePlayback';
 import TelemetryProfileChart from './TelemetryProfileChart';
 
@@ -20,6 +21,13 @@ interface PlaybackBarProps {
   onSeek: (t: number) => void;
   onScopeChange: (s: PlaybackScope) => void;
   onSpeedChange: (v: PlaybackSpeed) => void;
+  attitudeSlot?: React.ReactNode;
+  hasRecording?: boolean;
+  dualReplayEnabled?: boolean;
+  onToggleDualReplay?: () => void;
+  dualReplayOffsetS?: number;
+  onChangeDualReplayOffset?: (offsetS: number) => void;
+  dualSyncDelta?: DualCarSyncDelta | null;
 }
 
 export const PlaybackBar: React.FC<PlaybackBarProps> = ({
@@ -38,6 +46,13 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
   onSeek,
   onScopeChange,
   onSpeedChange,
+  attitudeSlot,
+  hasRecording = false,
+  dualReplayEnabled = false,
+  onToggleDualReplay,
+  dualReplayOffsetS = 0,
+  onChangeDualReplayOffset,
+  dualSyncDelta = null,
 }) => {
   const [showChart, setShowChart] = useState(true);
 
@@ -84,8 +99,8 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
         </button>
 
         {/* 时间轴拖动条 */}
-        <div className="flex items-center gap-2 flex-1 min-w-[140px]">
-          <span className="font-mono-num text-[11px] shrink-0 w-11 text-right font-semibold" style={{ color: 'var(--text-primary)' }}>
+        <div className="flex items-center gap-2 flex-1 min-w-[160px] overflow-hidden">
+          <span className="font-mono-num text-[11px] shrink-0 w-10 text-right font-semibold" style={{ color: 'var(--text-primary)' }}>
             {currentTimeS.toFixed(1)}s
           </span>
           <input
@@ -95,9 +110,9 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
             step={0.02}
             value={Math.min(currentTimeS, totalDurationS)}
             onChange={(e) => onSeek(parseFloat(e.target.value))}
-            className="wb-range flex-1"
+            className="wb-range flex-1 min-w-0 w-full"
           />
-          <span className="font-mono-num text-[11px] shrink-0 w-11" style={{ color: 'var(--text-muted)' }}>
+          <span className="font-mono-num text-[11px] shrink-0 w-10" style={{ color: 'var(--text-muted)' }}>
             {totalDurationS.toFixed(1)}s
           </span>
         </div>
@@ -131,6 +146,75 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
           ))}
         </div>
 
+        {/* 双车同轴回放开关（加载或录制 .telemetry.json 后自动出现） */}
+        {hasRecording && onToggleDualReplay && (
+          <div className="inline-flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleDualReplay}
+              className={`wb-btn !px-2 !py-1 text-[10px] shrink-0 ${dualReplayEnabled ? 'wb-btn-cyan' : ''}`}
+              title="开启仿真蓝车 vs 实车录包绿车同时间轴同步播放对比"
+            >
+              <GitCompareArrows className="w-3 h-3" />
+              <span>双车同轴</span>
+            </button>
+            {dualReplayEnabled && onChangeDualReplayOffset && (
+              <div
+                className="inline-flex items-center px-1 py-0.5 rounded-full border font-mono-num text-[10px] gap-0.5"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
+                title="时间轴起跑对齐偏移（用于补偿按发车键与录包起点的时间差）"
+              >
+                <button
+                  type="button"
+                  onClick={() => onChangeDualReplayOffset(Number((dualReplayOffsetS - 0.1).toFixed(1)))}
+                  className="px-1 rounded hover:bg-[var(--bg-hover)]"
+                >
+                  -
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeDualReplayOffset(0)}
+                  className="px-0.5"
+                  title="点击归零对齐偏移"
+                >
+                  {dualReplayOffsetS >= 0 ? '+' : ''}
+                  {dualReplayOffsetS.toFixed(1)}s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeDualReplayOffset(Number((dualReplayOffsetS + 0.1).toFixed(1)))}
+                  className="px-1 rounded hover:bg-[var(--bg-hover)]"
+                >
+                  +
+                </button>
+              </div>
+            )}
+            {dualReplayEnabled && dualSyncDelta && (
+              <span
+                className="px-2 py-0.5 rounded-full border font-mono-num text-[10px] font-semibold whitespace-nowrap"
+                style={{
+                  borderColor:
+                    dualSyncDelta.posErrMm > 35
+                      ? 'var(--danger)'
+                      : dualSyncDelta.posErrMm > 15
+                        ? 'var(--warning)'
+                        : 'var(--success)',
+                  color:
+                    dualSyncDelta.posErrMm > 35
+                      ? 'var(--danger)'
+                      : dualSyncDelta.posErrMm > 15
+                        ? 'var(--warning)'
+                        : 'var(--success)',
+                }}
+                title="同期仿真蓝车 vs 录包实车绿车的瞬时位置差与航向差"
+              >
+                Δ{dualSyncDelta.posErrMm.toFixed(0)}mm · {dualSyncDelta.yawErrDeg >= 0 ? '+' : ''}
+                {dualSyncDelta.yawErrDeg.toFixed(1)}°
+              </span>
+            )}
+          </div>
+        )}
+
         {/* 折叠/展开波形按钮 */}
         <button
           onClick={() => setShowChart((v) => !v)}
@@ -159,7 +243,9 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 text-[10px]">
+          {attitudeSlot}
+
+          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
             <span style={{ color: 'var(--text-muted)' }}>MECANUM RPM</span>
             {(['FL', 'FR', 'RL', 'RR'] as const).map((label, i) => {
               const rpm = pose.wheelRpm[i];
@@ -179,6 +265,12 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
               );
             })}
           </div>
+        </div>
+      )}
+
+      {!pose && attitudeSlot && (
+        <div className="pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+          {attitudeSlot}
         </div>
       )}
     </div>

@@ -6,6 +6,26 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { execSync, spawn } from 'node:child_process';
 import { SerialBridge } from './serialBridge.mjs';
+import { QrSerialBridge } from './qrBridge.mjs';
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > 16384) reject(new Error('请求体过大'));
+    });
+    req.on('end', () => {
+      if (!raw.trim()) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error('无效 JSON 请求体'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -108,20 +128,35 @@ function launchDesktopWindow(url, appMode) {
   trySpawn('xdg-open', [url]);
 }
 
-async function ensureBuiltIfNeeded() {
-  if (BRIDGE_ONLY) return;
-  const indexHtml = path.join(DIST_DIR, 'index.html');
+async function ensureBuiltIfNeeded(distDir, rootDir, bridgeOnly) {
+  if (bridgeOnly) return;
+  const indexHtml = path.join(distDir, 'index.html');
   if (fs.existsSync(indexHtml)) return;
   console.log('[GC-2027] 未检测到 dist/ 构建产物，正在自动执行 npm run build ...');
   const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  execSync(`${npmCmd} run build`, { cwd: ROOT_DIR, stdio: 'inherit' });
+  execSync(`${npmCmd} run build`, { cwd: rootDir, stdio: 'inherit' });
 }
 
-async function main() {
-  await ensureBuiltIfNeeded();
+/**
+ * 启动 GC-2027 全栈静态托管 + WebSocket 串口桥服务
+ * 既可供 CLI 直接运行，也可由 Electron 主进程零黑框内嵌调用
+ */
+export async function startWorkbenchServer(options = {}) {
+  const distDir = options.distDir || DIST_DIR;
+  const rootDir = options.rootDir || ROOT_DIR;
+  const host = options.host || HOST;
+  const initialPort = Number(options.port || INITIAL_PORT);
+  const bridgeOnly = Boolean(options.bridgeOnly);
+  const silent = Boolean(options.silent);
+  const autoBuild = options.autoBuild !== false;
+
+  if (autoBuild) {
+    await ensureBuiltIfNeeded(distDir, rootDir, bridgeOnly);
+  }
 
   const bridge = new SerialBridge();
-  const driver = await bridge.init();
+  const qrBridge = new QrSerialBridge();
+  const [driver] = await Promise.all([bridge.init(), qrBridge.init()]);
 
   const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url || '/', 'http://localhost');
@@ -162,7 +197,59 @@ async function main() {
       return;
     }
 
-    if (BRIDGE_ONLY) {
+    // 独立二维码模块纯 ASCII 第二串口 API
+    if (pathname === '/api/qr/status') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: true, ...qrBridge.getStatus() }));
+      return;
+    }
+
+    if (pathname === '/api/qr/open' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const portPath = String(body.path || '').trim();
+        if (!portPath) throw new Error('请指定二维码串口号');
+        if (bridge.isOpen && bridge.currentPortPath === portPath) {
+          throw new Error(`串口 ${portPath} 已被 STM32H7 底盘占用，请选择二维码模块独立串口`);
+        }
+        const st = await qrBridge.openPort(portPath, {
+          baudRate: Number(body.baudRate) || 9600,
+          dataBits: body.dataBits,
+          stopBits: body.stopBits,
+          parity: body.parity,
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, ...st }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+      }
+      return;
+    }
+
+    if (pathname === '/api/qr/close' && req.method === 'POST') {
+      await qrBridge.closePort('客户端请求断开');
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, ...qrBridge.getStatus() }));
+      return;
+    }
+
+    if (pathname === '/api/qr/push' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const rawCode = String(body.code ?? body.raw ?? '').trim();
+        if (!rawCode) throw new Error('缺少 code 字段');
+        const scan = qrBridge.pushExternalCode(rawCode, 'http');
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, scan }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+      }
+      return;
+    }
+
+    if (bridgeOnly) {
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('GC-2027 Serial Bridge Running (/ws/serial, /api/serial/ports)');
       return;
@@ -170,9 +257,9 @@ async function main() {
 
     // 静态资源服务 + SPA fallback
     const safeRel = path.normalize(pathname === '/' ? '/index.html' : pathname).replace(/^(\.\.[/\\])+/, '');
-    let targetFile = path.join(DIST_DIR, safeRel);
+    let targetFile = path.join(distDir, safeRel);
     if (!fs.existsSync(targetFile) || fs.statSync(targetFile).isDirectory()) {
-      targetFile = path.join(DIST_DIR, 'index.html');
+      targetFile = path.join(distDir, 'index.html');
     }
 
     const ext = path.extname(targetFile).toLowerCase();
@@ -194,56 +281,90 @@ async function main() {
   });
 
   bridge.attachToServer(server, '/ws/serial');
+  qrBridge.attachToServer(server, '/ws/qr');
 
-  const listenOn = (port) => {
-    server.once('error', (err) => {
-      if (err.code === 'EADDRINUSE' && port < INITIAL_PORT + 20) {
-        listenOn(port + 1);
-      } else {
-        console.error('[GC-2027] 服务启动失败:', err);
-        process.exit(1);
-      }
-    });
+  const boundPort = await new Promise((resolve, reject) => {
+    const tryListen = (port) => {
+      const onErr = (err) => {
+        if (err.code === 'EADDRINUSE' && port < initialPort + 20) {
+          tryListen(port + 1);
+        } else {
+          reject(err);
+        }
+      };
+      server.once('error', onErr);
+      server.listen(port, host, () => {
+        server.off('error', onErr);
+        resolve(port);
+      });
+    };
+    tryListen(initialPort);
+  });
 
-    server.listen(port, HOST, async () => {
-      const localUrl = `http://localhost:${port}`;
-      const lanUrls = getLanUrls(port);
-      const ports = await bridge.listPorts().catch(() => []);
+  const localUrl = `http://localhost:${boundPort}`;
+  const lanUrls = getLanUrls(boundPort);
 
-      console.log('');
-      console.log('┌──────────────────────────────────────────────────────────┐');
-      console.log('│  GC-2027 自主物流底盘工作台 · 现代服务与串口桥已就绪      │');
-      console.log('└──────────────────────────────────────────────────────────┘');
-      console.log(`  ▸ 模式      : ${BRIDGE_ONLY ? '纯串口桥接 (--bridge-only)' : '全栈工作台 (PWA + WS 串口桥)'}`);
-      console.log(`  ▸ 本机访问  : ${localUrl}`);
-      if (lanUrls.length > 0) {
-        lanUrls.forEach((u, idx) => {
-          console.log(`  ▸ ${idx === 0 ? '局域网远程' : '          '}: ${u}  (自动启用远程 WS 串口桥)`);
-        });
-      }
-      console.log(`  ▸ 串口桥驱动: ${driver}  (当前检测到 ${ports.length} 个串口)`);
-      console.log(`  ▸ WebSocket : ws://localhost:${port}/ws/serial`);
-      console.log('  ▸ 按 Ctrl+C 安全停止服务');
-      console.log('');
+  if (!silent) {
+    const ports = await bridge.listPorts().catch(() => []);
+    console.log('');
+    console.log('┌──────────────────────────────────────────────────────────┐');
+    console.log('│  GC-2027 自主物流底盘工作台 · 现代服务与串口桥已就绪      │');
+    console.log('└──────────────────────────────────────────────────────────┘');
+    console.log(`  ▸ 模式      : ${bridgeOnly ? '纯串口桥接 (--bridge-only)' : '全栈工作台 (PWA + WS 串口桥)'}`);
+    console.log(`  ▸ 本机访问  : ${localUrl}`);
+    if (lanUrls.length > 0) {
+      lanUrls.forEach((u, idx) => {
+        console.log(`  ▸ ${idx === 0 ? '局域网远程' : '          '}: ${u}  (自动启用远程 WS 串口桥)`);
+      });
+    }
+    console.log(`  ▸ 串口桥驱动: ${driver}  (当前检测到 ${ports.length} 个串口)`);
+    console.log(`  ▸ WebSocket : ws://localhost:${boundPort}/ws/serial`);
+    console.log('  ▸ 按 Ctrl+C 安全停止服务');
+    console.log('');
+  }
 
-      if (!BRIDGE_ONLY && (LAUNCH_APP || LAUNCH_BROWSER)) {
-        setTimeout(() => launchDesktopWindow(localUrl, LAUNCH_APP), 350);
-      }
+  const close = async () => {
+    await Promise.all([
+      bridge.closePort('服务正在关闭').catch(() => {}),
+      qrBridge.closePort('服务正在关闭').catch(() => {}),
+    ]);
+    await new Promise((resolve) => {
+      server.close(() => resolve());
+      setTimeout(resolve, 600);
     });
   };
 
-  listenOn(INITIAL_PORT);
+  return { port: boundPort, localUrl, lanUrls, driver, server, bridge, qrBridge, close };
+}
+
+async function main() {
+  const ctx = await startWorkbenchServer({
+    distDir: DIST_DIR,
+    rootDir: ROOT_DIR,
+    host: HOST,
+    port: INITIAL_PORT,
+    bridgeOnly: BRIDGE_ONLY,
+    silent: false,
+  });
+
+  if (!BRIDGE_ONLY && (LAUNCH_APP || LAUNCH_BROWSER)) {
+    setTimeout(() => launchDesktopWindow(ctx.localUrl, LAUNCH_APP), 350);
+  }
 
   const shutdown = async () => {
-    await bridge.closePort('服务正在关闭').catch(() => {});
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 600);
+    await ctx.close();
+    process.exit(0);
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }
 
-main().catch((err) => {
-  console.error('[GC-2027] 启动异常:', err);
-  process.exit(1);
-});
+const isDirectCliRun =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isDirectCliRun) {
+  main().catch((err) => {
+    console.error('[GC-2027] 启动异常:', err);
+    process.exit(1);
+  });
+}

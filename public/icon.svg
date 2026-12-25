@@ -1,14 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#141821" />
-      <stop offset="100%" stop-color="#08090c" />
+    <linearGradient id="bg4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#171a22"/>
+      <stop offset="100%" stop-color="#07090d"/>
     </linearGradient>
+    <linearGradient id="dieTop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#94a3b8"/>
+    </linearGradient>
+    <linearGradient id="dieBot" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#cbd5e1"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+    <linearGradient id="bdr4" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.04"/>
+    </linearGradient>
+    <mask id="aeroSlot">
+      <rect x="0" y="0" width="512" height="512" fill="white"/>
+      <path d="M 90 398 C 166 286, 260 198, 422 122 L 422 162 C 282 228, 198 308, 142 398 Z" fill="black"/>
+    </mask>
   </defs>
-  <rect width="128" height="128" rx="28" fill="url(#bg)" />
-  <rect x="6" y="6" width="116" height="116" rx="22" fill="none" stroke="#ffd01f" stroke-opacity="0.35" stroke-width="2" />
-  <path d="M 22 36 L 22 22 L 36 22 M 106 36 L 106 22 L 92 22 M 22 92 L 22 106 L 36 106 M 106 92 L 106 106 L 92 106" fill="none" stroke="#ffd01f" stroke-width="3" stroke-linecap="round" />
-  <path d="M 34 86 L 34 42 L 64 42 Q 92 42 92 64 Q 92 86 64 86" fill="none" stroke="#22d3ee" stroke-width="6" stroke-linecap="round" />
-  <circle cx="64" cy="64" r="14" fill="none" stroke="#ffd01f" stroke-width="3" stroke-dasharray="5 4" />
-  <polygon points="64,53 70,71 64,67 58,71" fill="#ffd01f" />
+
+  <rect x="20" y="20" width="472" height="472" rx="108" fill="url(#bg4)"/>
+  <rect x="22" y="22" width="468" height="468" rx="106" fill="none" stroke="url(#bdr4)" stroke-width="3.5"/>
+
+  <g mask="url(#aeroSlot)">
+    <polygon points="168,120 356,120 392,156 392,344 344,392 156,392 120,356 120,168" fill="url(#dieBot)"/>
+    <polygon points="168,120 356,120 392,156 120,356 120,168" fill="url(#dieTop)"/>
+    <line x1="146" y1="196" x2="226" y2="120" stroke="#0b0d12" stroke-width="10"/>
+    <line x1="286" y1="392" x2="392" y2="290" stroke="#0b0d12" stroke-width="10"/>
+  </g>
+
+  <path d="M 122 394 C 188 292, 276 210, 416 142 C 284 218, 200 302, 138 394 Z" fill="#ffd01f"/>
 </svg>

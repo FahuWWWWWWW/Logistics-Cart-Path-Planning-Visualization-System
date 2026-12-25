@@ -1,0 +1,37 @@
+appId: com.gc2027.logistics.groundstation
+productName: GC2027-Workbench
+copyright: Copyright © 2026-2027 GC-2027 Logistics Team
+directories:
+  output: release
+  buildResources: build-assets
+files:
+  - dist/**/*
+  - server/**/*
+  - electron/**/*
+  - build-assets/icon.png
+  - package.json
+asar: true
+asarUnpack:
+  - "**/node_modules/serialport/**/*"
+  - "**/node_modules/@serialport/**/*"
+npmRebuild: false
+win:
+  icon: build-assets/icon.ico
+  artifactName: "${productName}-${version}-win-${arch}.${ext}"
+  target:
+    - target: dir
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+portable:
+  artifactName: "${productName}-${version}-win-${arch}-portable.exe"
+linux:
+  icon: build-assets/icon.png
+  category: Development
+  synopsis: 2027 工创赛自主物流底盘地面站
+  artifactName: "${productName}-${version}-linux-${arch}.${ext}"
+  target:
+    - target: AppImage
+    - target: tar.gz

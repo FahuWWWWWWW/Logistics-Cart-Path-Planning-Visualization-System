@@ -16,14 +16,14 @@ import {
 import { CAR_HALF_M, FIELD_SIZE_M, TOPO_EDGES } from '../../core/constants';
 import { canvasToWorld, clamp, dist2d, worldToCanvas, worldToGrid } from '../../core/coords';
 import { PlaybackPose } from '../../hooks/usePlayback';
-import { TelemetryAnalysisReport } from '../../core/telemetryAnalysis';
+import { RecordedCarPose, TelemetryAnalysisReport } from '../../core/telemetryAnalysis';
 import { renderFieldCanvas } from './fieldRenderer';
 import { LeftToolDock, TopHudPill } from './CanvasToolbar';
-import { AttitudeCompassHud } from './HudOverlays';
 
 interface FieldCanvasProps {
   theme: 'light' | 'dark';
   monitorMode: boolean;
+  compactMonitor?: boolean;
   perfLite: boolean;
   onTogglePerfLite: () => void;
   toolMode: CanvasToolMode;
@@ -48,6 +48,7 @@ interface FieldCanvasProps {
   layers: CanvasLayerVisibility;
   onToggleLayer: <K extends keyof CanvasLayerVisibility>(key: K, value: CanvasLayerVisibility[K]) => void;
   playbackPose: PlaybackPose | null;
+  recordedPose?: RecordedCarPose | null;
   telemetry: TelemetryState;
   telemetryTrail: WorldPoint[];
   telemetryAnalysis?: TelemetryAnalysisReport | null;
@@ -84,6 +85,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
   const {
     theme,
     monitorMode,
+    compactMonitor = false,
     perfLite,
     onTogglePerfLite,
     toolMode,
@@ -108,6 +110,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     layers,
     onToggleLayer,
     playbackPose,
+    recordedPose = null,
     telemetry,
     telemetryTrail,
     telemetryAnalysis,
@@ -141,18 +144,22 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     if (!el) return;
     const update = () => {
       const rect = el.getBoundingClientRect();
-      const padH = monitorMode ? 32 : 102;
-      const padW = monitorMode ? 32 : 96;
+      const padH = monitorMode ? (compactMonitor ? 14 : 28) : 134;
+      const padW = monitorMode ? (compactMonitor ? 14 : 28) : 164;
       const maxCap = monitorMode ? 760 : 960;
-      const side = Math.max(240, Math.min(maxCap, Math.floor(Math.min(rect.width - padW, rect.height - padH))));
+      const side = Math.max(200, Math.min(maxCap, Math.floor(Math.min(rect.width - padW, rect.height - padH))));
       setSize(side);
       setDpr(Math.min(window.devicePixelRatio || 1, perfLite ? 1.5 : 2));
     };
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [monitorMode, perfLite]);
+    window.addEventListener('resize', update);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, [monitorMode, compactMonitor, perfLite]);
 
   // 轻量轨迹流动光粒相位（低占用 ~25fps，省电模式自动关闭）
   useEffect(() => {
@@ -200,6 +207,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
       collisionReports,
       layers,
       playbackPose: monitorMode ? null : playbackPose,
+      recordedPose: monitorMode ? null : recordedPose,
       telemetry,
       telemetryTrail,
       telemetryAnalysis,
@@ -225,6 +233,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     collisionReports,
     layers,
     playbackPose,
+    recordedPose,
     telemetry,
     telemetryTrail,
     telemetryAnalysis,
@@ -489,6 +498,45 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
             onContextMenu={handleContextMenu}
           />
         </div>
+
+        {/* 地图正下方状态行：常驻操作提示 / 鼠标悬停时切换为世界坐标（完全在地图方块之外，绝不压住启停区） */}
+        {!monitorMode && (
+          <div
+            className="hud-pill pointer-events-none mt-1.5 px-3 py-1 text-[11px] font-mono-num flex items-center gap-2.5 whitespace-nowrap overflow-hidden"
+            style={{ color: 'var(--text-secondary)', maxWidth: size }}
+          >
+            {cursorWorld && cursorGrid ? (
+              <>
+                <span>
+                  X <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.x.toFixed(3)}m</strong>
+                </span>
+                <span>
+                  Y <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.y.toFixed(3)}m</strong>
+                </span>
+                <span style={{ color: 'var(--text-muted)' }}>
+                  ({cursorGrid.x},{cursorGrid.y})
+                </span>
+                {hoveredEdgeId && (
+                  <span className="font-bold" style={{ color: 'var(--accent-text)' }}>
+                    {hoveredEdgeId}
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+                {toolMode === 'select'
+                  ? '拖拐点 (Shift吸附 50mm) · 双击插点 · 右键删点'
+                  : toolMode === 'topoToggle'
+                    ? '点击 A~I 走廊切换通畅 / 封锁'
+                    : toolMode === 'obstacle'
+                      ? '点击场地放 φ50mm 障碍 · 右键擦除'
+                      : toolMode === 'erase'
+                        ? '点击擦除动态障碍'
+                        : '点击发送米制 SET_TARGET'}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 舞台右上角 Ghost 叠画参照胶囊（避开顶部工具栏，窄屏不重叠） */}
@@ -521,54 +569,29 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
         </div>
       )}
 
-      {/* 舞台左下角物理世界坐标胶囊（监控模式下仅悬停地图时按需浮现，避免平时压住画布底边） */}
-      {(!monitorMode || (cursorWorld && cursorGrid)) && (
+      {/* 监控模式专用：仅鼠标悬停地图时按需浮现的世界坐标胶囊（普通模式已并入地图下方状态行） */}
+      {monitorMode && cursorWorld && cursorGrid && (
         <div
           className="hud-pill pointer-events-none absolute bottom-3 left-3 z-20 px-3 py-1 text-[11px] font-mono-num flex items-center gap-2.5"
           style={{ color: 'var(--text-secondary)' }}
         >
-          {cursorWorld && cursorGrid ? (
-            <>
-              <span>
-                X <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.x.toFixed(3)}m</strong>
-              </span>
-              <span>
-                Y <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.y.toFixed(3)}m</strong>
-              </span>
-              <span style={{ color: 'var(--text-muted)' }}>
-                ({cursorGrid.x},{cursorGrid.y})
-              </span>
-              {hoveredEdgeId && (
-                <span className="font-bold" style={{ color: 'var(--accent-text)' }}>
-                  {hoveredEdgeId}
-                </span>
-              )}
-            </>
-          ) : (
-            <span style={{ color: 'var(--text-muted)' }}>
-              {toolMode === 'select'
-                ? '拖拐点 (Shift吸附50mm) · 双击插点 · 右键删点'
-                : toolMode === 'topoToggle'
-                  ? '点击 A~I 走廊切换通畅 / 封锁'
-                  : toolMode === 'obstacle'
-                    ? '点击场地放 φ50mm 障碍 · 右键擦除'
-                    : toolMode === 'erase'
-                      ? '点击擦除动态障碍'
-                      : '点击发送米制 SET_TARGET'}
+          <span>
+            X <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.x.toFixed(3)}m</strong>
+          </span>
+          <span>
+            Y <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.y.toFixed(3)}m</strong>
+          </span>
+          <span style={{ color: 'var(--text-muted)' }}>
+            ({cursorGrid.x},{cursorGrid.y})
+          </span>
+          {hoveredEdgeId && (
+            <span className="font-bold" style={{ color: 'var(--accent-text)' }}>
+              {hoveredEdgeId}
             </span>
           )}
         </div>
       )}
 
-      {/* 舞台右下角迷你航空姿态罗盘 HUD（仅普通规划态悬浮；监控态已融合进右侧仪表板防遮挡） */}
-      {!monitorMode && (
-        <AttitudeCompassHud
-          playbackPose={playbackPose}
-          telemetry={telemetry}
-          isSerialConnected={isSerialConnected}
-          monitorMode={false}
-        />
-      )}
     </div>
   );
 };

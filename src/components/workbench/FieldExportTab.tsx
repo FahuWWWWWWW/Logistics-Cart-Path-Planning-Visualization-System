@@ -1,8 +1,21 @@
-import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Cpu,
+  FolderOpen,
+  Hammer,
+  Save,
+  SlidersHorizontal,
+  Square,
+  Zap,
+} from 'lucide-react';
 import {
   DynamicObstacle,
+  FirmwareDirInfo,
+  FirmwareTaskKind,
   HeaderExportMode,
+  isElectronDesktop,
   ParkingId,
   PlannerEngine,
   RouteGroup,
@@ -59,6 +72,13 @@ interface FieldExportTabProps {
   onExportAllGroupsJson: () => void;
   onImportJsonClick: () => void;
   onResetAll: () => void;
+  // Electron 桌面端原生固件直写与一键编译烧录
+  firmwareDirInfo?: FirmwareDirInfo | null;
+  firmwareTaskRunning?: boolean;
+  onSelectFirmwareDir?: () => void;
+  onDirectWriteHeader?: (content: string) => void;
+  onRunFirmwareTask?: (kind: FirmwareTaskKind, customCommand?: string) => void;
+  onCancelFirmwareTask?: () => void;
 }
 
 const FieldExportTab: React.FC<FieldExportTabProps> = ({
@@ -96,8 +116,22 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
   onExportAllGroupsJson,
   onImportJsonClick,
   onResetAll,
+  firmwareDirInfo,
+  firmwareTaskRunning = false,
+  onSelectFirmwareDir,
+  onDirectWriteHeader,
+  onRunFirmwareTask,
+  onCancelFirmwareTask,
 }) => {
   const [showOffsetPanel, setShowOffsetPanel] = useState(false);
+  const [customFlashCmd, setCustomFlashCmd] = useState('');
+  const isDesktop = isElectronDesktop();
+
+  useEffect(() => {
+    if (firmwareDirInfo?.defaultFlashCmd && !customFlashCmd) {
+      setCustomFlashCmd(firmwareDirInfo.defaultFlashCmd);
+    }
+  }, [firmwareDirInfo?.defaultFlashCmd]);
 
   const activeOffsetCount = useMemo(
     () =>
@@ -560,6 +594,111 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
           </button>
         </div>
       </div>
+
+      {/* 4. Electron 桌面端原生固件联动：直写 .h + CMake 一键编译 + OpenOCD 一键烧录 */}
+      {isDesktop && (
+        <div className="wb-card hud-corners p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="ef-tag">IDE</span>
+              <Cpu className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
+              <span className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                桌面端固件直写 &amp; 编译烧录
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onSelectFirmwareDir}
+              className="wb-btn text-[10px] !py-0.5 !px-2 shrink-0"
+              title="绑定 STM32H7 固件工程根目录（含 Task/Chassis_Motion）"
+            >
+              <FolderOpen className="w-3 h-3" />
+              <span>{firmwareDirInfo?.valid ? '更换目录' : '绑定固件目录'}</span>
+            </button>
+          </div>
+
+          <div
+            className="px-2.5 py-1.5 rounded-lg border text-[10px] font-mono-num space-y-1"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          >
+            <div className="truncate" style={{ color: firmwareDirInfo?.valid ? 'var(--text-primary)' : 'var(--warning)' }} title={firmwareDirInfo?.dirPath || '未绑定'}>
+              {firmwareDirInfo?.valid
+                ? firmwareDirInfo.dirPath
+                : '未绑定固件目录（请选择含 Task/Chassis_Motion 的工程目录）'}
+            </div>
+            {firmwareDirInfo?.valid && (
+              <div className="flex items-center gap-2 flex-wrap text-[9px]" style={{ color: 'var(--text-muted)' }}>
+                <span style={{ color: 'var(--success)' }}>✓ Chassis_Motion</span>
+                <span style={{ color: firmwareDirInfo.hasCMakePresets ? 'var(--success)' : 'var(--warning)' }}>
+                  {firmwareDirInfo.hasCMakePresets ? '✓ CMakePresets' : '○ 无 CMakePresets'}
+                </span>
+                <span style={{ color: firmwareDirInfo.hasOpenOcdCfg ? 'var(--success)' : 'var(--text-muted)' }}>
+                  {firmwareDirInfo.hasOpenOcdCfg ? '✓ daplink_atk_h7.cfg' : '○ 默认 cmsis-dap'}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={!firmwareDirInfo?.valid || firmwareTaskRunning}
+              onClick={() => onDirectWriteHeader?.(headerPreview)}
+              className="wb-btn wb-btn-primary col-span-2 text-[11px]"
+              title="直接原子覆写固件工程 Task/Chassis_Motion/chassis_preset_route.h（无需下载复制）"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>直写固件 chassis_preset_route.h</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!firmwareDirInfo?.valid || !firmwareDirInfo.hasCMakePresets || firmwareTaskRunning}
+              onClick={() => onRunFirmwareTask?.('build_debug')}
+              className="wb-btn text-[11px]"
+              title="在固件目录执行 cmake --build --preset Debug（日志实时滚入底部抽屉）"
+            >
+              <Hammer className="w-3.5 h-3.5" />
+              <span>编译 Debug</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!firmwareDirInfo?.valid || firmwareTaskRunning}
+              onClick={() => onRunFirmwareTask?.('flash_openocd', customFlashCmd)}
+              className="wb-btn wb-btn-cyan text-[11px]"
+              title="使用 OpenOCD 烧录固件并复位运行（下方可自定义命令）"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>OpenOCD 烧录</span>
+            </button>
+          </div>
+
+          {firmwareTaskRunning && (
+            <button
+              type="button"
+              onClick={onCancelFirmwareTask}
+              className="wb-btn wb-btn-danger w-full text-[11px]"
+            >
+              <Square className="w-3 h-3" />
+              <span>中止当前编译 / 烧录任务</span>
+            </button>
+          )}
+
+          <div>
+            <label className="text-[10px] block mb-0.5" style={{ color: 'var(--text-muted)' }}>
+              OpenOCD 烧录命令（可自定义）
+            </label>
+            <input
+              type="text"
+              value={customFlashCmd}
+              onChange={(e) => setCustomFlashCmd(e.target.value)}
+              placeholder='openocd -f openocd/daplink_atk_h7.cfg -c "program build/Debug/gcLogisticCar_h7.elf verify reset exit"'
+              className="wb-input font-mono-num text-[10px]"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

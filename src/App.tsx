@@ -1,5 +1,16 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { CanvasLayerVisibility, CanvasToolMode, HeaderExportMode, RouteSegmentConfig, TopoEdgeId, WorkbenchRole } from './types';
+import {
+  CanvasLayerVisibility,
+  CanvasToolMode,
+  DesktopAppMeta,
+  FirmwareDirInfo,
+  FirmwareTaskKind,
+  HeaderExportMode,
+  isElectronDesktop,
+  RouteSegmentConfig,
+  TopoEdgeId,
+  WorkbenchRole,
+} from './types';
 import { getStartYawDeg, SPEED_PRESETS } from './core/constants';
 import {
   buildProjectJson,
@@ -11,21 +22,26 @@ import {
 } from './core/exporter';
 import {
   analyzeTelemetryRecording,
+  computeDualCarSyncDelta,
   generateTelemetryMarkdownReport,
+  sampleRecordingAtTime,
 } from './core/telemetryAnalysis';
 import { computeGroupFingerprint, evaluateRouteGroup } from './core/routeAnalytics';
 import { getDefaultVisionBaseUrl } from './core/visionClient';
 import { parseTaskCode } from './utils/taskCode';
 import { useTheme } from './hooks/useTheme';
+import { useUiScale } from './hooks/useUiScale';
 import { useRoutePlanner } from './hooks/useRoutePlanner';
 import { usePlayback } from './hooks/usePlayback';
 import { useTaskCodeState } from './hooks/useTaskCodeState';
 import { useRaceStats } from './hooks/useRaceStats';
 import { useSerialSession } from './hooks/useSerialSession';
+import { useQrScannerSession } from './hooks/useQrScannerSession';
 import TopBar from './components/layout/TopBar';
 import BottomLogDrawer from './components/layout/BottomLogDrawer';
 import FieldCanvas from './components/canvas/FieldCanvas';
-import { MonitorSidePanel, MonitorTopBar, VisionMonitorDock } from './components/canvas/HudOverlays';
+import { AttitudeCompactChip, MonitorSidePanel, MonitorTopBar, VisionMonitorDock } from './components/canvas/HudOverlays';
+import { PiMapFooterStrip, PiTaskCodeBanner, PiVisionLivePane, useVisionHealthPoll } from './components/canvas/PiCockpitView';
 import PlaybackBar from './components/canvas/PlaybackBar';
 import RightWorkbench, { WorkbenchTab } from './components/workbench/RightWorkbench';
 import RouteGroupBar from './components/workbench/RouteGroupBar';
@@ -38,6 +54,7 @@ import ProtocolModal from './components/modals/ProtocolModal';
 import CollisionConfirmModal from './components/modals/CollisionConfirmModal';
 import CreateRouteGroupModal from './components/modals/CreateRouteGroupModal';
 import PreflightCompareModal, { GroupSyncRecord } from './components/modals/PreflightCompareModal';
+import BlackboxCalibrationModal from './components/modals/BlackboxCalibrationModal';
 import CommandPalette, { CommandItem } from './components/modals/CommandPalette';
 import VideoPanel from './components/VideoPanel';
 import './index.css';
@@ -51,6 +68,7 @@ interface ToastItem {
 const PERF_LITE_KEY = 'gc2027_perf_lite_v1';
 const WORKBENCH_ROLE_KEY = 'gc2027_workbench_role_v1';
 const SYNC_RECORDS_KEY = 'gc2027_sync_records_v1';
+const FIRMWARE_DIR_KEY = 'gc2027_firmware_dir_v1';
 
 function loadSyncRecords(): Record<string, GroupSyncRecord> {
   try {
@@ -90,6 +108,10 @@ const App: React.FC = () => {
     }, 3400);
   }, []);
 
+  const uiScale = useUiScale(
+    useCallback((pct: number) => pushToast(`界面缩放已调整为 ${pct}%`, 'info'), [pushToast])
+  );
+
   const planner = useRoutePlanner();
   const playback = usePlayback(planner.segments, planner.trajectories, planner.selectedSegmentIndex);
 
@@ -126,14 +148,95 @@ const App: React.FC = () => {
   const [showTaskScore, setShowTaskScore] = useState(false);
   const [showProtocol, setShowProtocol] = useState(false);
   const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
+  const [showBlackboxCalibModal, setShowBlackboxCalibModal] = useState(false);
+  const [dualReplayEnabled, setDualReplayEnabled] = useState(false);
+  const [dualReplayOffsetS, setDualReplayOffsetS] = useState(0);
+  const pendingFlashAfterCalibRef = useRef(false);
   const [preflightModalTab, setPreflightModalTab] = useState<'compare' | 'preflight' | null>(null);
   const [ghostGroupId, setGhostGroupId] = useState<string | null>(null);
   const [syncRecords, setSyncRecords] = useState<Record<string, GroupSyncRecord>>(loadSyncRecords);
   const [showVideo, setShowVideo] = useState(false);
   const [showMonitorVisionPip, setShowMonitorVisionPip] = useState(false);
   const [visionUrl, setVisionUrl] = useState<string>(() => getDefaultVisionBaseUrl());
+  const visionPoll = useVisionHealthPoll(visionUrl, monitorMode, 500);
+
+  // 独立二维码模块纯 ASCII 第二串口（默认 9600，PC 与 Pi 端侧同步刷新）
+  const qrScanner = useQrScannerSession({
+    bridgeUrl: serial.bridgeUrl,
+    onTaskCodeScanned: (code) => {
+      handleTaskCodeChange(code);
+      pushToast(`二维码串口识别任务码: ${code}`, 'success');
+    },
+    onForwardToH7: (code) => {
+      if (serial.isConnected) {
+        serial.sendRawLine(
+          JSON.stringify({ ver: '1.0', type: 'TASK_CODE', seq: 0, ts: Date.now(), data: { code } })
+        );
+      }
+    },
+    onToast: pushToast,
+  });
+
+  // 若暂无录包自动关闭双车同轴回放
+  useEffect(() => {
+    if (!serial.activeRecording && dualReplayEnabled) {
+      setDualReplayEnabled(false);
+    }
+  }, [serial.activeRecording, dualReplayEnabled]);
+
+  // 仿真/实车双车同轴插值位姿与瞬时同步误差
+  const recordedReplayPose = useMemo(() => {
+    if (!dualReplayEnabled || !serial.activeRecording) return null;
+    return sampleRecordingAtTime(serial.activeRecording, playback.currentTimeS, dualReplayOffsetS);
+  }, [dualReplayEnabled, serial.activeRecording, playback.currentTimeS, dualReplayOffsetS]);
+
+  const dualSyncDelta = useMemo(() => {
+    if (!dualReplayEnabled || !recordedReplayPose || !playback.pose) return null;
+    return computeDualCarSyncDelta(playback.pose, recordedReplayPose);
+  }, [dualReplayEnabled, recordedReplayPose, playback.pose]);
+
+  // 黑匣子工位补偿勾选「写入并固化 Flash」后，待路线段按新偏移重算完毕再下发 Flash
+  useEffect(() => {
+    if (!pendingFlashAfterCalibRef.current) return;
+    pendingFlashAfterCalibRef.current = false;
+    if (!serial.isConnected) return;
+    const startPt = planner.stations[planner.startParking];
+    serial
+      .saveRouteToFlash({
+        name: planner.activeGroup.name,
+        parking: planner.startParking === 'parking1' ? 1 : 2,
+        startX: startPt.x,
+        startY: startPt.y,
+        startYawRad: (getStartYawDeg(planner.startParking) * Math.PI) / 180,
+        segments: planner.segments,
+      })
+      .then((ok) => {
+        if (ok) {
+          const fp = computeGroupFingerprint(planner.activeGroup);
+          setSyncRecords((prev) => {
+            const next = {
+              ...prev,
+              [planner.activeGroupId]: {
+                ...prev[planner.activeGroupId],
+                flashFingerprint: fp,
+                flashAt: new Date().toISOString(),
+              },
+            };
+            try {
+              localStorage.setItem(SYNC_RECORDS_KEY, JSON.stringify(next));
+            } catch {
+              // ignore
+            }
+            return next;
+          });
+        }
+      });
+  }, [planner.stationOffsets, planner.segments, planner.stations, planner.startParking, planner.activeGroup, planner.activeGroupId, serial]);
   const [perfLite, setPerfLite] = useState<boolean>(() => localStorage.getItem(PERF_LITE_KEY) === '1');
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
+  const [desktopMeta, setDesktopMeta] = useState<DesktopAppMeta | null>(null);
+  const [firmwareDirInfo, setFirmwareDirInfo] = useState<FirmwareDirInfo | null>(null);
+  const [firmwareTaskRunning, setFirmwareTaskRunning] = useState(false);
 
   const [layers, setLayers] = useState<CanvasLayerVisibility>({
     showTopology: true,
@@ -189,6 +292,35 @@ const App: React.FC = () => {
     document.documentElement.classList.toggle('perf-lite', perfLite);
     localStorage.setItem(PERF_LITE_KEY, perfLite ? '1' : '0');
   }, [perfLite]);
+
+  // Electron 桌面端初始化：读取内嵌服务元数据、自动探测固件目录并订阅实时构建/烧录日志
+  useEffect(() => {
+    if (!isElectronDesktop() || !window.gcDesktop) return;
+    let alive = true;
+    window.gcDesktop
+      .getMeta()
+      .then(async (meta) => {
+        if (!alive) return;
+        setDesktopMeta(meta);
+        const savedDir = localStorage.getItem(FIRMWARE_DIR_KEY) || meta.defaultFirmwareDir;
+        if (savedDir && window.gcDesktop) {
+          const info = await window.gcDesktop.inspectFirmwareDir(savedDir);
+          if (alive && info.valid) {
+            setFirmwareDirInfo(info);
+            localStorage.setItem(FIRMWARE_DIR_KEY, info.dirPath);
+          }
+        }
+      })
+      .catch(() => {});
+
+    const unsubLog = window.gcDesktop.onFirmwareLog((entry) => {
+      serial.appendSystemLog(entry.line, entry.line, entry.level === 'ERR' ? 'FW_ERR' : 'FW');
+    });
+    return () => {
+      alive = false;
+      unsubLog();
+    };
+  }, [serial.appendSystemLog]);
 
   // 捕获浏览器 PWA 安装事件
   useEffect(() => {
@@ -315,6 +447,88 @@ const App: React.FC = () => {
       doDownloadHeader
     );
   }, [guardCollisionRisk, headerExportMode, doDownloadHeader]);
+
+  const handleSelectFirmwareDir = useCallback(async () => {
+    if (!window.gcDesktop) return;
+    const res = await window.gcDesktop.selectFirmwareDir(firmwareDirInfo?.dirPath);
+    if (res.canceled || !res.info) return;
+    setFirmwareDirInfo(res.info);
+    if (res.info.valid) {
+      localStorage.setItem(FIRMWARE_DIR_KEY, res.info.dirPath);
+      pushToast(`已绑定固件工程：${res.info.dirPath}`, 'success');
+    } else {
+      pushToast('所选目录缺少 Task/Chassis_Motion，请确认是否为 STM32H7 固件根目录', 'warning');
+    }
+  }, [firmwareDirInfo?.dirPath, pushToast]);
+
+  const handleDirectWriteHeader = useCallback(
+    (content: string) => {
+      if (!window.gcDesktop || !firmwareDirInfo?.valid) {
+        pushToast('请先绑定有效的本地固件工程目录', 'warning');
+        return;
+      }
+      guardCollisionRisk('直写固件 Task/Chassis_Motion/chassis_preset_route.h', async () => {
+        const res = await window.gcDesktop!.writeFirmwareHeader(firmwareDirInfo.dirPath, content);
+        if (res.ok) {
+          const syncedEntries =
+            headerExportMode === 'bundle'
+              ? (planner.groups.filter((g) => bundleGroupIds.includes(g.id)).length > 0
+                  ? planner.groups.filter((g) => bundleGroupIds.includes(g.id))
+                  : planner.groups
+                ).map((g) => ({ id: g.id, fingerprint: computeGroupFingerprint(g) }))
+              : [{ id: planner.activeGroupId, fingerprint: activeGroupFingerprint }];
+          markGroupSynced(syncedEntries, 'header');
+          setShowLogs(true);
+          pushToast(`已直写覆盖固件 chassis_preset_route.h (${res.bytes ?? 0} B)`, 'success');
+        } else {
+          pushToast(`直写失败: ${res.error}`, 'error');
+        }
+      });
+    },
+    [
+      firmwareDirInfo,
+      guardCollisionRisk,
+      headerExportMode,
+      planner,
+      bundleGroupIds,
+      activeGroupFingerprint,
+      markGroupSynced,
+      pushToast,
+    ]
+  );
+
+  const handleRunFirmwareTask = useCallback(
+    async (kind: FirmwareTaskKind, customCommand?: string) => {
+      if (!window.gcDesktop || !firmwareDirInfo?.valid) {
+        pushToast('请先绑定本地固件工程目录', 'warning');
+        return;
+      }
+      setFirmwareTaskRunning(true);
+      setShowLogs(true);
+      try {
+        const res = await window.gcDesktop.runFirmwareTask({
+          dirPath: firmwareDirInfo.dirPath,
+          kind,
+          customCommand,
+        });
+        if (res.ok) {
+          pushToast(
+            `${kind === 'flash_openocd' ? 'OpenOCD 烧录成功' : '固件编译成功'} (${((res.durationMs ?? 0) / 1000).toFixed(1)}s)`,
+            'success'
+          );
+        } else {
+          pushToast(`执行失败 (exit=${res.exitCode ?? -1})，请查看底部日志抽屉`, 'error');
+        }
+      } finally {
+        setFirmwareTaskRunning(false);
+      }
+    },
+    [firmwareDirInfo, pushToast]
+  );
+
+  const handleCancelFirmwareTask = useCallback(async () => {
+    await window.gcDesktop?.cancelFirmwareTask();
+  }, []);
 
   const handleExportJson = useCallback(() => {
     const jsonObj = buildProjectJson({
@@ -761,6 +975,30 @@ const App: React.FC = () => {
         action: () => setShowLogs((v) => !v),
       },
       {
+        id: 'zoom-in',
+        category: 'UI',
+        title: `放大界面与字体（当前 ${uiScale.scalePercent}%）`,
+        shortcut: 'Ctrl +',
+        keywords: 'zoom scale font 放大 字体 缩放',
+        action: () => uiScale.zoomIn(0.1),
+      },
+      {
+        id: 'zoom-out',
+        category: 'UI',
+        title: `缩小界面与字体（当前 ${uiScale.scalePercent}%）`,
+        shortcut: 'Ctrl -',
+        keywords: 'zoom scale font 缩小 字体 缩放',
+        action: () => uiScale.zoomOut(0.1),
+      },
+      {
+        id: 'zoom-reset',
+        category: 'UI',
+        title: '重置界面缩放为 100%',
+        shortcut: 'Ctrl 0',
+        keywords: 'zoom reset 100 重置 缩放',
+        action: uiScale.resetZoom,
+      },
+      {
         id: 'theme',
         category: 'UI',
         title: '切换深色 / 浅色 / 跟随系统主题',
@@ -825,7 +1063,7 @@ const App: React.FC = () => {
       : null;
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden" style={{ backgroundColor: 'var(--bg-app)' }}>
+    <div className="fixed inset-0 flex flex-col overflow-hidden" style={{ backgroundColor: 'var(--bg-app)' }}>
       <input
         ref={fileInputRef}
         type="file"
@@ -863,6 +1101,21 @@ const App: React.FC = () => {
             if (workbenchRole === 'pi') setWorkbenchRole('pc');
           }}
           onEmergencyStop={serial.emergencyStop}
+          theme={theme}
+          onCycleTheme={cycleTheme}
+          uiScalePercent={uiScale.scalePercent}
+          onZoomIn={() => uiScale.zoomIn(0.05)}
+          onZoomOut={() => uiScale.zoomOut(0.05)}
+          onResetZoom={uiScale.resetZoom}
+          onSendStart={() =>
+            serial.client
+              .sendStart(planner.startParking === 'parking1' ? 1 : 2, planner.activeGroupIndex)
+              .catch((e) => pushToast(`发送 START 失败: ${e}`, 'error'))
+          }
+          onRequestBlackbox={serial.requestBlackbox}
+          blackboxLoading={serial.blackboxLoading}
+          qrPortOpen={qrScanner.status.open}
+          qrPortName={qrScanner.status.port}
         />
       ) : (
         <TopBar
@@ -900,14 +1153,91 @@ const App: React.FC = () => {
           onEmergencyStop={serial.emergencyStop}
           canInstallPwa={Boolean(deferredInstallPrompt)}
           onInstallPwa={handleInstallPwa}
+          desktopMeta={desktopMeta}
+          uiScalePercent={uiScale.scalePercent}
+          onZoomIn={() => uiScale.zoomIn(0.05)}
+          onZoomOut={() => uiScale.zoomOut(0.05)}
+          onResetZoom={uiScale.resetZoom}
         />
       )}
 
+      {monitorMode && workbenchRole === 'pi' ? (
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden" style={{ backgroundColor: 'var(--bg-app)' }}>
+          {/* 上层：全宽裁判巨字任务码带（7 寸屏实测每字长宽 ≥ 16×16mm，赛中零触控全程可见） */}
+          <PiTaskCodeBanner
+            taskCode={taskCode}
+            taskInfo={taskInfo}
+            liveQrText={visionPoll.online ? visionPoll.health?.target?.qr_text : undefined}
+          />
+
+          {/* 下层：左右双栏同屏（左：2.4m 实时场地地图；右：并联 SCARA 实时视觉流 + 实时处理结果，去掉冗余遥测第三栏） */}
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            <div className="w-[42%] max-w-[540px] min-w-[260px] shrink-0 flex flex-col overflow-hidden">
+              <FieldCanvas
+                theme={effectiveTheme}
+                monitorMode={true}
+                compactMonitor={true}
+                perfLite={perfLite}
+                onTogglePerfLite={() => setPerfLite((v) => !v)}
+                toolMode={toolMode}
+                onToolModeChange={setToolMode}
+                plannerEngine={planner.plannerEngine}
+                onPlannerEngineChange={() => {}}
+                currentGlobalVmax={currentGlobalVmax}
+                onApplySpeedPreset={() => {}}
+                startParking={planner.startParking}
+                qrBoardYGrid={planner.qrBoardYGrid}
+                stations={planner.stations}
+                obstacles={planner.obstacles}
+                occupancyGrid={planner.occupancyGrid}
+                blockedEdgeSet={planner.blockedEdgeSet}
+                segments={planner.segments}
+                selectedSegmentIndex={planner.selectedSegmentIndex}
+                trajectories={planner.trajectories}
+                ghostTrajectories={null}
+                ghostGroupName={null}
+                collisionReports={planner.collisionReports}
+                layers={layers}
+                onToggleLayer={(key, val) => setLayers((prev) => ({ ...prev, [key]: val }))}
+                playbackPose={null}
+                telemetry={serial.telemetry}
+                telemetryTrail={serial.telemetryTrail}
+                telemetryAnalysis={telemetryAnalysis}
+                isSerialConnected={serial.isConnected}
+                onMoveWaypoint={planner.moveWaypoint}
+                onInsertWaypoint={planner.insertWaypoint}
+                onDeleteWaypoint={planner.deleteWaypoint}
+                onToggleTopoEdge={handleToggleTopoEdge}
+                onAddObstacle={() => {}}
+                onEraseObstacle={() => {}}
+                onRandomObstacles={() => {}}
+                onClearObstacles={() => {}}
+                onReplanAll={handleReplanAll}
+              />
+              <PiMapFooterStrip
+                telemetry={serial.telemetry}
+                isSerialConnected={serial.isConnected}
+                minClearanceMm={planner.summary.minClearanceMm}
+                unsafeSegmentCount={planner.summary.unsafeSegmentCount}
+                totalTravelTimeS={planner.summary.totalTravelTimeS}
+              />
+            </div>
+
+            <PiVisionLivePane
+              visionUrl={visionUrl}
+              health={visionPoll.health}
+              online={visionPoll.online}
+            />
+          </div>
+        </div>
+      ) : (
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {monitorMode && (
           <VisionMonitorDock
             visible={showMonitorVisionPip}
             visionUrl={visionUrl}
+            visionHealth={visionPoll.health}
+            visionOnline={visionPoll.online}
             onClose={() => setShowMonitorVisionPip(false)}
           />
         )}
@@ -949,6 +1279,7 @@ const App: React.FC = () => {
             layers={layers}
             onToggleLayer={(key, val) => setLayers((prev) => ({ ...prev, [key]: val }))}
             playbackPose={playback.pose}
+            recordedPose={recordedReplayPose}
             telemetry={serial.telemetry}
             telemetryTrail={serial.telemetryTrail}
             telemetryAnalysis={telemetryAnalysis}
@@ -987,6 +1318,13 @@ const App: React.FC = () => {
               currentTimeS={playback.currentTimeS}
               totalDurationS={playback.totalDurationS}
               pose={playback.pose}
+              attitudeSlot={
+                <AttitudeCompactChip
+                  playbackPose={playback.pose}
+                  telemetry={serial.telemetry}
+                  isSerialConnected={serial.isConnected}
+                />
+              }
               segments={planner.segments}
               selectedSegmentIndex={planner.selectedSegmentIndex}
               trajectories={planner.trajectories}
@@ -999,6 +1337,12 @@ const App: React.FC = () => {
               }}
               onSpeedChange={playback.setSpeed}
               onSeek={playback.seekToTime}
+              hasRecording={Boolean(serial.activeRecording && serial.activeRecording.frames.length > 1)}
+              dualReplayEnabled={dualReplayEnabled}
+              onToggleDualReplay={() => setDualReplayEnabled((v) => !v)}
+              dualReplayOffsetS={dualReplayOffsetS}
+              onChangeDualReplayOffset={(v) => setDualReplayOffsetS(Math.max(-5, Math.min(5, v)))}
+              dualSyncDelta={dualSyncDelta}
             />
           )}
         </main>
@@ -1022,6 +1366,12 @@ const App: React.FC = () => {
                 .sendStart(planner.startParking === 'parking1' ? 1 : 2, planner.activeGroupIndex)
                 .catch((e) => pushToast(`发送 START 失败: ${e}`, 'error'))
             }
+            onOpenSerialConnect={() => {
+              setMonitorMode(false);
+              setRightTab('serial');
+            }}
+            visionHealth={visionPoll.health}
+            visionOnline={visionPoll.online}
           />
         ) : (
           <RightWorkbench
@@ -1193,6 +1543,17 @@ const App: React.FC = () => {
                 blackboxLoading={serial.blackboxLoading}
                 onRequestBlackbox={serial.requestBlackbox}
                 onCopyBlackboxMarkdown={handleCopyText}
+                onOpenBlackboxCalibration={() => setShowBlackboxCalibModal(true)}
+                qrStatus={qrScanner.status}
+                qrBusy={qrScanner.busy}
+                qrSelectedPort={qrScanner.selectedPort}
+                onQrSelectPort={qrScanner.setSelectedPort}
+                qrBaudRate={qrScanner.baudRate}
+                onQrBaudChange={qrScanner.setBaudRate}
+                qrForwardToH7={qrScanner.forwardToH7}
+                onQrForwardToH7Change={qrScanner.setForwardToH7}
+                onQrOpenPort={() => qrScanner.openQrPort()}
+                onQrClosePort={() => qrScanner.closeQrPort()}
                 onClearTrail={serial.clearTrail}
                 autoRecord={serial.autoRecord}
                 onAutoRecordChange={serial.setAutoRecord}
@@ -1269,11 +1630,18 @@ const App: React.FC = () => {
                   playback.reset();
                   pushToast('已恢复全部内置默认路线组', 'info');
                 }}
+                firmwareDirInfo={firmwareDirInfo}
+                firmwareTaskRunning={firmwareTaskRunning}
+                onSelectFirmwareDir={handleSelectFirmwareDir}
+                onDirectWriteHeader={handleDirectWriteHeader}
+                onRunFirmwareTask={handleRunFirmwareTask}
+                onCancelFirmwareTask={handleCancelFirmwareTask}
               />
             }
           />
         )}
       </div>
+      )}
 
       <BottomLogDrawer
         isOpen={showLogs}
@@ -1349,6 +1717,35 @@ const App: React.FC = () => {
         }}
         onGoToSerial={() => setRightTab('serial')}
         onExportHeader={handleExportHeader}
+      />
+
+      <BlackboxCalibrationModal
+        isOpen={showBlackboxCalibModal}
+        onClose={() => setShowBlackboxCalibModal(false)}
+        blackbox={serial.blackbox}
+        segments={planner.segments}
+        currentOffsets={planner.stationOffsets}
+        isSerialConnected={serial.isConnected}
+        flashSyncing={serial.flashSyncing}
+        onApplyOffsets={(updates, alsoSaveToFlash) => {
+          const entries = Object.entries(updates);
+          if (entries.length === 0) return;
+          if (alsoSaveToFlash) {
+            pendingFlashAfterCalibRef.current = true;
+          }
+          for (const [sid, off] of entries) {
+            if (off) {
+              planner.setStationOffset(sid as any, off);
+            }
+          }
+          playback.reset();
+          pushToast(
+            alsoSaveToFlash
+              ? `已更新 ${entries.length} 个工位补偿，正在同步固化到 MCU Flash…`
+              : `已写入 ${entries.length} 个工位补偿（支持 Ctrl+Z 撤销）`,
+            'success'
+          );
+        }}
       />
 
       <CollisionConfirmModal

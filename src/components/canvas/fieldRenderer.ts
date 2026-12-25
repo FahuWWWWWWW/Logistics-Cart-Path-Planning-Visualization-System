@@ -25,7 +25,7 @@ import {
 } from '../../core/constants';
 import { degToRad, radToDeg, worldToCanvas, wrapRad } from '../../core/coords';
 import { isSafeRotationPoint, velocityToColor } from '../../core/trajectory';
-import { cteToHeatmapColor, TelemetryAnalysisReport } from '../../core/telemetryAnalysis';
+import { cteToHeatmapColor, RecordedCarPose, TelemetryAnalysisReport } from '../../core/telemetryAnalysis';
 import { PlaybackPose } from '../../hooks/usePlayback';
 
 export interface FieldRenderParams {
@@ -48,6 +48,7 @@ export interface FieldRenderParams {
   collisionReports: SegmentCollisionReport[];
   layers: CanvasLayerVisibility;
   playbackPose: PlaybackPose | null;
+  recordedPose?: RecordedCarPose | null;
   telemetry: TelemetryState;
   telemetryTrail: WorldPoint[];
   telemetryAnalysis?: TelemetryAnalysisReport | null;
@@ -302,14 +303,19 @@ function drawRotatedCar(
   ctx.restore();
 
   if (opts.label) {
+    const labelFont = "600 10px 'JetBrains Mono', monospace";
+    ctx.font = labelFont;
+    const textW = ctx.measureText(opts.label).width;
+    const clampedX = Math.max(textW / 2 + 6, Math.min(w - textW / 2 - 6, px));
+    const clampedY = Math.max(12, Math.min(h - 12, py - halfPx - 9));
     drawOutlinedText(
       ctx,
       opts.label,
-      px,
-      py - halfPx - 9,
+      clampedX,
+      clampedY,
       opts.isReal ? pal.realCarStroke : pal.carStroke,
       pal.labelOutline,
-      "600 10px 'JetBrains Mono', monospace"
+      labelFont
     );
   }
 }
@@ -360,6 +366,7 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     collisionReports,
     layers,
     playbackPose,
+    recordedPose = null,
     telemetry,
     telemetryTrail,
     telemetryAnalysis = null,
@@ -534,8 +541,11 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
         }
       }
 
-      // 粗加工区（左墙）与原料区（右墙）文字移至顶部内侧，避开左侧 Y=1.2m 刻度及中间三环/转盘弧
-      const labelX = tl.px + zw / 2;
+      // 粗加工区（左墙）与原料区（右墙）文字靠边内对齐，彻底避免左右贴墙被画布裁字
+      const labelAlign: CanvasTextAlign =
+        z.id === 'roughProcess' ? 'left' : z.id === 'material' ? 'right' : 'center';
+      const labelX =
+        z.id === 'roughProcess' ? 4 : z.id === 'material' ? w - 4 : tl.px + zw / 2;
       const labelY = z.id === 'roughProcess' || z.id === 'material' ? tl.py + 12 : tl.py + zh / 2;
       drawOutlinedText(
         ctx,
@@ -544,7 +554,8 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
         labelY,
         pal.nogoStroke,
         pal.labelOutline,
-        "600 10px 'Inter', sans-serif"
+        "600 10px 'Inter', sans-serif",
+        labelAlign
       );
     }
   }
@@ -568,10 +579,10 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     );
   }
 
-  // 5. 启停区 1 / 2（300×300mm 精确框：右下启停1 180°、左下启停2 0°）
+  // 5. 启停区 1 / 2（300×300mm 精确框：右下 P1 180°、左下 P2 180°）
   const parkingBoxes: { id: ParkingId; xMin: number; xMax: number; yMin: number; yMax: number; label: string }[] = [
-    { id: 'parking1', xMin: 2.10, xMax: 2.40, yMin: 0.00, yMax: 0.30, label: '启停1' },
-    { id: 'parking2', xMin: 0.00, xMax: 0.30, yMin: 0.00, yMax: 0.30, label: '启停2' },
+    { id: 'parking1', xMin: 2.10, xMax: 2.40, yMin: 0.00, yMax: 0.30, label: 'P1' },
+    { id: 'parking2', xMin: 0.00, xMax: 0.30, yMin: 0.00, yMax: 0.30, label: 'P2' },
   ];
   for (const pb of parkingBoxes) {
     const isActive = pb.id === startParking;
@@ -589,12 +600,12 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     const cy = (tl.py + br.py) / 2;
     drawOutlinedText(
       ctx,
-      `${pb.label} (${getStartYawDeg(pb.id)}°)`,
+      `${pb.label}·${getStartYawDeg(pb.id)}°`,
       cx,
       cy,
       isActive ? pal.parkingActiveStroke : pal.axisText,
       pal.labelOutline,
-      "600 10px 'Inter', sans-serif"
+      "700 10px 'JetBrains Mono', monospace"
     );
   }
 
@@ -1186,6 +1197,37 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     drawRotatedCar(ctx, telemetry.odomX, telemetry.odomY, degToRad(telemetry.yawDeg), w, h, pal, {
       isReal: true,
       label: `实车 (${telemetry.odomX.toFixed(2)}, ${telemetry.odomY.toFixed(2)})`,
+    });
+  } else if (recordedPose) {
+    // 双车同轴回放：绘制实车录包绿车并与仿真蓝车连线标出瞬时偏差
+    if (playbackPose) {
+      const pSim = worldToCanvas({ x: playbackPose.x, y: playbackPose.y }, w, h);
+      const pRec = worldToCanvas({ x: recordedPose.x, y: recordedPose.y }, w, h);
+      const errMm = Math.hypot(recordedPose.x - playbackPose.x, recordedPose.y - playbackPose.y) * 1000;
+      ctx.save();
+      ctx.strokeStyle = errMm > 35 ? '#f43f5e' : errMm > 15 ? '#f59e0b' : '#10b981';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(pSim.px, pSim.py);
+      ctx.lineTo(pRec.px, pRec.py);
+      ctx.stroke();
+      ctx.restore();
+      if (errMm >= 5) {
+        drawOutlinedText(
+          ctx,
+          `Δ${errMm.toFixed(0)}mm`,
+          (pSim.px + pRec.px) / 2,
+          (pSim.py + pRec.py) / 2 - 6,
+          errMm > 35 ? '#f43f5e' : errMm > 15 ? '#f59e0b' : '#10b981',
+          pal.labelOutline,
+          "700 9.5px 'JetBrains Mono', monospace"
+        );
+      }
+    }
+    drawRotatedCar(ctx, recordedPose.x, recordedPose.y, degToRad(recordedPose.yawDeg), w, h, pal, {
+      isReal: true,
+      label: `录包实车 ${recordedPose.yawDeg.toFixed(0)}°`,
     });
   }
 
