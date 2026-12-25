@@ -1,0 +1,3039 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2027 工创赛智能搬运 · 二维码任务生成器</title>
+  <style>
+    :root {
+      --bg: #f3f5f8;
+      --surface: #ffffff;
+      --surface-muted: #f8fafc;
+      --border: #dfe4ec;
+      --border-strong: #c7d0de;
+      --text: #111827;
+      --text-secondary: #4b5563;
+      --text-muted: #6b7280;
+      --primary: #1d4ed8;
+      --primary-hover: #1e40af;
+      --primary-soft: #eff6ff;
+      --success: #15803d;
+      --success-soft: #f0fdf4;
+      --danger: #b91c1c;
+      --danger-soft: #fef2f2;
+      --warn: #b45309;
+      --warn-soft: #fffbeb;
+      --radius: 12px;
+      --radius-sm: 8px;
+      --shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.04);
+      --mono: "Cascadia Code", "JetBrains Mono", Consolas, "SFMono-Regular", Menlo, monospace;
+      --sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ==================== 顶部栏 ==================== */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-badge {
+      background: var(--primary);
+      color: #fff;
+      font-weight: 700;
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      letter-spacing: 0.04em;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .brand p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* ==================== 按钮与表单 ==================== */
+    button, input, select {
+      font-family: inherit;
+      font-size: 13px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, transform 0.05s;
+      white-space: nowrap;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--surface-muted);
+      border-color: #94a3b8;
+    }
+
+    .btn:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+
+    .btn:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+    }
+
+    .btn-soft {
+      background: var(--primary-soft);
+      border-color: #bfdbfe;
+      color: var(--primary);
+    }
+
+    .btn-soft:hover:not(:disabled) {
+      background: #dbeafe;
+      border-color: #93c5fd;
+    }
+
+    .btn-danger-ghost {
+      color: var(--danger);
+      border-color: #fecaca;
+      background: var(--danger-soft);
+    }
+
+    .btn-danger-ghost:hover:not(:disabled) {
+      background: #fee2e2;
+      border-color: #fca5a5;
+    }
+
+    .btn-sm {
+      padding: 5px 10px;
+      font-size: 12px;
+    }
+
+    /* ==================== 主布局 ==================== */
+    .layout {
+      max-width: 1460px;
+      margin: 0 auto;
+      padding: 20px 24px 36px;
+      display: grid;
+      grid-template-columns: 440px minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (max-width: 1080px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .panel-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 16px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .card-title {
+      font-size: 14px;
+      font-weight: 700;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-size: 11px;
+      font-weight: 700;
+      font-family: var(--mono);
+    }
+
+    /* ==================== 模式切换 ==================== */
+    .segmented {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 3px;
+      gap: 3px;
+    }
+
+    .segmented button {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-weight: 600;
+      padding: 7px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .segmented button.active {
+      background: var(--surface);
+      color: var(--primary);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+
+    /* ==================== 任务码输入区 ==================== */
+    .code-input-wrap {
+      margin-top: 12px;
+      display: flex;
+      gap: 8px;
+    }
+
+    .code-input {
+      flex: 1;
+      min-width: 0;
+      font-family: var(--mono);
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-align: center;
+      padding: 10px 12px;
+      border: 1.5px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      background: var(--surface-muted);
+      color: var(--text);
+      outline: none;
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .code-input:focus {
+      border-color: var(--primary);
+      background: #fff;
+    }
+
+    .code-input.invalid {
+      border-color: var(--danger);
+      background: var(--danger-soft);
+    }
+
+    .status-banner {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+    }
+
+    .status-banner.ok {
+      background: var(--success-soft);
+      color: var(--success);
+      border: 1px solid #bbf7d0;
+    }
+
+    .status-banner.err {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border: 1px solid #fecaca;
+    }
+
+    .status-banner.warn {
+      background: var(--warn-soft);
+      color: var(--warn);
+      border: 1px solid #fde68a;
+    }
+
+    .quick-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* ==================== 严格模式点选器 ==================== */
+    .builder-section {
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .field-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .color-palette {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .color-chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      transition: all 0.12s;
+    }
+
+    .color-chip:hover {
+      border-color: #94a3b8;
+    }
+
+    .color-chip.selected {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    .color-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      border: 1px solid rgba(0, 0, 0, 0.18);
+    }
+
+    .order-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .order-box {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px;
+    }
+
+    .order-box-title {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .slot-row {
+      display: flex;
+      gap: 6px;
+    }
+
+    .slot-btn {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      padding: 6px 4px;
+      border-radius: 6px;
+      border: 1.5px solid var(--border-strong);
+      background: #fff;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 700;
+      transition: all 0.12s;
+    }
+
+    .slot-btn:hover {
+      border-color: var(--primary);
+    }
+
+    .slot-btn.picking {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(29, 78, 216, 0.2);
+      background: var(--primary-soft);
+    }
+
+    .slot-sub {
+      font-size: 10px;
+      font-weight: 500;
+      color: var(--text-muted);
+    }
+
+    /* ==================== 任务语义解说 ==================== */
+    .batch-cards {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+
+    .batch-card {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+    }
+
+    .batch-card-head {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .flow-list {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .flow-item {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .flow-color {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-weight: 700;
+      font-size: 12px;
+    }
+
+    .flow-meta {
+      color: var(--text-secondary);
+      font-family: var(--mono);
+      font-size: 11px;
+    }
+
+    /* ==================== 打印与编码设置 ==================== */
+    .settings-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .setting-item label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-bottom: 4px;
+    }
+
+    .setting-item select {
+      width: 100%;
+      padding: 7px 8px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: #fff;
+      color: var(--text);
+      outline: none;
+    }
+
+    .check-list {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .check-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .check-item input {
+      margin-top: 2px;
+      accent-color: var(--primary);
+    }
+
+    .check-item strong {
+      color: var(--text);
+    }
+
+    /* ==================== 批量打印队列 ==================== */
+    .queue-controls {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .queue-list {
+      max-height: 210px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .queue-empty {
+      text-align: center;
+      padding: 14px 10px;
+      color: var(--text-muted);
+      font-size: 12px;
+      background: var(--surface-muted);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-sm);
+    }
+
+    .queue-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+    }
+
+    .queue-item.active {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+
+    .queue-code {
+      font-family: var(--mono);
+      font-weight: 700;
+      cursor: pointer;
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* ==================== 右侧 A4 实时预览区 ==================== */
+    .preview-card {
+      position: sticky;
+      top: 76px;
+    }
+
+    .preview-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .spec-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-family: var(--mono);
+    }
+
+    .spec-pill strong {
+      color: var(--text);
+      font-family: var(--sans);
+    }
+
+    .stage {
+      background: #e5e9f0;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    /* 按 A4 横版 297:210 精确比例预览 */
+    .a4-preview-sheet {
+      position: relative;
+      width: 100%;
+      max-width: 780px;
+      aspect-ratio: 297 / 210;
+      background: #ffffff;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16), 0 1px 4px rgba(15, 23, 42, 0.08);
+      overflow: hidden;
+      container-type: inline-size;
+    }
+
+    /* 80mm / 297mm = 26.936027%, 80mm / 210mm = 38.095238% */
+    .a4-preview-qr-box {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 26.936027%;
+      height: 38.095238%;
+      transform: translate(-50%, -50%);
+      background: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .a4-preview-qr-box.show-frame {
+      outline: 1px dashed rgba(100, 116, 139, 0.55);
+    }
+
+    .a4-preview-qr-box svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* 仅屏幕可见的参考尺寸标注（打印时不输出） */
+    .screen-guide {
+      position: absolute;
+      pointer-events: none;
+      color: #64748b;
+      font-family: var(--mono);
+      font-size: 11px;
+      user-select: none;
+    }
+
+    .screen-guide-top {
+      top: 6px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(255, 255, 255, 0.85);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+
+    .screen-guide-qr {
+      left: 50%;
+      top: calc(50% + 19.047619% + 6px);
+      transform: translateX(-50%);
+      background: rgba(255, 255, 255, 0.9);
+      padding: 1px 6px;
+      border-radius: 4px;
+      color: var(--primary);
+      font-weight: 600;
+    }
+
+    .screen-cross-h {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 50%;
+      border-top: 1px dotted rgba(29, 78, 216, 0.22);
+      pointer-events: none;
+    }
+
+    .screen-cross-v {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      border-left: 1px dotted rgba(29, 78, 216, 0.22);
+      pointer-events: none;
+    }
+
+    .preview-corner-code {
+      position: absolute;
+      right: 2.7%;
+      bottom: 3.3%;
+      font-family: var(--mono);
+      font-size: clamp(9px, 1.35cqi, 12px);
+      color: #6b7280;
+      letter-spacing: 0.06em;
+    }
+
+    .preview-ruler {
+      position: absolute;
+      left: 3.367%; /* 10mm / 297mm */
+      bottom: 4.762%; /* 10mm / 210mm */
+      width: 16.835%; /* 50mm / 297mm */
+      border-bottom: 1.5px solid #475569;
+      border-left: 1.5px solid #475569;
+      border-right: 1.5px solid #475569;
+      height: 8px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+    }
+
+    .preview-ruler span {
+      position: relative;
+      top: -9px;
+      font-family: var(--mono);
+      font-size: clamp(8px, 1.15cqi, 10px);
+      color: #475569;
+      white-space: nowrap;
+    }
+
+    .print-tips {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--primary-soft);
+      border: 1px solid #bfdbfe;
+      color: #1e3a8a;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .print-tips strong {
+      font-weight: 700;
+    }
+
+    .export-row {
+      margin-top: 12px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      z-index: 99;
+      background: #111827;
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* ==================== PC / 平板全屏扫码调试覆层 ==================== */
+    .fs-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 1000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: #ffffff;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+      transition: background-color 0.15s ease;
+    }
+
+    .fs-overlay.open {
+      display: flex;
+    }
+
+    .fs-qr-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #ffffff;
+      flex-shrink: 0;
+    }
+
+    .fs-qr-wrap.show-frame {
+      outline: 2px dashed #64748b;
+    }
+
+    .fs-qr-wrap svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .fs-ruler-tag {
+      position: absolute;
+      top: calc(100% + 10px);
+      left: 50%;
+      transform: translateX(-50%);
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #475569;
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid #cbd5e1;
+      padding: 2px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+
+    .fs-corner-code {
+      position: fixed;
+      right: 18px;
+      bottom: 14px;
+      font-family: var(--mono);
+      font-size: 13px;
+      font-weight: 600;
+      color: #6b7280;
+      letter-spacing: 0.06em;
+      pointer-events: none;
+    }
+
+    .fs-hint-pill {
+      position: fixed;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(17, 24, 39, 0.78);
+      color: #ffffff;
+      font-size: 12px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      white-space: nowrap;
+    }
+
+    .fs-hint-pill.visible {
+      opacity: 1;
+    }
+
+    .fs-dock {
+      position: fixed;
+      left: 50%;
+      bottom: max(18px, env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      width: min(94vw, 880px);
+      background: rgba(17, 24, 39, 0.92);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      color: #f8fafc;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 14px;
+      padding: 12px 14px;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.28);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    .fs-overlay.hud-hidden .fs-dock {
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, 16px);
+    }
+
+    .fs-dock-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .fs-code-tag {
+      font-family: var(--mono);
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+    }
+
+    .fs-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.08);
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.12s, border-color 0.12s;
+    }
+
+    .fs-btn:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.18);
+    }
+
+    .fs-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .fs-btn.primary {
+      background: #2563eb;
+      border-color: #3b82f6;
+      color: #ffffff;
+    }
+
+    .fs-btn.primary:hover:not(:disabled) {
+      background: #1d4ed8;
+    }
+
+    .fs-btn.active {
+      background: #eff6ff;
+      border-color: #93c5fd;
+      color: #1d4ed8;
+    }
+
+    .fs-btn.danger {
+      background: rgba(220, 38, 38, 0.25);
+      border-color: rgba(248, 113, 113, 0.45);
+      color: #fecaca;
+    }
+
+    .fs-btn.danger:hover {
+      background: rgba(220, 38, 38, 0.42);
+    }
+
+    .fs-slider-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      min-width: 220px;
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+
+    .fs-slider-group input[type="range"] {
+      flex: 1;
+      accent-color: #60a5fa;
+      cursor: pointer;
+    }
+
+    .fs-size-readout {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #ffffff;
+      min-width: 58px;
+      text-align: right;
+    }
+
+    @media print {
+      .fs-overlay {
+        display: none !important;
+      }
+    }
+
+    /* ==================== 1:1 真实物理尺寸打印区域 ==================== */
+    #print-root {
+      display: none;
+    }
+
+    @page {
+      size: A4 landscape;
+      margin: 0;
+    }
+
+    @media print {
+      html, body {
+        width: 297mm;
+        height: auto;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      .no-print {
+        display: none !important;
+      }
+
+      #print-root {
+        display: block !important;
+        margin: 0;
+        padding: 0;
+      }
+
+      .print-sheet {
+        position: relative;
+        width: 297mm;
+        height: 210mm;
+        margin: 0;
+        padding: 0;
+        background: #ffffff;
+        overflow: hidden;
+        page-break-after: always;
+        break-after: page;
+      }
+
+      .print-sheet:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+
+      .print-qr-box {
+        position: absolute;
+        left: 108.5mm;
+        top: 65mm;
+        width: 80mm;
+        height: 80mm;
+        background: #ffffff;
+      }
+
+      .print-qr-box.show-frame {
+        outline: 0.25mm dashed #64748b;
+      }
+
+      .print-qr-box svg {
+        width: 80mm;
+        height: 80mm;
+        display: block;
+      }
+
+      .print-corner-code {
+        position: absolute;
+        right: 8mm;
+        bottom: 7mm;
+        font-family: "Cascadia Code", Consolas, monospace;
+        font-size: 9pt;
+        color: #6b7280;
+        letter-spacing: 0.4pt;
+      }
+
+      .print-ruler {
+        position: absolute;
+        left: 10mm;
+        bottom: 10mm;
+        width: 50mm;
+        height: 3mm;
+        border-left: 0.3mm solid #475569;
+        border-right: 0.3mm solid #475569;
+        border-bottom: 0.3mm solid #475569;
+        text-align: center;
+      }
+
+      .print-ruler span {
+        position: relative;
+        top: -4.2mm;
+        font-family: "Cascadia Code", Consolas, monospace;
+        font-size: 7.5pt;
+        color: #475569;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- ==================== 顶部操作栏 ==================== -->
+  <header class="topbar no-print">
+    <div class="brand">
+      <span class="brand-badge">GC 2027</span>
+      <div>
+        <h1>智能搬运 · 二维码任务生成器</h1>
+        <p>依据《附件5》2027 省赛/国赛命题规范 · A4 横放（297×210 mm）居中 80×80 mm（含白边）</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button class="btn btn-soft" id="btnTopRandom" title="随机生成合法的初赛任务码">随机生成任务码</button>
+      <button class="btn" id="btnTopFullscreen" title="在 PC 显示器或平板上全屏显示二维码板（快捷键 F）">全屏调试显示</button>
+      <button class="btn" id="btnTopExportPng" title="导出 300 DPI（3508×2480 px）A4 横版 PNG 图片">导出 300DPI A4 PNG</button>
+      <button class="btn btn-primary" id="btnTopPrintCurrent" title="1:1 打印当前页或导出 PDF">1:1 打印 / 导出 PDF</button>
+    </div>
+  </header>
+
+  <!-- ==================== 主工作区 ==================== -->
+  <main class="layout no-print">
+    <!-- 左栏：配置与编排 -->
+    <div class="panel-stack">
+      <!-- 01 任务码配置 -->
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title"><span class="step-num">01</span>任务编码配置</h2>
+          <button class="btn btn-sm" id="btnLoadSample">填入官方示例</button>
+        </div>
+
+        <div class="segmented" role="tablist" aria-label="规则模式">
+          <button id="tabStrict" class="active" type="button">严格初赛规则（附件5）</button>
+          <button id="tabFree" type="button">自由 / 自定义模式</button>
+        </div>
+
+        <div class="code-input-wrap">
+          <input
+            id="taskCodeInput"
+            class="code-input"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            value="156+123+516+231"
+            placeholder="例如 156+123+516+231"
+          />
+          <button class="btn" id="btnCopyCode" title="复制任务码文本">复制</button>
+        </div>
+
+        <div id="statusBanner" class="status-banner ok"></div>
+
+        <div class="quick-row">
+          <button class="btn btn-primary btn-sm" id="btnRandom">一键随机合法码</button>
+          <button class="btn btn-sm" id="btnAddQueue">+ 加入批量打印队列</button>
+          <label class="check-item" id="diffBatchWrap" style="margin-left:auto; align-items:center;">
+            <input type="checkbox" id="chkDiffBatchOrder" checked style="margin-top:0;" />
+            <span>两批顺序不同</span>
+          </label>
+        </div>
+
+        <!-- 严格模式可视化点选器 -->
+        <div id="strictBuilder" class="builder-section">
+          <div>
+            <div class="field-label">
+              <span>选择本轮 3 种搬运物料颜色（6 选 3）</span>
+              <span id="selectedColorsCount" style="font-family:var(--mono);color:var(--primary);">已选 3/3</span>
+            </div>
+            <div class="color-palette" id="colorPalette"></div>
+          </div>
+
+          <div class="order-grid">
+            <div class="order-box">
+              <div class="order-box-title">
+                <span>第 1 组 · 首批颜色序</span>
+                <button class="btn btn-sm" data-shuffle="b1c" style="padding:2px 6px;font-size:11px;">打乱</button>
+              </div>
+              <div class="slot-row" id="slotsB1C"></div>
+            </div>
+
+            <div class="order-box">
+              <div class="order-box-title">
+                <span>第 2 组 · 首批圆环 (1-3)</span>
+                <button class="btn btn-sm" data-shuffle="b1p" style="padding:2px 6px;font-size:11px;">打乱</button>
+              </div>
+              <div class="slot-row" id="slotsB1P"></div>
+            </div>
+
+            <div class="order-box">
+              <div class="order-box-title">
+                <span>第 3 组 · 二批颜色序</span>
+                <button class="btn btn-sm" data-shuffle="b2c" style="padding:2px 6px;font-size:11px;">打乱</button>
+              </div>
+              <div class="slot-row" id="slotsB2C"></div>
+            </div>
+
+            <div class="order-box">
+              <div class="order-box-title">
+                <span>第 4 组 · 二批粗加工环</span>
+                <button class="btn btn-sm" data-shuffle="b2p" style="padding:2px 6px;font-size:11px;">打乱</button>
+              </div>
+              <div class="slot-row" id="slotsB2P"></div>
+            </div>
+          </div>
+          <div style="font-size:11px;color:var(--text-muted);">
+            提示：在任意一组内依次点击两个格子，即可快速互换顺序。
+          </div>
+        </div>
+      </section>
+
+      <!-- 02 任务流程解说 -->
+      <section class="card" id="taskBreakdownCard">
+        <div class="card-header">
+          <h2 class="card-title"><span class="step-num">02</span>任务语义与码垛推演</h2>
+          <span style="font-size:11px;color:var(--text-muted);">对照检查用</span>
+        </div>
+        <div id="taskBreakdown" class="batch-cards"></div>
+      </section>
+
+      <!-- 03 二维码与板面选项 -->
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title"><span class="step-num">03</span>二维码与打印参数</h2>
+        </div>
+
+        <div class="settings-grid">
+          <div class="setting-item">
+            <label for="selEcc">纠错等级 (ECC)</label>
+            <select id="selEcc">
+              <option value="L">L (7%) · 格块最大</option>
+              <option value="M" selected>M (15%) · 推荐均衡</option>
+              <option value="Q">Q (25%) · 抗反光/污损</option>
+              <option value="H">H (30%) · 最高容错</option>
+            </select>
+          </div>
+          <div class="setting-item">
+            <label for="selQuiet">白边静区（含在 80mm 内）</label>
+            <select id="selQuiet">
+              <option value="4" selected>4 格 · ISO 标准推荐</option>
+              <option value="3">3 格 · 略大码芯</option>
+              <option value="2">2 格 · 紧凑白边</option>
+              <option value="5">5 格 · 宽白边</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="check-list">
+          <label class="check-item">
+            <input type="checkbox" id="chkShowCornerText" />
+            <span><strong>右下角印任务码小字</strong>（默认关闭，保持赛场纯白板面；开启后仅在远离二维码的纸角印浅灰小字方便抽签归档）</span>
+          </label>
+          <label class="check-item">
+            <input type="checkbox" id="chkPrintGuides" />
+            <span><strong>打印 80×80mm 虚线框与 50mm 校对标尺</strong>（首次打印时拿直尺核验是否 1:1 无缩放，正式赛场板建议关闭）</span>
+          </label>
+          <label class="check-item">
+            <input type="checkbox" id="chkScreenGuides" checked />
+            <span><strong>预览画面显示居中辅助线与尺寸标注</strong>（仅屏幕预览可见，不影响实际打印）</span>
+          </label>
+        </div>
+      </section>
+
+      <!-- 04 批量抽签打印队列 -->
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title"><span class="step-num">04</span>批量 A4 打印队列</h2>
+          <span id="queueCount" style="font-family:var(--mono);font-size:12px;color:var(--text-muted);">0 页</span>
+        </div>
+
+        <div class="queue-controls">
+          <button class="btn btn-sm btn-soft" id="btnBatchAdd5">+ 随机生成 5 张</button>
+          <button class="btn btn-sm" id="btnBatchAdd10">+ 随机 10 张</button>
+          <button class="btn btn-sm btn-primary" id="btnPrintQueue" disabled>打印全部队列</button>
+          <button class="btn btn-sm btn-danger-ghost" id="btnClearQueue" disabled style="margin-left:auto;">清空</button>
+        </div>
+
+        <div id="queueList" class="queue-list"></div>
+      </section>
+    </div>
+
+    <!-- 右栏：A4 横版实时预览与导出 -->
+    <section class="card preview-card">
+      <div class="card-header">
+        <h2 class="card-title">A4 横版二维码板实时预览（297 × 210 mm）</h2>
+        <span id="qrStatusPill" class="spec-pill"><strong>状态</strong> 正常</span>
+      </div>
+
+      <div class="preview-meta" id="specPills"></div>
+
+      <div class="stage">
+        <div class="a4-preview-sheet" id="a4PreviewSheet">
+          <div class="screen-cross-h" id="screenCrossH"></div>
+          <div class="screen-cross-v" id="screenCrossV"></div>
+          <div class="screen-guide screen-guide-top" id="screenGuideTop">A4 横放 · 297 × 210 mm</div>
+
+          <div class="a4-preview-qr-box" id="previewQrBox"></div>
+
+          <div class="screen-guide screen-guide-qr" id="screenGuideQr">居中 80 × 80 mm（含白色边框）</div>
+          <div class="preview-corner-code" id="previewCornerCode" style="display:none;"></div>
+          <div class="preview-ruler" id="previewRuler" style="display:none;"><span>50 mm 校准标尺</span></div>
+        </div>
+      </div>
+
+      <div class="export-row">
+        <button class="btn btn-primary" id="btnPrintCurrent">1:1 打印当前页 / 存为 PDF</button>
+        <button class="btn btn-soft" id="btnOpenFullscreen">全屏扫码调试（PC / 平板）</button>
+        <button class="btn" id="btnDownloadPngA4">下载 300DPI A4 横版 PNG（防缩放）</button>
+        <button class="btn" id="btnDownloadSvg80">下载 80×80mm 矢量 SVG</button>
+      </div>
+
+      <div class="print-tips">
+        <div><strong>1:1 真实物理尺寸打印要点（避免打印机自动缩小）：</strong></div>
+        <div>1. 点击「1:1 打印 / 存为 PDF」后，在浏览器打印对话框中确认：<strong>纸张 = A4</strong>、<strong>方向 = 横向</strong>、<strong>边距 = 无</strong>、<strong>缩放 = 100%（实际大小 / 默认）</strong>，取消勾选“页眉和页脚”。</div>
+        <div>2. 若交给打印店不放心 PDF 驱动缩放，可直接点击「下载 300DPI A4 横版 PNG」（内嵌 300 DPI 物理分辨率元数据，尺寸严格 297×210 mm，二维码 80×80 mm）。</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== PC / 平板全屏扫码调试层 ==================== -->
+  <div id="fsOverlay" class="fs-overlay no-print" role="dialog" aria-modal="true" aria-label="全屏扫码调试">
+    <div id="fsHintPill" class="fs-hint-pill">轻触屏幕空白处可隐藏 / 显示控制栏 · 空格换码 · Esc 退出</div>
+
+    <div id="fsQrWrap" class="fs-qr-wrap">
+      <div id="fsQrSvg" style="width:100%;height:100%;"></div>
+      <div id="fsRulerTag" class="fs-ruler-tag" style="display:none;">请用直尺量此虚线框调至 80 mm</div>
+    </div>
+
+    <div id="fsCornerCode" class="fs-corner-code"></div>
+
+    <div id="fsDock" class="fs-dock">
+      <div class="fs-dock-row">
+        <span id="fsCodeTag" class="fs-code-tag">156+123+516+231</span>
+        <button class="fs-btn primary" id="fsBtnRandom" type="button" title="快捷键 Space / R">随机下一码</button>
+        <button class="fs-btn" id="fsBtnPrevQ" type="button" style="display:none;" title="快捷键 ←">队列上一张</button>
+        <button class="fs-btn" id="fsBtnNextQ" type="button" style="display:none;" title="快捷键 →">队列下一张</button>
+        <button class="fs-btn" id="fsBtnHideHud" type="button" style="margin-left:auto;">隐藏控制栏</button>
+        <button class="fs-btn danger" id="fsBtnExit" type="button" title="快捷键 Esc">退出全屏</button>
+      </div>
+
+      <div class="fs-dock-row">
+        <div class="fs-slider-group">
+          <span>尺寸</span>
+          <button class="fs-btn" id="fsBtnSizeDown" type="button" style="padding:4px 9px;">-</button>
+          <input id="fsSizeSlider" type="range" min="120" max="900" step="2" value="302" />
+          <button class="fs-btn" id="fsBtnSizeUp" type="button" style="padding:4px 9px;">+</button>
+          <span id="fsSizeReadout" class="fs-size-readout">302 px</span>
+        </div>
+        <button class="fs-btn" id="fsBtnSave80" type="button" title="用直尺量准 80×80mm 后点击记住，本设备以后打开即 1:1">存为本机 80mm</button>
+        <button class="fs-btn" id="fsBtnFitLarge" type="button">大码(65%)</button>
+      </div>
+
+      <div class="fs-dock-row">
+        <span style="font-size:12px;color:#94a3b8;">防相机过曝底色：</span>
+        <button class="fs-btn active" data-fs-bg="#ffffff" type="button">纯白</button>
+        <button class="fs-btn" data-fs-bg="#e5e9ef" type="button">柔白</button>
+        <button class="fs-btn" data-fs-bg="#cbd2dc" type="button">降亮</button>
+        <button class="fs-btn" id="fsBtnToggleFrame" type="button" style="margin-left:auto;">直尺校准框</button>
+        <button class="fs-btn active" id="fsBtnToggleCorner" type="button">角落任务码</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 1:1 打印输出容器 ==================== -->
+  <div id="print-root" aria-hidden="true"></div>
+
+  <!-- 轻提示 -->
+  <div id="toast" class="toast"></div>
+
+  <script>
+    'use strict';
+
+    /* ==========================================================================
+     * 1. 内置标准 ISO/IEC 18004 QR Code 编码器（Version 1~10, L/M/Q/H, 零依赖）
+     *    自动支持 Alphanumeric（数字/大写字母/+ 等，码芯更稀疏易扫）与 UTF-8 Byte
+     * ========================================================================== */
+    const QRCore = (() => {
+      const ALPHANUM = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
+
+      // GF(256) 指数与对数表（本原多项式 x^8 + x^4 + x^3 + x^2 + 1 = 0x11d）
+      const GF_EXP = new Uint8Array(512);
+      const GF_LOG = new Uint8Array(256);
+      {
+        let x = 1;
+        for (let i = 0; i < 255; i++) {
+          GF_EXP[i] = x;
+          GF_LOG[x] = i;
+          x <<= 1;
+          if (x & 0x100) x ^= 0x11d;
+        }
+        for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
+      }
+
+      function gfMul(a, b) {
+        if (a === 0 || b === 0) return 0;
+        return GF_EXP[GF_LOG[a] + GF_LOG[b]];
+      }
+
+      function rsGeneratorPoly(degree) {
+        let poly = [1];
+        for (let i = 0; i < degree; i++) {
+          const next = new Array(poly.length + 1).fill(0);
+          const factor = GF_EXP[i];
+          for (let j = 0; j < poly.length; j++) {
+            next[j] ^= poly[j];
+            next[j + 1] ^= gfMul(poly[j], factor);
+          }
+          poly = next;
+        }
+        return poly;
+      }
+
+      function rsComputeEc(data, ecCount) {
+        const gen = rsGeneratorPoly(ecCount);
+        const rem = new Uint8Array(ecCount);
+        for (let i = 0; i < data.length; i++) {
+          const factor = data[i] ^ rem[0];
+          for (let j = 0; j < ecCount - 1; j++) rem[j] = rem[j + 1];
+          rem[ecCount - 1] = 0;
+          if (factor !== 0) {
+            for (let j = 0; j < ecCount; j++) {
+              rem[j] ^= gfMul(gen[j + 1], factor);
+            }
+          }
+        }
+        return Array.from(rem);
+      }
+
+      // ISO/IEC 18004 Table 9: [ecPerBlock, g1Blocks, g1Data, g2Blocks, g2Data]
+      const EC_TABLE = {
+        L: [
+          null,
+          [7, 1, 19, 0, 0],
+          [10, 1, 34, 0, 0],
+          [15, 1, 55, 0, 0],
+          [20, 1, 80, 0, 0],
+          [26, 1, 108, 0, 0],
+          [18, 2, 68, 0, 0],
+          [20, 2, 78, 0, 0],
+          [24, 2, 97, 0, 0],
+          [30, 2, 116, 0, 0],
+          [18, 2, 68, 2, 69],
+        ],
+        M: [
+          null,
+          [10, 1, 16, 0, 0],
+          [16, 1, 28, 0, 0],
+          [26, 1, 44, 0, 0],
+          [18, 2, 32, 0, 0],
+          [24, 2, 43, 0, 0],
+          [16, 4, 27, 0, 0],
+          [18, 4, 31, 0, 0],
+          [22, 2, 38, 2, 39],
+          [22, 3, 36, 2, 37],
+          [26, 4, 43, 1, 44],
+        ],
+        Q: [
+          null,
+          [13, 1, 13, 0, 0],
+          [22, 1, 22, 0, 0],
+          [18, 2, 17, 0, 0],
+          [26, 2, 24, 0, 0],
+          [18, 2, 15, 2, 16],
+          [24, 4, 19, 0, 0],
+          [18, 2, 14, 4, 15],
+          [22, 4, 18, 2, 19],
+          [20, 4, 16, 4, 17],
+          [24, 6, 19, 2, 20],
+        ],
+        H: [
+          null,
+          [17, 1, 9, 0, 0],
+          [28, 1, 16, 0, 0],
+          [22, 2, 13, 0, 0],
+          [16, 4, 9, 0, 0],
+          [22, 2, 11, 2, 12],
+          [28, 4, 15, 0, 0],
+          [26, 4, 13, 1, 14],
+          [26, 4, 14, 2, 15],
+          [24, 4, 12, 4, 13],
+          [28, 6, 15, 2, 16],
+        ],
+      };
+
+      const EC_FORMAT_BITS = { L: 0b01, M: 0b00, Q: 0b11, H: 0b10 };
+
+      const ALIGN_CENTERS = [
+        null,
+        [],
+        [6, 18],
+        [6, 22],
+        [6, 26],
+        [6, 30],
+        [6, 34],
+        [6, 22, 38],
+        [6, 24, 42],
+        [6, 26, 46],
+        [6, 28, 50],
+      ];
+
+      function isAlphanumeric(str) {
+        for (let i = 0; i < str.length; i++) {
+          if (ALPHANUM.indexOf(str[i]) === -1) return false;
+        }
+        return str.length > 0;
+      }
+
+      function utf8Bytes(str) {
+        if (typeof TextEncoder !== 'undefined') {
+          return Array.from(new TextEncoder().encode(str));
+        }
+        const out = [];
+        for (let i = 0; i < str.length; i++) {
+          const c = str.charCodeAt(i);
+          if (c < 0x80) out.push(c);
+          else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+          else out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+        }
+        return out;
+      }
+
+      function pushBits(arr, val, len) {
+        for (let i = len - 1; i >= 0; i--) {
+          arr.push((val >>> i) & 1);
+        }
+      }
+
+      function computeFormatBits(eccLevel, maskIdx) {
+        const data = (EC_FORMAT_BITS[eccLevel] << 3) | maskIdx;
+        let rem = data << 10;
+        const poly = 0x537;
+        for (let i = 14; i >= 10; i--) {
+          if ((rem >>> i) & 1) rem ^= poly << (i - 10);
+        }
+        return ((data << 10) | rem) ^ 0x5412;
+      }
+
+      function computeVersionBits(ver) {
+        let rem = ver << 12;
+        const poly = 0x1f25;
+        for (let i = 17; i >= 12; i--) {
+          if ((rem >>> i) & 1) rem ^= poly << (i - 12);
+        }
+        return (ver << 12) | rem;
+      }
+
+      function buildCodewords(text, eccLevel) {
+        const useAlpha = isAlphanumeric(text);
+        const bytes = useAlpha ? null : utf8Bytes(text);
+
+        let chosenVer = -1;
+        let bitPayload = null;
+        let dataCapBytes = 0;
+
+        for (let ver = 1; ver <= 10; ver++) {
+          const [, g1b, g1d, g2b, g2d] = EC_TABLE[eccLevel][ver];
+          const totalDataBytes = g1b * g1d + g2b * g2d;
+          const totalDataBits = totalDataBytes * 8;
+
+          const bits = [];
+          if (useAlpha) {
+            pushBits(bits, 0b0010, 4);
+            pushBits(bits, text.length, ver <= 9 ? 9 : 11);
+            for (let i = 0; i < text.length; i += 2) {
+              if (i + 1 < text.length) {
+                const v = ALPHANUM.indexOf(text[i]) * 45 + ALPHANUM.indexOf(text[i + 1]);
+                pushBits(bits, v, 11);
+              } else {
+                pushBits(bits, ALPHANUM.indexOf(text[i]), 6);
+              }
+            }
+          } else {
+            pushBits(bits, 0b0100, 4);
+            pushBits(bits, bytes.length, ver <= 9 ? 8 : 16);
+            for (let i = 0; i < bytes.length; i++) pushBits(bits, bytes[i], 8);
+          }
+
+          if (bits.length <= totalDataBits) {
+            chosenVer = ver;
+            bitPayload = bits;
+            dataCapBytes = totalDataBytes;
+            break;
+          }
+        }
+
+        if (chosenVer === -1) {
+          throw new Error('内容超出 Version 10 最大容量，请缩短文本或降低纠错等级。');
+        }
+
+        // 终止符 + 字节对齐 + 0xEC/0x11 交替填充
+        const capBits = dataCapBytes * 8;
+        const termLen = Math.min(4, capBits - bitPayload.length);
+        for (let i = 0; i < termLen; i++) bitPayload.push(0);
+        while (bitPayload.length % 8 !== 0) bitPayload.push(0);
+
+        const dataCW = [];
+        for (let i = 0; i < bitPayload.length; i += 8) {
+          let b = 0;
+          for (let j = 0; j < 8; j++) b = (b << 1) | bitPayload[i + j];
+          dataCW.push(b);
+        }
+
+        const padBytes = [0xec, 0x11];
+        let padIdx = 0;
+        while (dataCW.length < dataCapBytes) {
+          dataCW.push(padBytes[padIdx & 1]);
+          padIdx++;
+        }
+
+        // 分块计算 Reed-Solomon 纠错码并交织
+        const [ecPerBlock, g1b, g1d, g2b, g2d] = EC_TABLE[eccLevel][chosenVer];
+        const blocks = [];
+        const ecBlocks = [];
+        let offset = 0;
+
+        for (let i = 0; i < g1b; i++) {
+          const blk = dataCW.slice(offset, offset + g1d);
+          offset += g1d;
+          blocks.push(blk);
+          ecBlocks.push(rsComputeEc(blk, ecPerBlock));
+        }
+        for (let i = 0; i < g2b; i++) {
+          const blk = dataCW.slice(offset, offset + g2d);
+          offset += g2d;
+          blocks.push(blk);
+          ecBlocks.push(rsComputeEc(blk, ecPerBlock));
+        }
+
+        const maxDataLen = Math.max(g1d, g2d);
+        const interleaved = [];
+        for (let i = 0; i < maxDataLen; i++) {
+          for (let b = 0; b < blocks.length; b++) {
+            if (i < blocks[b].length) interleaved.push(blocks[b][i]);
+          }
+        }
+        for (let i = 0; i < ecPerBlock; i++) {
+          for (let b = 0; b < ecBlocks.length; b++) {
+            interleaved.push(ecBlocks[b][i]);
+          }
+        }
+
+        return {
+          version: chosenVer,
+          mode: useAlpha ? 'Alphanumeric' : 'UTF-8 Byte',
+          codewords: interleaved,
+        };
+      }
+
+      function createBaseMatrix(ver) {
+        const size = ver * 4 + 17;
+        const modules = Array.from({ length: size }, () => new Uint8Array(size));
+        const isFunc = Array.from({ length: size }, () => new Uint8Array(size));
+
+        function setFunc(r, c, dark) {
+          if (r < 0 || r >= size || c < 0 || c >= size) return;
+          modules[r][c] = dark ? 1 : 0;
+          isFunc[r][c] = 1;
+        }
+
+        // Finder patterns + separators
+        function drawFinder(top, left) {
+          for (let r = -1; r <= 7; r++) {
+            for (let c = -1; c <= 7; c++) {
+              const rr = top + r;
+              const cc = left + c;
+              if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
+              const inSep = r === -1 || r === 7 || c === -1 || c === 7;
+              const dark =
+                !inSep &&
+                (r === 0 || r === 6 || c === 0 || c === 6 || (r >= 2 && r <= 4 && c >= 2 && c <= 4));
+              setFunc(rr, cc, dark);
+            }
+          }
+        }
+        drawFinder(0, 0);
+        drawFinder(0, size - 7);
+        drawFinder(size - 7, 0);
+
+        // Timing patterns
+        for (let i = 8; i < size - 8; i++) {
+          setFunc(6, i, i % 2 === 0);
+          setFunc(i, 6, i % 2 === 0);
+        }
+
+        // Alignment patterns
+        const centers = ALIGN_CENTERS[ver];
+        for (let i = 0; i < centers.length; i++) {
+          for (let j = 0; j < centers.length; j++) {
+            const cr = centers[i];
+            const cc = centers[j];
+            if (
+              (cr <= 8 && cc <= 8) ||
+              (cr <= 8 && cc >= size - 9) ||
+              (cr >= size - 9 && cc <= 8)
+            ) {
+              continue;
+            }
+            for (let dr = -2; dr <= 2; dr++) {
+              for (let dc = -2; dc <= 2; dc++) {
+                const dist = Math.max(Math.abs(dr), Math.abs(dc));
+                setFunc(cr + dr, cc + dc, dist === 2 || dist === 0);
+              }
+            }
+          }
+        }
+
+        // Format info reserve + Dark module
+        for (let i = 0; i <= 8; i++) {
+          if (i !== 6) {
+            setFunc(8, i, false);
+            setFunc(i, 8, false);
+          }
+        }
+        for (let i = 0; i < 8; i++) {
+          setFunc(8, size - 1 - i, false);
+          setFunc(size - 1 - i, 8, false);
+        }
+        setFunc(4 * ver + 9, 8, true);
+
+        // Version info (V >= 7)
+        if (ver >= 7) {
+          const vbits = computeVersionBits(ver);
+          for (let i = 0; i < 18; i++) {
+            const bit = ((vbits >>> i) & 1) === 1;
+            const r = Math.floor(i / 3);
+            const c = size - 11 + (i % 3);
+            setFunc(r, c, bit);
+            setFunc(c, r, bit);
+          }
+        }
+
+        return { size, modules, isFunc };
+      }
+
+      function placeDataBits(size, modules, isFunc, codewords) {
+        let bitIdx = 0;
+        const totalBits = codewords.length * 8;
+        let upward = true;
+
+        for (let right = size - 1; right >= 1; right -= 2) {
+          if (right === 6) right = 5;
+          for (let step = 0; step < size; step++) {
+            const r = upward ? size - 1 - step : step;
+            for (let dx = 0; dx < 2; dx++) {
+              const c = right - dx;
+              if (!isFunc[r][c]) {
+                let dark = 0;
+                if (bitIdx < totalBits) {
+                  dark = (codewords[bitIdx >>> 3] >>> (7 - (bitIdx & 7))) & 1;
+                  bitIdx++;
+                }
+                modules[r][c] = dark;
+              }
+            }
+          }
+          upward = !upward;
+        }
+      }
+
+      function maskPredicate(maskIdx, r, c) {
+        switch (maskIdx) {
+          case 0: return (r + c) % 2 === 0;
+          case 1: return r % 2 === 0;
+          case 2: return c % 3 === 0;
+          case 3: return (r + c) % 3 === 0;
+          case 4: return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0;
+          case 5: return ((r * c) % 2) + ((r * c) % 3) === 0;
+          case 6: return (((r * c) % 2) + ((r * c) % 3)) % 2 === 0;
+          case 7: return (((r + c) % 2) + ((r * c) % 3)) % 2 === 0;
+          default: return false;
+        }
+      }
+
+      function writeFormatInfo(size, modules, eccLevel, maskIdx) {
+        const fbits = computeFormatBits(eccLevel, maskIdx);
+        // Bit 0..14: MSB(14) 放在 (8,0) / (size-1,8)，LSB(0) 放在 (0,8) / (8,size-1)
+        const bit = (i) => (fbits >>> i) & 1;
+
+        // 左上角横竖
+        for (let i = 0; i <= 5; i++) modules[8][i] = bit(14 - i);
+        modules[8][7] = bit(8);
+        modules[8][8] = bit(7);
+        modules[7][8] = bit(6);
+        for (let i = 0; i <= 5; i++) modules[5 - i][8] = bit(5 - i);
+
+        // 左下角竖 + 右上角横
+        for (let i = 0; i < 7; i++) modules[size - 1 - i][8] = bit(14 - i);
+        for (let i = 0; i < 8; i++) modules[8][size - 8 + i] = bit(7 - i);
+      }
+
+      function calcPenalty(size, m) {
+        let score = 0;
+        // 规则 1：同色连续 5 格及以上
+        for (let r = 0; r < size; r++) {
+          let runColor = m[r][0], runLen = 1;
+          for (let c = 1; c < size; c++) {
+            if (m[r][c] === runColor) {
+              runLen++;
+            } else {
+              if (runLen >= 5) score += 3 + (runLen - 5);
+              runColor = m[r][c];
+              runLen = 1;
+            }
+          }
+          if (runLen >= 5) score += 3 + (runLen - 5);
+        }
+        for (let c = 0; c < size; c++) {
+          let runColor = m[0][c], runLen = 1;
+          for (let r = 1; r < size; r++) {
+            if (m[r][c] === runColor) {
+              runLen++;
+            } else {
+              if (runLen >= 5) score += 3 + (runLen - 5);
+              runColor = m[r][c];
+              runLen = 1;
+            }
+          }
+          if (runLen >= 5) score += 3 + (runLen - 5);
+        }
+
+        // 规则 2：2x2 同色块
+        for (let r = 0; r < size - 1; r++) {
+          for (let c = 0; c < size - 1; c++) {
+            const v = m[r][c];
+            if (v === m[r][c + 1] && v === m[r + 1][c] && v === m[r + 1][c + 1]) score += 3;
+          }
+        }
+
+        // 规则 3：1:1:3:1:1 类似定位符样式
+        const p1 = [1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0];
+        const p2 = [0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1];
+        for (let r = 0; r < size; r++) {
+          for (let c = 0; c <= size - 11; c++) {
+            let m1 = true, m2 = true;
+            for (let k = 0; k < 11; k++) {
+              if (m[r][c + k] !== p1[k]) m1 = false;
+              if (m[r][c + k] !== p2[k]) m2 = false;
+            }
+            if (m1 || m2) score += 40;
+          }
+        }
+        for (let c = 0; c < size; c++) {
+          for (let r = 0; r <= size - 11; r++) {
+            let m1 = true, m2 = true;
+            for (let k = 0; k < 11; k++) {
+              if (m[r + k][c] !== p1[k]) m1 = false;
+              if (m[r + k][c] !== p2[k]) m2 = false;
+            }
+            if (m1 || m2) score += 40;
+          }
+        }
+
+        // 规则 4：深浅模块比例偏离 50%
+        let darkCount = 0;
+        for (let r = 0; r < size; r++) {
+          for (let c = 0; c < size; c++) darkCount += m[r][c];
+        }
+        const percent = (darkCount * 100) / (size * size);
+        const k = Math.floor(Math.abs(percent - 50) / 5);
+        score += k * 10;
+        return score;
+      }
+
+      function encode(text, eccLevel = 'M') {
+        if (!text) throw new Error('任务码内容不能为空');
+        const { version, mode, codewords } = buildCodewords(text, eccLevel);
+        const base = createBaseMatrix(version);
+        placeDataBits(base.size, base.modules, base.isFunc, codewords);
+
+        let bestMask = 0;
+        let bestPenalty = Infinity;
+        let bestMatrix = null;
+
+        for (let mask = 0; mask < 8; mask++) {
+          const cand = base.modules.map((row) => Uint8Array.from(row));
+          for (let r = 0; r < base.size; r++) {
+            for (let c = 0; c < base.size; c++) {
+              if (!base.isFunc[r][c] && maskPredicate(mask, r, c)) {
+                cand[r][c] ^= 1;
+              }
+            }
+          }
+          writeFormatInfo(base.size, cand, eccLevel, mask);
+          const penalty = calcPenalty(base.size, cand);
+          if (penalty < bestPenalty) {
+            bestPenalty = penalty;
+            bestMask = mask;
+            bestMatrix = cand;
+          }
+        }
+
+        return {
+          text,
+          version,
+          eccLevel,
+          mode,
+          mask: bestMask,
+          size: base.size,
+          modules: bestMatrix,
+        };
+      }
+
+      function toSvgString(qr, quietZone = 4, physicalMm = null) {
+        const total = qr.size + quietZone * 2;
+        const paths = [];
+        for (let r = 0; r < qr.size; r++) {
+          let c = 0;
+          while (c < qr.size) {
+            if (qr.modules[r][c]) {
+              const start = c;
+              while (c < qr.size && qr.modules[r][c]) c++;
+              paths.push(`M${start + quietZone},${r + quietZone}h${c - start}v1h-${c - start}z`);
+            } else {
+              c++;
+            }
+          }
+        }
+        const dimAttrs = physicalMm
+          ? `width="${physicalMm}mm" height="${physicalMm}mm"`
+          : `width="100%" height="100%"`;
+        return (
+          `<svg xmlns="http://www.w3.org/2000/svg" ${dimAttrs} viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges">` +
+          `<rect width="${total}" height="${total}" fill="#ffffff"/>` +
+          `<path fill="#000000" d="${paths.join('')}"/>` +
+          `</svg>`
+        );
+      }
+
+      return { encode, toSvgString };
+    })();
+
+    /* ==========================================================================
+     * 2. PNG 300 DPI (pHYs chunk) 注入工具：让打印店直接按 297×210 mm 精确输出
+     * ========================================================================== */
+    function injectPngDpi(pngBytes, dpi = 300) {
+      const ppm = Math.round(dpi / 0.0254); // 300 DPI -> 11811 pixels/meter
+      const crcTable = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        crcTable[n] = c >>> 0;
+      }
+      function crc32(bytes) {
+        let c = 0xffffffff;
+        for (let i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+        return (c ^ 0xffffffff) >>> 0;
+      }
+
+      // pHYs chunk: 4(len=9) + 4("pHYs") + 9(data) + 4(crc) = 21 bytes
+      const phys = new Uint8Array(21);
+      const dv = new DataView(phys.buffer);
+      dv.setUint32(0, 9);
+      phys[4] = 0x70; phys[5] = 0x48; phys[6] = 0x59; phys[7] = 0x73; // "pHYs"
+      dv.setUint32(8, ppm);
+      dv.setUint32(12, ppm);
+      phys[16] = 1; // unit = meter
+      dv.setUint32(17, crc32(phys.subarray(4, 17)));
+
+      // 插入到 IHDR (8字节签名 + 25字节 IHDR = 33) 之后
+      const out = new Uint8Array(pngBytes.length + phys.length);
+      out.set(pngBytes.subarray(0, 33), 0);
+      out.set(phys, 33);
+      out.set(pngBytes.subarray(33), 33 + phys.length);
+      return out;
+    }
+
+    /* ==========================================================================
+     * 3. 2027 附件5 智能搬运初赛规则与校验逻辑
+     * ========================================================================== */
+    const COLORS = {
+      1: { id: 1, name: '红色', hex: '#ef4444', textLight: true },
+      2: { id: 2, name: '黄色', hex: '#eab308', textLight: false },
+      3: { id: 3, name: '蓝色', hex: '#2563eb', textLight: true },
+      4: { id: 4, name: '绿色', hex: '#16a34a', textLight: true },
+      5: { id: 5, name: '黑色', hex: '#18181b', textLight: true },
+      6: { id: 6, name: '浅蓝', hex: '#38bdf8', textLight: false },
+    };
+
+    const OFFICIAL_SAMPLE = '156+123+516+231';
+
+    function shuffleArray(arr) {
+      const a = arr.slice();
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
+
+    function generateStrictRandomCode(requireDiffBatchOrder = true) {
+      const picked = shuffleArray([1, 2, 3, 4, 5, 6]).slice(0, 3);
+      const b1c = picked;
+      const b1p = shuffleArray([1, 2, 3]);
+      let b2c = shuffleArray(picked);
+      if (requireDiffBatchOrder) {
+        while (b2c.join('') === b1c.join('')) {
+          b2c = shuffleArray(picked);
+        }
+      }
+      const b2p = shuffleArray([1, 2, 3]);
+      return `${b1c.join('')}+${b1p.join('')}+${b2c.join('')}+${b2p.join('')}`;
+    }
+
+    function parseStrictTaskCode(raw) {
+      const trimmed = raw.trim();
+      const parts = trimmed.split('+');
+      if (parts.length !== 4) {
+        return { valid: false, error: '需由 4 组 3 位数字以 "+" 连接，例如 156+123+516+231。' };
+      }
+      for (let i = 0; i < 4; i++) {
+        if (!/^\d{3}$/.test(parts[i])) {
+          return { valid: false, error: `第 ${i + 1} 组 "${parts[i]}" 须为 3 位数字。` };
+        }
+      }
+
+      const [b1c, b1p, b2c, b2p] = parts.map((p) => p.split('').map(Number));
+
+      if (b1c.some((n) => n < 1 || n > 6) || new Set(b1c).size !== 3) {
+        return { valid: false, error: '第 1 组（首批颜色）须从 1~6 中选取 3 个互不相同的颜色编号。' };
+      }
+      if (b1p.some((n) => n < 1 || n > 3) || new Set(b1p).size !== 3) {
+        return { valid: false, error: '第 2 组（首批放置圆环）须为 1、2、3 的全排列。' };
+      }
+      if (b2c.some((n) => n < 1 || n > 6) || new Set(b2c).size !== 3) {
+        return { valid: false, error: '第 3 组（二批颜色）须从 1~6 中选取 3 个互不相同的颜色编号。' };
+      }
+      const set1 = [...b1c].sort().join('');
+      const set2 = [...b2c].sort().join('');
+      if (set1 !== set2) {
+        return {
+          valid: false,
+          error: `第 3 组颜色 (${b2c.join('')}) 与第 1 组 (${b1c.join('')}) 不属于同 3 种物料；附件5要求初赛搬运同一组 3 种颜色且第二批在暂存区同色码垛。`,
+        };
+      }
+      if (b2p.some((n) => n < 1 || n > 3) || new Set(b2p).size !== 3) {
+        return { valid: false, error: '第 4 组（二批粗加工圆环）须为 1、2、3 的全排列。' };
+      }
+
+      // 推导第二批在暂存区的码垛圆环号（必须叠放在第一批同色物料上方）
+      const colorToTempRing = {};
+      for (let i = 0; i < 3; i++) colorToTempRing[b1c[i]] = b1p[i];
+      const b2TempStackRings = b2c.map((cid) => colorToTempRing[cid]);
+
+      return {
+        valid: true,
+        code: trimmed,
+        b1c,
+        b1p,
+        b2c,
+        b2p,
+        b2TempStackRings,
+      };
+    }
+
+    /* ==========================================================================
+     * 4. 应用状态与渲染逻辑
+     * ========================================================================== */
+    const state = {
+      mode: 'strict', // 'strict' | 'free'
+      code: OFFICIAL_SAMPLE,
+      b1c: [1, 5, 6],
+      b1p: [1, 2, 3],
+      b2c: [5, 1, 6],
+      b2p: [2, 3, 1],
+      ecc: 'M',
+      quietZone: 4,
+      showCornerText: false,
+      printGuides: false,
+      screenGuides: true,
+      requireDiffBatchOrder: true,
+      queue: [],
+      pickingSlot: null, // { group: 'b1c'|'b1p'|'b2c'|'b2p', index: 0|1|2 }
+      lastQr: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = $('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+    }
+
+    function syncArraysFromCode(parsed) {
+      if (!parsed || !parsed.valid) return;
+      state.b1c = parsed.b1c.slice();
+      state.b1p = parsed.b1p.slice();
+      state.b2c = parsed.b2c.slice();
+      state.b2p = parsed.b2p.slice();
+    }
+
+    function syncCodeFromArrays() {
+      state.code = `${state.b1c.join('')}+${state.b1p.join('')}+${state.b2c.join('')}+${state.b2p.join('')}`;
+      $('taskCodeInput').value = state.code;
+    }
+
+    function renderColorPalette() {
+      const wrap = $('colorPalette');
+      const selectedSet = new Set(state.b1c);
+      $('selectedColorsCount').textContent = `已选 ${selectedSet.size}/3`;
+      wrap.innerHTML = '';
+
+      for (let id = 1; id <= 6; id++) {
+        const c = COLORS[id];
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `color-chip ${selectedSet.has(id) ? 'selected' : ''}`;
+        btn.innerHTML = `<span class="color-dot" style="background:${c.hex}"></span><span>${id} ${c.name}</span>`;
+        btn.addEventListener('click', () => {
+          if (selectedSet.has(id)) {
+            showToast('需保持 3 种颜色：请直接点击未选中的颜色来替换');
+            return;
+          }
+          // 替换第 3 个颜色并同步到第二批中对应旧颜色
+          const oldId = state.b1c[2];
+          state.b1c[2] = id;
+          const idx2 = state.b2c.indexOf(oldId);
+          if (idx2 !== -1) state.b2c[idx2] = id;
+          state.pickingSlot = null;
+          syncCodeFromArrays();
+          renderAll();
+        });
+        wrap.appendChild(btn);
+      }
+    }
+
+    function renderSlotGroup(containerId, groupKey, values, isColor) {
+      const wrap = $(containerId);
+      wrap.innerHTML = '';
+      values.forEach((val, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isPicking =
+          state.pickingSlot &&
+          state.pickingSlot.group === groupKey &&
+          state.pickingSlot.index === idx;
+        btn.className = `slot-btn ${isPicking ? 'picking' : ''}`;
+
+        if (isColor) {
+          const c = COLORS[val];
+          btn.innerHTML =
+            `<span style="display:flex;align-items:center;gap:4px;">` +
+            `<span class="color-dot" style="width:10px;height:10px;background:${c.hex}"></span>${val}` +
+            `</span><span class="slot-sub">${c.name}</span>`;
+        } else {
+          btn.innerHTML = `<span>${val} 号环</span><span class="slot-sub">第 ${idx + 1} 个</span>`;
+        }
+
+        btn.addEventListener('click', () => {
+          if (state.pickingSlot && state.pickingSlot.group === groupKey) {
+            const from = state.pickingSlot.index;
+            if (from !== idx) {
+              const arr = state[groupKey];
+              [arr[from], arr[idx]] = [arr[idx], arr[from]];
+              syncCodeFromArrays();
+            }
+            state.pickingSlot = null;
+            renderAll();
+          } else {
+            state.pickingSlot = { group: groupKey, index: idx };
+            renderStrictBuilder();
+          }
+        });
+        wrap.appendChild(btn);
+      });
+    }
+
+    function renderStrictBuilder() {
+      const show = state.mode === 'strict';
+      $('strictBuilder').style.display = show ? 'flex' : 'none';
+      $('diffBatchWrap').style.display = show ? 'flex' : 'none';
+      if (!show) return;
+      renderColorPalette();
+      renderSlotGroup('slotsB1C', 'b1c', state.b1c, true);
+      renderSlotGroup('slotsB1P', 'b1p', state.b1p, false);
+      renderSlotGroup('slotsB2C', 'b2c', state.b2c, true);
+      renderSlotGroup('slotsB2P', 'b2p', state.b2p, false);
+    }
+
+    function renderBreakdown(parsed) {
+      const card = $('taskBreakdownCard');
+      const box = $('taskBreakdown');
+      if (!parsed || !parsed.valid) {
+        if (state.mode === 'free') {
+          card.style.display = 'none';
+          return;
+        }
+        card.style.display = 'block';
+        box.innerHTML = '<div class="queue-empty">输入合法的初赛任务码后，此处将自动展示两批搬运与码垛对应关系。</div>';
+        return;
+      }
+      card.style.display = 'block';
+
+      const b1Items = parsed.b1c
+        .map((cid, i) => {
+          const c = COLORS[cid];
+          const ring = parsed.b1p[i];
+          return `
+            <div class="flow-item">
+              <div class="flow-color"><span class="color-dot" style="width:10px;height:10px;background:${c.hex}"></span>#${i + 1} ${c.name}(${cid})</div>
+              <div class="flow-meta">粗加工: ${ring} 号环</div>
+              <div class="flow-meta">暂存一层: ${ring} 号环</div>
+            </div>`;
+        })
+        .join('');
+
+      const b2Items = parsed.b2c
+        .map((cid, i) => {
+          const c = COLORS[cid];
+          const roughRing = parsed.b2p[i];
+          const stackRing = parsed.b2TempStackRings[i];
+          return `
+            <div class="flow-item">
+              <div class="flow-color"><span class="color-dot" style="width:10px;height:10px;background:${c.hex}"></span>#${i + 1} ${c.name}(${cid})</div>
+              <div class="flow-meta">粗加工: ${roughRing} 号环</div>
+              <div class="flow-meta" style="color:var(--primary);font-weight:600;">暂存码垛: ${stackRing} 号环</div>
+            </div>`;
+        })
+        .join('');
+
+      box.innerHTML = `
+        <div class="batch-card">
+          <div class="batch-card-head">
+            <span>第一批（${parsed.b1c.join('')} → ${parsed.b1p.join('')}）</span>
+            <span style="font-size:11px;font-weight:500;color:var(--text-muted);">原料区 → 粗加工 → 暂存区一层</span>
+          </div>
+          <div class="flow-list">${b1Items}</div>
+        </div>
+        <div class="batch-card">
+          <div class="batch-card-head">
+            <span>第二批（${parsed.b2c.join('')} → ${parsed.b2p.join('')}）</span>
+            <span style="font-size:11px;font-weight:500;color:var(--text-muted);">暂存区自动同色码垛至 ${parsed.b2TempStackRings.join('→')} 号环</span>
+          </div>
+          <div class="flow-list">${b2Items}</div>
+        </div>`;
+    }
+
+    function renderQueue() {
+      $('queueCount').textContent = `${state.queue.length} 页`;
+      $('btnPrintQueue').disabled = state.queue.length === 0;
+      $('btnClearQueue').disabled = state.queue.length === 0;
+
+      const list = $('queueList');
+      if (state.queue.length === 0) {
+        list.innerHTML = '<div class="queue-empty">暂无排队任务。可点击上方「+ 随机生成 5 张」或「+ 加入批量打印队列」，一次导出多页 A4 PDF。</div>';
+        return;
+      }
+
+      list.innerHTML = '';
+      state.queue.forEach((code, idx) => {
+        const row = document.createElement('div');
+        row.className = `queue-item ${code === state.code.trim() ? 'active' : ''}`;
+        row.innerHTML = `
+          <span style="font-family:var(--mono);color:var(--text-muted);width:22px;">#${idx + 1}</span>
+          <span class="queue-code" title="点击预览该任务码">${escapeHtml(code)}</span>
+          <button class="btn btn-sm" style="padding:2px 8px;font-size:11px;">删除</button>
+        `;
+        row.querySelector('.queue-code').addEventListener('click', () => {
+          state.code = code;
+          $('taskCodeInput').value = code;
+          const parsed = parseStrictTaskCode(code);
+          if (parsed.valid) {
+            syncArraysFromCode(parsed);
+          } else {
+            state.mode = 'free';
+          }
+          renderAll();
+        });
+        row.querySelector('button').addEventListener('click', () => {
+          state.queue.splice(idx, 1);
+          renderQueue();
+        });
+        list.appendChild(row);
+      });
+    }
+
+    function escapeHtml(s) {
+      return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderPreviewAndValidation() {
+      const input = $('taskCodeInput');
+      const banner = $('statusBanner');
+      const qrBox = $('previewQrBox');
+      const pills = $('specPills');
+      const statusPill = $('qrStatusPill');
+
+      $('tabStrict').classList.toggle('active', state.mode === 'strict');
+      $('tabFree').classList.toggle('active', state.mode === 'free');
+
+      const trimmed = state.code.trim();
+      const parsed = parseStrictTaskCode(trimmed);
+      let canEncode = false;
+
+      if (state.mode === 'strict') {
+        if (parsed.valid) {
+          input.classList.remove('invalid');
+          banner.className = 'status-banner ok';
+          banner.textContent = '符合 2027 附件5 智能搬运初赛任务码规范，可直接打印上场使用。';
+          canEncode = true;
+        } else {
+          input.classList.add('invalid');
+          banner.className = 'status-banner err';
+          banner.textContent = parsed.error;
+          canEncode = false;
+        }
+      } else {
+        if (!trimmed) {
+          input.classList.add('invalid');
+          banner.className = 'status-banner err';
+          banner.textContent = '请输入任意待编码文本（支持数字、字母、符号及 UTF-8 中文）。';
+          canEncode = false;
+        } else {
+          input.classList.remove('invalid');
+          banner.className = parsed.valid ? 'status-banner ok' : 'status-banner warn';
+          banner.textContent = parsed.valid
+            ? '自由模式：当前编码同时符合 2027 附件5 初赛规范。'
+            : '自由模式：将按原始文本直接生成 80×80mm 标准二维码（未启用初赛格式限制）。';
+          canEncode = true;
+        }
+      }
+
+      renderBreakdown(parsed);
+
+      // 屏幕辅助线与印刷辅助项
+      const showScreen = state.screenGuides;
+      $('screenCrossH').style.display = showScreen ? 'block' : 'none';
+      $('screenCrossV').style.display = showScreen ? 'block' : 'none';
+      $('screenGuideTop').style.display = showScreen ? 'block' : 'none';
+      $('screenGuideQr').style.display = showScreen ? 'block' : 'none';
+
+      qrBox.classList.toggle('show-frame', state.printGuides || state.screenGuides);
+      $('previewRuler').style.display = state.printGuides ? 'flex' : 'none';
+
+      const cornerEl = $('previewCornerCode');
+      cornerEl.style.display = state.showCornerText && trimmed ? 'block' : 'none';
+      cornerEl.textContent = trimmed;
+
+      if (!canEncode) {
+        state.lastQr = null;
+        qrBox.innerHTML = '<div style="font-size:12px;color:#b91c1c;text-align:center;padding:8px;">任务码无效<br/>请修正后生成</div>';
+        statusPill.innerHTML = '<strong style="color:var(--danger);">待修正</strong>';
+        pills.innerHTML = '';
+        setExportDisabled(true);
+        return;
+      }
+
+      try {
+        const qr = QRCore.encode(trimmed, state.ecc);
+        state.lastQr = qr;
+        qrBox.innerHTML = QRCore.toSvgString(qr, state.quietZone);
+
+        const totalModules = qr.size + state.quietZone * 2;
+        const moduleMm = 80 / totalModules;
+        const coreMm = moduleMm * qr.size;
+        const borderMm = moduleMm * state.quietZone;
+
+        statusPill.innerHTML = `<strong style="color:var(--success);">可扫码</strong> V${qr.version}-${qr.eccLevel}`;
+        pills.innerHTML = `
+          <span class="spec-pill"><strong>纸张</strong> A4 横放 297×210 mm</span>
+          <span class="spec-pill"><strong>含白边</strong> 80.0×80.0 mm</span>
+          <span class="spec-pill"><strong>码芯</strong> ${coreMm.toFixed(1)} mm（白边 ${borderMm.toFixed(1)} mm）</span>
+          <span class="spec-pill"><strong>矩阵</strong> ${qr.size}×${qr.size}（${moduleMm.toFixed(2)} mm/格）</span>
+          <span class="spec-pill"><strong>模式</strong> ${qr.mode}</span>
+        `;
+        setExportDisabled(false);
+      } catch (err) {
+        state.lastQr = null;
+        qrBox.innerHTML = `<div style="font-size:12px;color:#b91c1c;text-align:center;padding:8px;">${escapeHtml(err.message)}</div>`;
+        statusPill.innerHTML = '<strong style="color:var(--danger);">编码超限</strong>';
+        pills.innerHTML = '';
+        setExportDisabled(true);
+      }
+    }
+
+    function setExportDisabled(disabled) {
+      $('btnPrintCurrent').disabled = disabled;
+      $('btnTopPrintCurrent').disabled = disabled;
+      $('btnOpenFullscreen').disabled = disabled;
+      $('btnTopFullscreen').disabled = disabled;
+      $('btnDownloadPngA4').disabled = disabled;
+      $('btnTopExportPng').disabled = disabled;
+      $('btnDownloadSvg80').disabled = disabled;
+    }
+
+    function renderAll() {
+      renderStrictBuilder();
+      renderPreviewAndValidation();
+      renderQueue();
+      if (fsState.open) renderFullscreen();
+    }
+
+    /* ==========================================================================
+     * 5. 1:1 真实物理尺寸打印 / PDF & 300DPI PNG / 80mm SVG 导出
+     * ========================================================================== */
+    function printCodes(codeList) {
+      if (!codeList || codeList.length === 0) return;
+      const root = $('print-root');
+      root.innerHTML = '';
+
+      for (const code of codeList) {
+        const qr = QRCore.encode(code, state.ecc);
+        const sheet = document.createElement('div');
+        sheet.className = 'print-sheet';
+
+        const qrBox = document.createElement('div');
+        qrBox.className = `print-qr-box ${state.printGuides ? 'show-frame' : ''}`;
+        qrBox.innerHTML = QRCore.toSvgString(qr, state.quietZone, 80);
+        sheet.appendChild(qrBox);
+
+        if (state.showCornerText) {
+          const corner = document.createElement('div');
+          corner.className = 'print-corner-code';
+          corner.textContent = code;
+          sheet.appendChild(corner);
+        }
+
+        if (state.printGuides) {
+          const ruler = document.createElement('div');
+          ruler.className = 'print-ruler';
+          ruler.innerHTML = '<span>50 mm 校准标尺</span>';
+          sheet.appendChild(ruler);
+        }
+
+        root.appendChild(sheet);
+      }
+
+      const prevTitle = document.title;
+      document.title =
+        codeList.length === 1
+          ? `GC2027-QR-${codeList[0].replace(/[^0-9A-Za-z+_-]/g, '_')}`
+          : `GC2027-QR-Batch-${codeList.length}pages`;
+
+      window.print();
+      setTimeout(() => {
+        document.title = prevTitle;
+      }, 600);
+    }
+
+    function triggerDownload(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function downloadA4Png300Dpi() {
+      const qr = state.lastQr;
+      if (!qr) return;
+
+      // 300 DPI: 297mm = 3507.87 -> 3508 px; 210mm = 2480.31 -> 2480 px
+      // 80mm = 944.88 -> 945 px
+      const W = 3508;
+      const H = 2480;
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, W, H);
+
+      const qrPx = 945; // 80.01 mm @ 300 DPI
+      const qrLeft = Math.round((W - qrPx) / 2);
+      const qrTop = Math.round((H - qrPx) / 2);
+      const totalModules = qr.size + state.quietZone * 2;
+      const cell = qrPx / totalModules;
+
+      ctx.fillStyle = '#000000';
+      for (let r = 0; r < qr.size; r++) {
+        for (let c = 0; c < qr.size; c++) {
+          if (qr.modules[r][c]) {
+            const x0 = Math.floor(qrLeft + (c + state.quietZone) * cell);
+            const y0 = Math.floor(qrTop + (r + state.quietZone) * cell);
+            const x1 = Math.ceil(qrLeft + (c + state.quietZone + 1) * cell);
+            const y1 = Math.ceil(qrTop + (r + state.quietZone + 1) * cell);
+            ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+          }
+        }
+      }
+
+      if (state.printGuides) {
+        ctx.save();
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([12, 10]);
+        ctx.strokeRect(qrLeft + 1.5, qrTop + 1.5, qrPx - 3, qrPx - 3);
+        ctx.setLineDash([]);
+
+        // 50mm 校准标尺（10mm 边距 -> 118px; 50mm -> 591px）
+        const rx = 118;
+        const ry = H - 118;
+        const rw = 591;
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(rx, ry - 36);
+        ctx.lineTo(rx, ry);
+        ctx.lineTo(rx + rw, ry);
+        ctx.lineTo(rx + rw, ry - 36);
+        ctx.stroke();
+
+        ctx.fillStyle = '#475569';
+        ctx.font = 'bold 30px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('50 mm 校准标尺', rx + rw / 2, ry - 48);
+        ctx.restore();
+      }
+
+      if (state.showCornerText) {
+        ctx.save();
+        ctx.fillStyle = '#6b7280';
+        ctx.font = 'bold 36px Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(qr.text, W - 95, H - 83);
+        ctx.restore();
+      }
+
+      canvas.toBlob(async (blob) => {
+        if (!blob) return;
+        const buf = new Uint8Array(await blob.arrayBuffer());
+        const withDpi = injectPngDpi(buf, 300);
+        const safeName = qr.text.replace(/[^0-9A-Za-z+_-]/g, '_');
+        triggerDownload(
+          new Blob([withDpi], { type: 'image/png' }),
+          `GC2027-A4-300DPI-${safeName}.png`
+        );
+        showToast('已导出 300 DPI A4 横版 PNG（297×210 mm）');
+      }, 'image/png');
+    }
+
+    function downloadSvg80mm() {
+      const qr = state.lastQr;
+      if (!qr) return;
+      const svg = QRCore.toSvgString(qr, state.quietZone, 80);
+      const safeName = qr.text.replace(/[^0-9A-Za-z+_-]/g, '_');
+      triggerDownload(
+        new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }),
+        `GC2027-QR-80mm-${safeName}.svg`
+      );
+      showToast('已导出 80×80 mm 矢量 SVG');
+    }
+
+    /* ==========================================================================
+     * 6. PC / 平板全屏扫码调试模式（支持本机 80mm 校准、防过曝底色、防息屏）
+     * ========================================================================== */
+    const FS_SIZE_KEY = 'gc2027_qr_fs_80mm_px';
+    const fsState = {
+      open: false,
+      hudHidden: false,
+      sizePx: (() => {
+        try {
+          const saved = Number(localStorage.getItem(FS_SIZE_KEY));
+          if (saved >= 120 && saved <= 1200) return saved;
+        } catch {}
+        return 302; // 96 DPI 下名义 80mm ≈ 302.36px
+      })(),
+      bg: '#ffffff',
+      showFrame: false,
+      showCorner: true,
+      wakeLock: null,
+      hintTimer: null,
+    };
+
+    function getFsMaxPx() {
+      return Math.max(240, Math.floor(Math.min(window.innerWidth * 0.92, window.innerHeight * 0.88)));
+    }
+
+    function clampFsSize(px) {
+      return Math.max(120, Math.min(getFsMaxPx(), Math.round(px)));
+    }
+
+    function showFsHint(text) {
+      const pill = $('fsHintPill');
+      if (text) pill.textContent = text;
+      pill.classList.add('visible');
+      clearTimeout(fsState.hintTimer);
+      fsState.hintTimer = setTimeout(() => pill.classList.remove('visible'), 2400);
+    }
+
+    async function requestScreenWakeLock() {
+      try {
+        if ('wakeLock' in navigator && !fsState.wakeLock) {
+          fsState.wakeLock = await navigator.wakeLock.request('screen');
+          fsState.wakeLock.addEventListener('release', () => {
+            fsState.wakeLock = null;
+          });
+        }
+      } catch {}
+    }
+
+    async function releaseScreenWakeLock() {
+      try {
+        if (fsState.wakeLock) {
+          await fsState.wakeLock.release();
+          fsState.wakeLock = null;
+        }
+      } catch {}
+    }
+
+    function renderFullscreen() {
+      const overlay = $('fsOverlay');
+      if (!fsState.open || !state.lastQr) return;
+
+      const maxPx = getFsMaxPx();
+      const slider = $('fsSizeSlider');
+      slider.max = String(maxPx);
+      fsState.sizePx = clampFsSize(fsState.sizePx);
+      slider.value = String(fsState.sizePx);
+      $('fsSizeReadout').textContent = `${fsState.sizePx} px`;
+
+      overlay.style.backgroundColor = fsState.bg;
+      overlay.classList.toggle('hud-hidden', fsState.hudHidden);
+
+      const wrap = $('fsQrWrap');
+      wrap.style.width = `${fsState.sizePx}px`;
+      wrap.style.height = `${fsState.sizePx}px`;
+      wrap.style.backgroundColor = fsState.bg;
+      wrap.classList.toggle('show-frame', fsState.showFrame);
+      $('fsRulerTag').style.display = fsState.showFrame ? 'block' : 'none';
+
+      // SVG 内部背景跟随防过曝底色，避免二维码白边与屏幕底色出现色差框
+      const rawSvg = QRCore.toSvgString(state.lastQr, state.quietZone);
+      $('fsQrSvg').innerHTML =
+        fsState.bg === '#ffffff' ? rawSvg : rawSvg.replace('fill="#ffffff"', `fill="${fsState.bg}"`);
+
+      const code = state.lastQr.text;
+      $('fsCodeTag').textContent = code;
+      const corner = $('fsCornerCode');
+      corner.textContent = code;
+      corner.style.display = fsState.showCorner ? 'block' : 'none';
+
+      const hasQueue = state.queue.length > 0;
+      $('fsBtnPrevQ').style.display = hasQueue ? 'inline-flex' : 'none';
+      $('fsBtnNextQ').style.display = hasQueue ? 'inline-flex' : 'none';
+
+      $('fsBtnToggleFrame').classList.toggle('active', fsState.showFrame);
+      $('fsBtnToggleCorner').classList.toggle('active', fsState.showCorner);
+      document.querySelectorAll('[data-fs-bg]').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-fs-bg') === fsState.bg);
+      });
+    }
+
+    async function openFullscreenDebug() {
+      if (!state.lastQr) {
+        showToast('当前任务码无效，请先修正后再进入全屏调试');
+        return;
+      }
+      fsState.open = true;
+      fsState.hudHidden = false;
+      $('fsOverlay').classList.add('open');
+      document.body.style.overflow = 'hidden';
+      renderFullscreen();
+      showFsHint('轻触空白处隐藏 / 显示控制栏 · 空格随机换码 · Esc 退出');
+      requestScreenWakeLock();
+
+      const el = document.documentElement;
+      try {
+        if (el.requestFullscreen) {
+          await el.requestFullscreen();
+        } else if (el.webkitRequestFullscreen) {
+          el.webkitRequestFullscreen();
+        }
+      } catch {
+        // 平板 Safari 等不支持原生 Fullscreen API 时自动保持满屏覆层
+      }
+    }
+
+    async function closeFullscreenDebug(fromNativeExit = false) {
+      if (!fsState.open) return;
+      fsState.open = false;
+      $('fsOverlay').classList.remove('open');
+      document.body.style.overflow = '';
+      releaseScreenWakeLock();
+
+      if (!fromNativeExit) {
+        try {
+          if (document.fullscreenElement && document.exitFullscreen) {
+            await document.exitFullscreen();
+          } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+            document.webkitExitFullscreen();
+          }
+        } catch {}
+      }
+    }
+
+    function stepQueueInFullscreen(delta) {
+      if (state.queue.length === 0) return;
+      const curIdx = state.queue.indexOf(state.code.trim());
+      const nextIdx =
+        curIdx === -1
+          ? 0
+          : (curIdx + delta + state.queue.length) % state.queue.length;
+      const code = state.queue[nextIdx];
+      state.code = code;
+      $('taskCodeInput').value = code;
+      const parsed = parseStrictTaskCode(code);
+      if (parsed.valid) {
+        state.mode = 'strict';
+        syncArraysFromCode(parsed);
+      } else {
+        state.mode = 'free';
+      }
+      renderAll();
+      showFsHint(`队列第 ${nextIdx + 1} / ${state.queue.length} 张 · ${code}`);
+    }
+
+    /* ==========================================================================
+     * 7. 事件绑定
+     * ========================================================================== */
+    function handleRandom() {
+      state.mode = 'strict';
+      state.code = generateStrictRandomCode(state.requireDiffBatchOrder);
+      $('taskCodeInput').value = state.code;
+      syncArraysFromCode(parseStrictTaskCode(state.code));
+      state.pickingSlot = null;
+      renderAll();
+    }
+
+    $('btnRandom').addEventListener('click', handleRandom);
+    $('btnTopRandom').addEventListener('click', handleRandom);
+
+    $('btnLoadSample').addEventListener('click', () => {
+      state.mode = 'strict';
+      state.code = OFFICIAL_SAMPLE;
+      $('taskCodeInput').value = state.code;
+      syncArraysFromCode(parseStrictTaskCode(state.code));
+      state.pickingSlot = null;
+      renderAll();
+      showToast('已恢复附件5 官方示例：156+123+516+231');
+    });
+
+    $('tabStrict').addEventListener('click', () => {
+      state.mode = 'strict';
+      const parsed = parseStrictTaskCode(state.code);
+      if (parsed.valid) {
+        syncArraysFromCode(parsed);
+      } else {
+        syncCodeFromArrays();
+      }
+      renderAll();
+    });
+
+    $('tabFree').addEventListener('click', () => {
+      state.mode = 'free';
+      state.pickingSlot = null;
+      renderAll();
+    });
+
+    $('taskCodeInput').addEventListener('input', (e) => {
+      state.code = e.target.value;
+      const parsed = parseStrictTaskCode(state.code);
+      if (parsed.valid) syncArraysFromCode(parsed);
+      state.pickingSlot = null;
+      renderStrictBuilder();
+      renderPreviewAndValidation();
+      renderQueue();
+    });
+
+    $('btnCopyCode').addEventListener('click', async () => {
+      const text = state.code.trim();
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(`已复制：${text}`);
+      } catch {
+        $('taskCodeInput').select();
+        document.execCommand('copy');
+        showToast(`已复制：${text}`);
+      }
+    });
+
+    document.querySelectorAll('[data-shuffle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-shuffle');
+        const oldStr = state[key].join('');
+        let next = shuffleArray(state[key]);
+        if (next.join('') === oldStr) next = [next[1], next[2], next[0]];
+        state[key] = next;
+        state.pickingSlot = null;
+        syncCodeFromArrays();
+        renderAll();
+      });
+    });
+
+    $('chkDiffBatchOrder').addEventListener('change', (e) => {
+      state.requireDiffBatchOrder = e.target.checked;
+    });
+
+    $('selEcc').addEventListener('change', (e) => {
+      state.ecc = e.target.value;
+      renderPreviewAndValidation();
+    });
+
+    $('selQuiet').addEventListener('change', (e) => {
+      state.quietZone = Number(e.target.value);
+      renderPreviewAndValidation();
+    });
+
+    $('chkShowCornerText').addEventListener('change', (e) => {
+      state.showCornerText = e.target.checked;
+      renderPreviewAndValidation();
+    });
+
+    $('chkPrintGuides').addEventListener('change', (e) => {
+      state.printGuides = e.target.checked;
+      renderPreviewAndValidation();
+    });
+
+    $('chkScreenGuides').addEventListener('change', (e) => {
+      state.screenGuides = e.target.checked;
+      renderPreviewAndValidation();
+    });
+
+    $('btnAddQueue').addEventListener('click', () => {
+      if (!state.lastQr) {
+        showToast('当前任务码无效，无法加入队列');
+        return;
+      }
+      const code = state.code.trim();
+      if (state.queue.includes(code)) {
+        showToast('该任务码已在打印队列中');
+        return;
+      }
+      state.queue.push(code);
+      renderQueue();
+      showToast(`已加入打印队列（共 ${state.queue.length} 页）`);
+    });
+
+    function addRandomBatch(count) {
+      let added = 0;
+      let guard = 0;
+      while (added < count && guard < count * 20) {
+        guard++;
+        const code = generateStrictRandomCode(state.requireDiffBatchOrder);
+        if (!state.queue.includes(code)) {
+          state.queue.push(code);
+          added++;
+        }
+      }
+      renderQueue();
+      showToast(`已随机加入 ${added} 张不重复任务板`);
+    }
+
+    $('btnBatchAdd5').addEventListener('click', () => addRandomBatch(5));
+    $('btnBatchAdd10').addEventListener('click', () => addRandomBatch(10));
+
+    $('btnClearQueue').addEventListener('click', () => {
+      state.queue = [];
+      renderQueue();
+      showToast('已清空打印队列');
+    });
+
+    $('btnPrintQueue').addEventListener('click', () => {
+      if (state.queue.length === 0) return;
+      printCodes(state.queue);
+    });
+
+    $('btnPrintCurrent').addEventListener('click', () => {
+      if (!state.lastQr) return;
+      printCodes([state.code.trim()]);
+    });
+
+    $('btnTopPrintCurrent').addEventListener('click', () => {
+      if (!state.lastQr) return;
+      printCodes([state.code.trim()]);
+    });
+
+    $('btnDownloadPngA4').addEventListener('click', downloadA4Png300Dpi);
+    $('btnTopExportPng').addEventListener('click', downloadA4Png300Dpi);
+    $('btnDownloadSvg80').addEventListener('click', downloadSvg80mm);
+
+    // 全屏扫码调试事件绑定
+    $('btnOpenFullscreen').addEventListener('click', openFullscreenDebug);
+    $('btnTopFullscreen').addEventListener('click', openFullscreenDebug);
+    $('fsBtnExit').addEventListener('click', () => closeFullscreenDebug(false));
+    $('fsBtnRandom').addEventListener('click', () => {
+      handleRandom();
+      showFsHint(`已切换：${state.code}`);
+    });
+    $('fsBtnPrevQ').addEventListener('click', () => stepQueueInFullscreen(-1));
+    $('fsBtnNextQ').addEventListener('click', () => stepQueueInFullscreen(1));
+    $('fsBtnHideHud').addEventListener('click', () => {
+      fsState.hudHidden = true;
+      renderFullscreen();
+      showFsHint('控制栏已隐藏 · 轻触屏幕任意处恢复');
+    });
+
+    $('fsOverlay').addEventListener('click', (e) => {
+      if (e.target.closest('#fsDock')) return;
+      fsState.hudHidden = !fsState.hudHidden;
+      renderFullscreen();
+    });
+
+    $('fsSizeSlider').addEventListener('input', (e) => {
+      fsState.sizePx = clampFsSize(Number(e.target.value));
+      renderFullscreen();
+    });
+
+    $('fsBtnSizeDown').addEventListener('click', () => {
+      fsState.sizePx = clampFsSize(fsState.sizePx - 6);
+      renderFullscreen();
+    });
+
+    $('fsBtnSizeUp').addEventListener('click', () => {
+      fsState.sizePx = clampFsSize(fsState.sizePx + 6);
+      renderFullscreen();
+    });
+
+    $('fsBtnSave80').addEventListener('click', () => {
+      try {
+        localStorage.setItem(FS_SIZE_KEY, String(fsState.sizePx));
+        showFsHint(`已记住本设备 80×80mm 尺寸：${fsState.sizePx} px`);
+      } catch {
+        showFsHint(`当前尺寸：${fsState.sizePx} px（本地存储不可用）`);
+      }
+    });
+
+    $('fsBtnFitLarge').addEventListener('click', () => {
+      fsState.sizePx = clampFsSize(Math.min(window.innerWidth, window.innerHeight) * 0.65);
+      renderFullscreen();
+    });
+
+    $('fsBtnToggleFrame').addEventListener('click', () => {
+      fsState.showFrame = !fsState.showFrame;
+      renderFullscreen();
+    });
+
+    $('fsBtnToggleCorner').addEventListener('click', () => {
+      fsState.showCorner = !fsState.showCorner;
+      renderFullscreen();
+    });
+
+    document.querySelectorAll('[data-fs-bg]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        fsState.bg = btn.getAttribute('data-fs-bg');
+        renderFullscreen();
+      });
+    });
+
+    document.addEventListener('fullscreenchange', () => {
+      if (!document.fullscreenElement && fsState.open) {
+        closeFullscreenDebug(true);
+      }
+    });
+    document.addEventListener('webkitfullscreenchange', () => {
+      if (!document.webkitFullscreenElement && fsState.open) {
+        closeFullscreenDebug(true);
+      }
+    });
+
+    window.addEventListener('resize', () => {
+      if (fsState.open) renderFullscreen();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && fsState.open) {
+        requestScreenWakeLock();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      const tag = (e.target && e.target.tagName) || '';
+      const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+      if (fsState.open) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeFullscreenDebug(false);
+        } else if (e.key === ' ' || e.key === 'r' || e.key === 'R') {
+          e.preventDefault();
+          handleRandom();
+          showFsHint(`已切换：${state.code}`);
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          stepQueueInFullscreen(-1);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          stepQueueInFullscreen(1);
+        } else if (e.key === '+' || e.key === '=') {
+          e.preventDefault();
+          fsState.sizePx = clampFsSize(fsState.sizePx + 6);
+          renderFullscreen();
+        } else if (e.key === '-' || e.key === '_') {
+          e.preventDefault();
+          fsState.sizePx = clampFsSize(fsState.sizePx - 6);
+          renderFullscreen();
+        } else if (e.key === 'h' || e.key === 'H') {
+          e.preventDefault();
+          fsState.hudHidden = !fsState.hudHidden;
+          renderFullscreen();
+        }
+        return;
+      }
+
+      if (!inInput && (e.key === 'f' || e.key === 'F')) {
+        e.preventDefault();
+        openFullscreenDebug();
+      }
+    });
+
+    // 首次渲染
+    renderAll();
+  </script>
+</body>
+</html>

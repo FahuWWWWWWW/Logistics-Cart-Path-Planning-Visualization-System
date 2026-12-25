@@ -16,6 +16,8 @@ export type TxFrameType =
   | 'EMERGENCY_STOP'
   | 'REQ_STATUS'
   | 'REQ_BLACKBOX'
+  | 'ARM_OFFSET'
+  | 'TASK_CODE'
   | 'RESET';
 
 export type RxFrameType =
@@ -102,6 +104,8 @@ export interface BridgeMeta {
   remoteOpen: boolean;
   remotePort: string | null;
   clients: number;
+  reconnecting?: boolean;
+  targetPort?: string | null;
 }
 
 export interface LogEntry {
@@ -361,14 +365,40 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
     example: '{"ver":"1.0.0","type":"ARRIVED","seq":1,"ts":18200,"data":{"step":2,"x":0.350,"y":1.185,"yaw":180.0}}',
   },
   {
-    type: 'TASK_CODE / QR_RESULT',
+    type: 'TASK_CODE',
+    direction: 'TX',
+    name: '2027 四组任务码直通下发',
+    firmwareSource: 'json_protocol_dispatch.c:handle_task_code',
+    description: '独立二维码模块串口（9600 纯 ASCII）扫到合法四组 1~6 任务码后，后端串口桥自动向 H7 必达下发（400ms×3 ACK 重发 + 迟连自动补发）；H7 校验通过后须回传含 ref_seq 与 cmd:"TASK_CODE" 的 ACK。',
+    fields: [
+      { field: 'code', type: 'string', required: true, desc: '标准化任务码字符串（四组 3 位全 ∈ 1..6 且组内不重复）' },
+      { field: 'groups', type: 'number[4]', required: false, desc: '四组整数 [134, 341, 256, 652]' },
+      { field: 'digits', type: 'number[4][3]', required: false, desc: '4×3 二维数字数组（H7 优先直读，零字符串解析）' },
+    ],
+    example: '{"ver":"1.0","type":"TASK_CODE","seq":7001,"ts":1700000000,"data":{"code":"134+341+256+652","groups":[134,341,256,652],"digits":[[1,3,4],[3,4,1],[2,5,6],[6,5,2]]}}',
+  },
+  {
+    type: 'ARM_OFFSET',
+    direction: 'TX',
+    name: '并联 SCARA 视觉偏置下发',
+    firmwareSource: 'json_protocol_dispatch.c:342',
+    description: '向 H7 下发视觉识别到的物料/圆环相对末端中心物理偏移 (mm)，解除 T7 阻塞等待；若目标未检测到，发送 {"found":false} 立即唤醒 T7 重试。',
+    fields: [
+      { field: 'found', type: 'boolean', required: false, desc: 'true=有效偏置；false=未识别到目标（立即唤醒重试）' },
+      { field: 'dx_mm', type: 'number', required: false, desc: '并联 SCARA X 方向偏置 (mm)' },
+      { field: 'dy_mm', type: 'number', required: false, desc: '并联 SCARA Y 方向偏置 (mm)' },
+    ],
+    example: '{"ver":"1.0.0","type":"ARM_OFFSET","seq":13,"ts":1700000000,"data":{"found":true,"dx_mm":4.5,"dy_mm":-2.0}}',
+  },
+  {
+    type: 'QR_RESULT',
     direction: 'RX',
-    name: '2027 二维码任务码上报',
-    firmwareSource: 'T0_VMS_Actions.c:472',
-    description: 'MCU 扫码完成后通过 USB 上报 2027 标准四组三位数任务码（ABC+DEF+GHI+JKL：6色+环位），自动刷新赛场监控 HUD。',
+    name: 'MCU 二维码结果回传（兼容保留）',
+    firmwareSource: 'T0_VMS_Actions.c:522',
+    description: '若固件侧主动上报扫码或回显任务码，上位机同样兼容解析并刷新界面。',
     fields: [
       { field: 'code', type: 'string', required: true, desc: '2027 任务码字符串（亦兼容 raw / text 字段）' },
     ],
-    example: '{"ver":"1.0.0","type":"QR_RESULT","seq":1,"ts":20500,"data":{"code":"143+123+265+312"}}',
+    example: '{"ver":"1.0.0","type":"QR_RESULT","seq":1,"ts":20500,"data":{"code":"134+341+256+652"}}',
   },
 ];

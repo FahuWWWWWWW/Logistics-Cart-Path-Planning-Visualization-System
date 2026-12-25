@@ -86,9 +86,11 @@ Electron 跨平台独立桌面端 · 所见即所得物理轨迹规划 · Pi 7 �
 
 ---
 
-## 快速开始与打开方式
+## 快速开始与完整部署指南
 
-> 环境要求：**Node.js >= 18**（推荐 20 / 24 LTS），浏览器推荐 **Chrome / Edge / Chromium**。
+> 📘 **完整部署与排障手册（Windows PC 桌面端 + Linux / 树莓派 7 寸屏 Kiosk 全屏自启 & `udev` 固定串口别名）**：请直接查阅 [**`docs/DEPLOYMENT.md`**](docs/DEPLOYMENT.md)！
+
+> 环境要求：**Node.js >= 18**（推荐 20 / 24 LTS），Windows 便携 `.exe` 无需安装 Node.js。
 
 ### 1. 独立应用窗口一键启动（推荐日常使用）
 
@@ -124,11 +126,12 @@ npm run dev:full
 
 ## 树莓派部署与远程连车
 
-详见完整指南：[`docs/README-RaspberryPi.md`](docs/README-RaspberryPi.md)
+详见完整实战教程：[**`docs/DEPLOYMENT.md`**](docs/DEPLOYMENT.md) 与 [`docs/README-RaspberryPi.md`](docs/README-RaspberryPi.md)
 
 ```bash
 chmod +x scripts/*.sh
-./scripts/deploy-rpi.sh
+./scripts/setup-rpi-udev.sh                 # 固定 /dev/gc_mcu 与 /dev/gc_qr 串口别名
+./scripts/install-rpi-service.sh --kiosk    # 安装双串口自连常驻服务 + 7 寸屏开机全屏 ?mode=pi
 ```
 
 一键完成依赖安装、前端构建、`systemd --user` 开机无登录自启服务注册（`gc-path-workbench.service`）及 Chromium `--app` 桌面图标生成。  

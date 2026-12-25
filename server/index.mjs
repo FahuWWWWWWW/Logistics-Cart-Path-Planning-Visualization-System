@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { execSync, spawn } from 'node:child_process';
 import { SerialBridge } from './serialBridge.mjs';
 import { QrSerialBridge } from './qrBridge.mjs';
+import { loadPortPrefs, savePortPrefs } from './portPrefs.mjs';
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -45,6 +46,10 @@ const LAUNCH_APP = hasFlag('--app');
 const LAUNCH_BROWSER = hasFlag('--open');
 const HOST = getArg('--host', '0.0.0.0');
 const INITIAL_PORT = Number(getArg('--port', process.env.PORT || '8899'));
+const CLI_MCU_PORT = getArg('--mcu-port', process.env.GC_MCU_PORT || '');
+const CLI_MCU_BAUD = Number(getArg('--mcu-baud', process.env.GC_MCU_BAUD || '921600'));
+const CLI_QR_PORT = getArg('--qr-port', process.env.GC_QR_PORT || '');
+const CLI_QR_BAUD = Number(getArg('--qr-baud', process.env.GC_QR_BAUD || '9600'));
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -198,6 +203,33 @@ export async function startWorkbenchServer(options = {}) {
       return;
     }
 
+    if (pathname === '/api/serial/stop-reconnect' && req.method === 'POST') {
+      bridge.stopReconnect('客户端手动停止 H7 自动重连');
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, ...bridge.getStatus() }));
+      return;
+    }
+
+    if (pathname === '/api/serial/prefs') {
+      if (req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, prefs: loadPortPrefs() }));
+        return;
+      }
+      if (req.method === 'POST') {
+        try {
+          const body = await readJsonBody(req);
+          const prefs = savePortPrefs(body);
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, prefs }));
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+        }
+        return;
+      }
+    }
+
     // 独立二维码模块纯 ASCII 第二串口 API
     if (pathname === '/api/qr/status') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -230,6 +262,13 @@ export async function startWorkbenchServer(options = {}) {
 
     if (pathname === '/api/qr/close' && req.method === 'POST') {
       await qrBridge.closePort('客户端请求断开');
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ ok: true, ...qrBridge.getStatus() }));
+      return;
+    }
+
+    if (pathname === '/api/qr/stop-reconnect' && req.method === 'POST') {
+      qrBridge.stopReconnect('客户端手动停止扫码口自动重连');
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: true, ...qrBridge.getStatus() }));
       return;
@@ -338,6 +377,22 @@ export async function startWorkbenchServer(options = {}) {
   const localUrl = `http://localhost:${boundPort}`;
   const lanUrls = getLanUrls(boundPort);
 
+  // 开机自动连接策略：CLI / 环境变量 (--mcu-port / --qr-port) 优先；否则仅在用户勾选了「下次启动自连」时静默启用
+  const savedPrefs = options.skipAutoConnect ? null : loadPortPrefs();
+  const bootMcuPort = options.mcuPort ?? (CLI_MCU_PORT || (savedPrefs?.mcu?.autoConnectOnBoot ? savedPrefs.mcu.path : ''));
+  const bootMcuBaud = Number(options.mcuBaud ?? (CLI_MCU_PORT ? CLI_MCU_BAUD : savedPrefs?.mcu?.baudRate || 921600));
+  const bootQrPort = options.qrPort ?? (CLI_QR_PORT || (savedPrefs?.qr?.autoConnectOnBoot ? savedPrefs.qr.path : ''));
+  const bootQrBaud = Number(options.qrBaud ?? (CLI_QR_PORT ? CLI_QR_BAUD : savedPrefs?.qr?.baudRate || 9600));
+
+  if (!options.skipAutoConnect) {
+    if (bootMcuPort) {
+      bridge.startAutoConnect(bootMcuPort, { baudRate: bootMcuBaud }).catch(() => {});
+    }
+    if (bootQrPort && bootQrPort !== bootMcuPort) {
+      qrBridge.startAutoConnect(bootQrPort, { baudRate: bootQrBaud }).catch(() => {});
+    }
+  }
+
   if (!silent) {
     const ports = await bridge.listPorts().catch(() => []);
     console.log('');
@@ -352,7 +407,9 @@ export async function startWorkbenchServer(options = {}) {
       });
     }
     console.log(`  ▸ 串口桥驱动: ${driver}  (当前检测到 ${ports.length} 个串口)`);
-    console.log(`  ▸ WebSocket : ws://localhost:${boundPort}/ws/serial`);
+    console.log(`  ▸ WebSocket : ws://localhost:${boundPort}/ws/serial  |  /ws/qr`);
+    if (bootMcuPort) console.log(`  ▸ H7 开机自连: ${bootMcuPort} @ ${bootMcuBaud}bps (断线 2s 自动重连)`);
+    if (bootQrPort) console.log(`  ▸ QR 开机自连: ${bootQrPort} @ ${bootQrBaud}bps (断线 2s 自动重连)`);
     console.log('  ▸ 按 Ctrl+C 安全停止服务');
     console.log('');
   }

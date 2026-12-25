@@ -1519,7 +1519,11 @@ const App: React.FC = () => {
                 onStopSequentialRace={() => serial.stopSequentialRace()}
                 onAdvanceNextSegment={serial.advanceNextSegment}
                 onSendTarget={serial.sendTargetPose}
+                onSendArmOffset={serial.sendArmOffset}
                 onSendRaw={serial.sendRawLine}
+                mcuAutoConnectOnBoot={serial.mcuAutoConnectOnBoot}
+                onMcuAutoConnectOnBootChange={serial.setMcuAutoConnectOnBoot}
+                onStopMcuReconnect={serial.stopMcuReconnect}
                 flashSyncing={serial.flashSyncing}
                 isFlashDirty={!isFlashSynced}
                 onSaveRouteToFlash={async () => {
@@ -1565,6 +1569,9 @@ const App: React.FC = () => {
                 onQrSelectPort={qrScanner.setSelectedPort}
                 qrBaudRate={qrScanner.baudRate}
                 onQrBaudChange={qrScanner.setBaudRate}
+                qrAutoConnectOnBoot={qrScanner.autoConnectOnBoot}
+                onQrAutoConnectOnBootChange={qrScanner.setAutoConnectOnBoot}
+                onQrStopReconnect={qrScanner.stopReconnect}
                 onQrForwardModeChange={(mode) => qrScanner.setForwardMode(mode)}
                 onQrResendToH7={qrScanner.resendToH7}
                 onQrOpenPort={() => qrScanner.openQrPort()}

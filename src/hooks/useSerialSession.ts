@@ -95,8 +95,12 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     remoteOpen: false,
     remotePort: null,
     clients: 0,
+    reconnecting: false,
+    targetPort: null,
   });
   const [bridgeLoading, setBridgeLoading] = useState(false);
+  const [mcuAutoConnectOnBoot, setMcuAutoConnectOnBootState] = useState(false);
+  const autoAttachedOnceRef = useRef(false);
 
   const [isConnected, setIsConnected] = useState(false);
   const [telemetry, setTelemetry] = useState<TelemetryState>(INITIAL_TELEMETRY);
@@ -687,12 +691,35 @@ export function useSerialSession(options: UseSerialSessionOptions) {
           remoteOpen: res.open,
           remotePort: res.port,
           clients: res.clients,
+          reconnecting: res.reconnecting,
+          targetPort: res.targetPort,
         });
         setSelectedBridgePort((prev) => {
           if (res.port) return res.port;
+          if (res.targetPort) return res.targetPort;
           if (prev && res.ports.some((p) => p.path === prev)) return prev;
           return res.ports[0]?.path ?? '';
         });
+
+        // 同步读取服务端开机自连偏好
+        const origin = H7SerialClient.bridgeHttpOrigin(bridgeUrl);
+        fetch(`${origin}/api/serial/prefs`, { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (d?.ok && d.prefs?.mcu) {
+              setMcuAutoConnectOnBootState(Boolean(d.prefs.mcu.autoConnectOnBoot));
+            }
+          })
+          .catch(() => {});
+
+        // 若服务端开机已自动打开 H7 串口（如树莓派 --mcu-port /dev/gc_mcu），前端零点击自动附着围观接收 10Hz 遥测
+        if ((res.open || res.reconnecting) && !client.isConnected() && !autoAttachedOnceRef.current) {
+          autoAttachedOnceRef.current = true;
+          client
+            .connectBridge(bridgeUrl, res.port || res.targetPort || '', serialConfig, { attachIfOpen: true })
+            .catch(() => {});
+        }
+
         if (!silent) {
           onToast?.(`远程桥接就绪 (${res.driver})，发现 ${res.ports.length} 个串口`, 'info');
         }
@@ -721,6 +748,14 @@ export function useSerialSession(options: UseSerialSessionOptions) {
           ? bridgeMeta.remotePort
           : selectedBridgePort;
         await client.connectBridge(bridgeUrl, targetPort, serialConfig, { attachIfOpen: true });
+        if (mcuAutoConnectOnBoot && targetPort) {
+          const origin = H7SerialClient.bridgeHttpOrigin(bridgeUrl);
+          fetch(`${origin}/api/serial/prefs`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mcu: { autoConnectOnBoot: true, path: targetPort, baudRate: serialConfig.baudRate } }),
+          }).catch(() => {});
+        }
         onToast?.(`远程串口桥已连接 (${targetPort || '围观模式'})`, 'success');
       } else {
         await client.connect(serialConfig);
@@ -957,6 +992,56 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     },
     []
   );
+  const stopMcuReconnect = useCallback(async () => {
+    try {
+      const origin = H7SerialClient.bridgeHttpOrigin(bridgeUrl);
+      await fetch(`${origin}/api/serial/stop-reconnect`, { method: 'POST' });
+      setBridgeMeta((prev) => ({ ...prev, reconnecting: false }));
+      onToast?.('已停止 H7 后台自动重连', 'info');
+    } catch {
+      // ignore
+    }
+  }, [bridgeUrl, onToast]);
+
+  const setMcuAutoConnectOnBoot = useCallback(
+    async (enabled: boolean) => {
+      setMcuAutoConnectOnBootState(enabled);
+      try {
+        const origin = H7SerialClient.bridgeHttpOrigin(bridgeUrl);
+        await fetch(`${origin}/api/serial/prefs`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mcu: {
+              autoConnectOnBoot: enabled,
+              path: bridgeMeta.remotePort || selectedBridgePort,
+              baudRate: serialConfig.baudRate,
+            },
+          }),
+        });
+        onToast?.(enabled ? '已开启：下次启动自动连接此 H7 串口' : '已关闭 H7 开机自连', 'info');
+      } catch {
+        // ignore
+      }
+    },
+    [bridgeUrl, bridgeMeta.remotePort, selectedBridgePort, serialConfig.baudRate, onToast]
+  );
+
+  const sendArmOffset = useCallback(
+    async (dxMm: number, dyMm: number, found = true) => {
+      try {
+        await client.sendArmOffset(dxMm, dyMm, found);
+        onToast?.(
+          found ? `已下发 ARM_OFFSET (${dxMm.toFixed(1)}, ${dyMm.toFixed(1)})mm` : '已下发 ARM_OFFSET (found=false 唤醒重试)',
+          'info'
+        );
+      } catch (err: any) {
+        onToast?.(`下发 ARM_OFFSET 失败: ${err?.message ?? err}`, 'error');
+      }
+    },
+    [client, onToast]
+  );
+
   const clearTrail = useCallback(() => setTelemetryTrail([]), []);
 
   const exportLogs = useCallback(() => {
@@ -999,7 +1084,11 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     advanceNextSegment,
     emergencyStop,
     sendTargetPose,
+    sendArmOffset,
     sendRawLine,
+    mcuAutoConnectOnBoot,
+    setMcuAutoConnectOnBoot,
+    stopMcuReconnect,
     flashSyncing,
     saveRouteToFlash,
     clearFlashRoute,

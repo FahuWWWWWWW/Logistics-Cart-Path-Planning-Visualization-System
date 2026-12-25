@@ -37,6 +37,8 @@ export interface QrScannerStatus {
   forwardMode: QrForwardMode;
   h7Connected: boolean;
   h7Delivery: QrH7DeliveryStatus;
+  reconnecting?: boolean;
+  targetPort?: string | null;
 }
 
 interface UseQrScannerOptions {
@@ -106,6 +108,7 @@ export function useQrScannerSession(options: UseQrScannerOptions) {
     }
   });
   const [busy, setBusy] = useState(false);
+  const [autoConnectOnBoot, setAutoConnectOnBootState] = useState(false);
   const [status, setStatus] = useState<QrScannerStatus>({
     wsReady: false,
     driver: 'unknown',
@@ -117,6 +120,8 @@ export function useQrScannerSession(options: UseQrScannerOptions) {
     forwardMode: 'live',
     h7Connected: false,
     h7Delivery: INITIAL_DELIVERY,
+    reconnecting: false,
+    targetPort: null,
   });
 
   const onScanRef = useRef(onTaskCodeScanned);
@@ -189,9 +194,11 @@ export function useQrScannerSession(options: UseQrScannerOptions) {
             forwardMode: msg.forwardMode === 'debug_intercept' ? 'debug_intercept' : 'live',
             h7Connected: Boolean(msg.h7Connected ?? prev.h7Connected),
             h7Delivery: msg.h7Delivery ?? prev.h7Delivery,
+            reconnecting: Boolean(msg.reconnecting),
+            targetPort: msg.targetPort ?? null,
           }));
-          if (msg.port) {
-            setSelectedPortState(msg.port);
+          if (msg.port || msg.targetPort) {
+            setSelectedPortState(msg.port || msg.targetPort);
           }
           if (msg.kind === 'welcome' && msg.lastScan?.matchedTaskCode && msg.lastScan.seq > lastSeqRef.current) {
             lastSeqRef.current = msg.lastScan.seq;
@@ -345,6 +352,53 @@ export function useQrScannerSession(options: UseQrScannerOptions) {
     }
   }, [bridgeUrl]);
 
+  useEffect(() => {
+    const origin = wsToHttpOrigin(bridgeUrl);
+    fetch(`${origin}/api/serial/prefs`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.ok && d.prefs?.qr) {
+          setAutoConnectOnBootState(Boolean(d.prefs.qr.autoConnectOnBoot));
+        }
+      })
+      .catch(() => {});
+  }, [bridgeUrl]);
+
+  const stopReconnect = useCallback(async () => {
+    try {
+      const origin = wsToHttpOrigin(bridgeUrl);
+      await fetch(`${origin}/api/qr/stop-reconnect`, { method: 'POST' });
+      setStatus((prev) => ({ ...prev, reconnecting: false }));
+      onToastRef.current?.('已停止扫码串口后台自动重连', 'info');
+    } catch {
+      // ignore
+    }
+  }, [bridgeUrl]);
+
+  const setAutoConnectOnBoot = useCallback(
+    async (enabled: boolean) => {
+      setAutoConnectOnBootState(enabled);
+      try {
+        const origin = wsToHttpOrigin(bridgeUrl);
+        await fetch(`${origin}/api/serial/prefs`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            qr: {
+              autoConnectOnBoot: enabled,
+              path: status.port || selectedPort,
+              baudRate,
+            },
+          }),
+        });
+        onToastRef.current?.(enabled ? '已开启：下次启动自动连接此扫码串口' : '已关闭扫码串口开机自连', 'info');
+      } catch {
+        // ignore
+      }
+    },
+    [bridgeUrl, status.port, selectedPort, baudRate]
+  );
+
   return {
     status,
     busy,
@@ -352,6 +406,9 @@ export function useQrScannerSession(options: UseQrScannerOptions) {
     setSelectedPort,
     baudRate,
     setBaudRate,
+    autoConnectOnBoot,
+    setAutoConnectOnBoot,
+    stopReconnect,
     openQrPort,
     closeQrPort,
     setForwardMode,

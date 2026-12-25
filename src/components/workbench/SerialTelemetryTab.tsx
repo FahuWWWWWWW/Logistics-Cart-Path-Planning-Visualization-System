@@ -78,7 +78,11 @@ interface SerialTelemetryTabProps {
   onStopSequentialRace: () => void;
   onAdvanceNextSegment: () => void;
   onSendTarget: (x: number, y: number, yawDeg?: number) => void;
+  onSendArmOffset?: (dxMm: number, dyMm: number, found?: boolean) => void;
   onSendRaw: (line: string) => void;
+  mcuAutoConnectOnBoot?: boolean;
+  onMcuAutoConnectOnBootChange?: (v: boolean) => void;
+  onStopMcuReconnect?: () => void;
   flashSyncing: boolean;
   isFlashDirty?: boolean;
   onSaveRouteToFlash: () => void;
@@ -96,6 +100,9 @@ interface SerialTelemetryTabProps {
   onQrSelectPort?: (port: string) => void;
   qrBaudRate?: number;
   onQrBaudChange?: (baud: number) => void;
+  qrAutoConnectOnBoot?: boolean;
+  onQrAutoConnectOnBootChange?: (v: boolean) => void;
+  onQrStopReconnect?: () => void;
   onQrForwardModeChange?: (mode: QrForwardMode) => void;
   onQrResendToH7?: () => void;
   onQrOpenPort?: () => void;
@@ -149,7 +156,11 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
   onStopSequentialRace,
   onAdvanceNextSegment,
   onSendTarget,
+  onSendArmOffset,
   onSendRaw,
+  mcuAutoConnectOnBoot = false,
+  onMcuAutoConnectOnBootChange,
+  onStopMcuReconnect,
   flashSyncing,
   isFlashDirty = false,
   onSaveRouteToFlash,
@@ -166,6 +177,9 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
   onQrSelectPort,
   qrBaudRate = 9600,
   onQrBaudChange,
+  qrAutoConnectOnBoot = false,
+  onQrAutoConnectOnBootChange,
+  onQrStopReconnect,
   onQrForwardModeChange,
   onQrResendToH7,
   onQrOpenPort,
@@ -186,6 +200,8 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
   const [targetX, setTargetX] = useState(1.2);
   const [targetY, setTargetY] = useState(1.2);
   const [targetYaw, setTargetYaw] = useState(0);
+  const [armDxMm, setArmDxMm] = useState(0);
+  const [armDyMm, setArmDyMm] = useState(0);
   const [rawInput, setRawInput] = useState('');
 
   const phaseMeta = MATCH_PHASE_LABELS[telemetry.matchPhase] ?? MATCH_PHASE_LABELS[0];
@@ -429,6 +445,48 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
             仅退出围观（保持远程主机串口运行）
           </button>
         )}
+
+        {/* H7 物理断线 2s 自动重连态 + 开机自连开关 */}
+        {transportMode === 'ws-bridge' && (
+          <div className="flex items-center justify-between gap-2 pt-1 text-[10px]">
+            {bridgeMeta.reconnecting ? (
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="wb-badge wb-badge-warning text-[10px]">
+                  重连中 (2s): {bridgeMeta.targetPort || selectedBridgePort}
+                </span>
+                {onStopMcuReconnect && (
+                  <button
+                    type="button"
+                    onClick={onStopMcuReconnect}
+                    className="underline hover:opacity-80"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    停止
+                  </button>
+                )}
+              </div>
+            ) : (
+              <span style={{ color: 'var(--text-muted)' }}>
+                {isConnected ? '断线后自动 2s 无感重连' : '连接后自动启用 2s 断线重连'}
+              </span>
+            )}
+            {onMcuAutoConnectOnBootChange && (
+              <label
+                className="inline-flex items-center gap-1 cursor-pointer shrink-0"
+                style={{ color: 'var(--text-secondary)' }}
+                title="勾选后下次启动工作台自动连接当前 H7 串口（树莓派推荐由 systemd --mcu-port 指定）"
+              >
+                <input
+                  type="checkbox"
+                  checked={mcuAutoConnectOnBoot}
+                  onChange={(e) => onMcuAutoConnectOnBootChange(e.target.checked)}
+                  className="accent-[var(--accent)]"
+                />
+                <span>下次自连</span>
+              </label>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 01.5 · 二维码扫码模块独立第二串口（纯 ASCII 直出，默认 9600 波特率） */}
@@ -442,8 +500,16 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
                 二维码模块串口 (ASCII)
               </span>
             </div>
-            <span className={`wb-badge text-[10px] shrink-0 ${qrStatus.open ? 'wb-badge-success' : ''}`}>
-              {qrStatus.open ? `${qrStatus.port} · ${qrStatus.baudRate}` : '未连接'}
+            <span
+              className={`wb-badge text-[10px] shrink-0 ${
+                qrStatus.open ? 'wb-badge-success' : qrStatus.reconnecting ? 'wb-badge-warning' : ''
+              }`}
+            >
+              {qrStatus.open
+                ? `${qrStatus.port} · ${qrStatus.baudRate}`
+                : qrStatus.reconnecting
+                  ? `重连中 (${qrStatus.targetPort || 'QR'})`
+                  : '未连接'}
             </span>
           </div>
 
@@ -507,6 +573,16 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
                 <Unplug className="w-3 h-3" />
                 <span>断开扫码口</span>
               </button>
+            ) : qrStatus.reconnecting && onQrStopReconnect ? (
+              <button
+                type="button"
+                onClick={onQrStopReconnect}
+                className="wb-btn text-[11px] !py-1 !px-2.5"
+                style={{ color: 'var(--warning)' }}
+              >
+                <Square className="w-3 h-3" />
+                <span>停止重连</span>
+              </button>
             ) : (
               <button
                 type="button"
@@ -540,6 +616,27 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
             )}
           </div>
 
+          {onQrAutoConnectOnBootChange && (
+            <div className="flex items-center justify-between text-[10px]">
+              <span style={{ color: 'var(--text-muted)' }}>
+                {qrStatus.open ? '已启用 2s 物理断线自愈' : '连接后自动启用 2s 断线重连'}
+              </span>
+              <label
+                className="inline-flex items-center gap-1 cursor-pointer shrink-0"
+                style={{ color: 'var(--text-secondary)' }}
+                title="勾选后下次启动工作台自动连接当前二维码模块串口"
+              >
+                <input
+                  type="checkbox"
+                  checked={qrAutoConnectOnBoot}
+                  onChange={(e) => onQrAutoConnectOnBootChange(e.target.checked)}
+                  className="accent-[var(--accent)]"
+                />
+                <span>下次自连</span>
+              </label>
+            </div>
+          )}
+
           {qrStatus.forwardMode === 'debug_intercept' && (
             <div
               className="px-2 py-1 rounded-lg border text-[10px]"
@@ -551,58 +648,53 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
 
           {qrStatus.lastScan && (
             <div
-              className="px-2 py-1.5 rounded-lg border font-mono-num text-[10px] space-y-1"
-              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+              className="pt-1.5 border-t flex items-center justify-between gap-1.5 font-mono-num text-[10px]"
+              style={{ borderColor: 'var(--border-subtle)' }}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate" style={{ color: qrStatus.lastScan.valid2027 ? 'var(--accent-text)' : 'var(--text-secondary)' }}>
-                  最近扫码: <strong>{qrStatus.lastScan.code}</strong>
-                </span>
-                <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
-                  #{qrStatus.scanCount}
-                </span>
-              </div>
-
-              {/* H7 可靠投递回执状态 + 一键重发 */}
-              <div className="flex items-center justify-between gap-1.5 pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <strong
+                  className="truncate"
+                  style={{ color: qrStatus.lastScan.valid2027 ? 'var(--accent-text)' : 'var(--text-secondary)' }}
+                  title={`最近扫码: ${qrStatus.lastScan.raw}`}
+                >
+                  {qrStatus.lastScan.code}
+                </strong>
                 <span
-                  className="font-sans font-semibold truncate"
-                  style={{
-                    color:
-                      qrStatus.h7Delivery.state === 'acked'
-                        ? 'var(--success)'
-                        : qrStatus.h7Delivery.state === 'timeout' || qrStatus.h7Delivery.state === 'intercepted'
-                          ? 'var(--warning)'
-                          : qrStatus.h7Delivery.state === 'sending'
-                            ? 'var(--cyan)'
-                            : 'var(--text-muted)',
-                  }}
-                  title={qrStatus.h7Delivery.lastError || ''}
+                  className={`wb-badge !py-0 !px-1.5 text-[9px] font-sans shrink-0 ${
+                    qrStatus.h7Delivery.state === 'acked'
+                      ? 'wb-badge-success'
+                      : qrStatus.h7Delivery.state === 'timeout' || qrStatus.h7Delivery.state === 'intercepted'
+                        ? 'wb-badge-warning'
+                        : qrStatus.h7Delivery.state === 'sending'
+                          ? 'wb-badge-cyan'
+                          : ''
+                  }`}
+                  title={qrStatus.h7Delivery.lastError || `H7投递状态: ${qrStatus.h7Delivery.state}`}
                 >
                   {qrStatus.h7Delivery.state === 'acked'
-                    ? 'H7 已确认收到 (ACK ✓)'
+                    ? 'H7✓'
                     : qrStatus.h7Delivery.state === 'sending'
-                      ? `向 H7 发送中 (${qrStatus.h7Delivery.attempts}/${qrStatus.h7Delivery.maxAttempts})…`
+                      ? `发${qrStatus.h7Delivery.attempts}/${qrStatus.h7Delivery.maxAttempts}`
                       : qrStatus.h7Delivery.state === 'waiting_h7'
-                        ? '已缓存 · 待 H7 连上自动补发'
+                        ? '待H7'
                         : qrStatus.h7Delivery.state === 'timeout'
-                          ? '未收到 H7 ACK（已重发 3 次）'
+                          ? '无ACK'
                           : qrStatus.h7Delivery.state === 'intercepted'
-                            ? '调试拦截 · 未发 H7'
-                            : '等待合法四组任务码'}
+                            ? '拦截'
+                            : '未校验'}
                 </span>
-                {onQrResendToH7 && (
-                  <button
-                    type="button"
-                    onClick={onQrResendToH7}
-                    className="wb-btn !py-0.5 !px-1.5 text-[10px] shrink-0"
-                    title="立即向 STM32H7 重发当前任务码"
-                  >
-                    <Send className="w-2.5 h-2.5" />
-                    <span>重发 H7</span>
-                  </button>
-                )}
               </div>
+              {onQrResendToH7 && (
+                <button
+                  type="button"
+                  onClick={onQrResendToH7}
+                  className="p-1 rounded-md hover:bg-[var(--bg-hover)] shrink-0"
+                  style={{ color: 'var(--text-secondary)' }}
+                  title="立即向 STM32H7 重发当前任务码"
+                >
+                  <Send className="w-3 h-3" />
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -994,6 +1086,63 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
           <Crosshair className="w-3.5 h-3.5" />
           <span>下发米制目标点</span>
         </button>
+
+        {/* 并联 SCARA 视觉偏置快捷调试 (ARM_OFFSET · 对齐 firmware json_protocol_dispatch.c:342) */}
+        {onSendArmOffset && (
+          <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                并联 SCARA 视觉偏置 (ARM_OFFSET)
+              </span>
+              <span className="font-mono-num text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                mm
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 font-mono-num">
+              <div>
+                <label className="wb-label">dX (mm)</label>
+                <input
+                  type="number"
+                  step={1}
+                  value={armDxMm}
+                  onChange={(e) => setArmDxMm(parseFloat(e.target.value) || 0)}
+                  className="wb-input font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="wb-label">dY (mm)</label>
+                <input
+                  type="number"
+                  step={1}
+                  value={armDyMm}
+                  onChange={(e) => setArmDyMm(parseFloat(e.target.value) || 0)}
+                  className="wb-input font-mono-num"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                disabled={!isConnected}
+                onClick={() => onSendArmOffset(armDxMm, armDyMm, true)}
+                className="wb-btn wb-btn-cyan col-span-2 text-[11px]"
+                title="发送有效视觉偏置 (found=true, dx_mm, dy_mm) 解除 H7 T7 阻塞"
+              >
+                <Send className="w-3 h-3" />
+                <span>发偏置</span>
+              </button>
+              <button
+                type="button"
+                disabled={!isConnected}
+                onClick={() => onSendArmOffset(0, 0, false)}
+                className="wb-btn text-[11px]"
+                title="发送 found=false 立即唤醒 H7 T7 重试识图"
+              >
+                未找到
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
           <label className="wb-label">发送原始 JSON 行</label>

@@ -94,6 +94,14 @@ export class QrSerialBridge {
     this.lastScan = null;
     this.scanCount = 0;
 
+    // 物理断线 2 秒无感自动重连状态机
+    this.autoReconnectEnabled = false;
+    this.reconnecting = false;
+    this.reconnectTimer = null;
+    this.reconnectIntervalMs = 2000;
+    this.desiredPortPath = null;
+    this.desiredConfig = { baudRate: 9600, dataBits: 8, stopBits: 1, parity: 'none' };
+
     // STM32H7 直通投递状态机
     this.h7Bridge = null;
     this.forwardMode = 'live'; // 'live' | 'debug_intercept'
@@ -158,7 +166,67 @@ export class QrSerialBridge {
       forwardMode: this.forwardMode,
       h7Connected: Boolean(this.h7Bridge?.isOpen),
       h7Delivery: this.h7Delivery,
+      reconnecting: this.reconnecting,
+      targetPort: this.desiredPortPath,
     };
+  }
+
+  clearReconnectTimer() {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  stopReconnect(reason = '已停止扫码口自动重连') {
+    this.autoReconnectEnabled = false;
+    const wasReconnecting = this.reconnecting;
+    this.reconnecting = false;
+    this.clearReconnectTimer();
+    if (wasReconnecting) {
+      this.broadcast({ kind: 'status', ...this.getStatus(), reason });
+    }
+  }
+
+  scheduleReconnect(reason = '二维码串口物理断开，2秒后自动重连') {
+    if (!this.autoReconnectEnabled || !this.desiredPortPath) return;
+    this.clearReconnectTimer();
+    this.reconnecting = true;
+    this.broadcast({ kind: 'status', ...this.getStatus(), reason });
+    this.reconnectTimer = setTimeout(async () => {
+      this.reconnectTimer = null;
+      if (!this.autoReconnectEnabled || !this.desiredPortPath || this.isOpen) return;
+      if (this.h7Bridge?.isOpen && this.h7Bridge.currentPortPath === this.desiredPortPath) {
+        this.scheduleReconnect('目标串口正被 H7 占用，继续等待…');
+        return;
+      }
+      try {
+        await this.openPort(this.desiredPortPath, this.desiredConfig, { fromReconnect: true });
+      } catch {
+        if (this.autoReconnectEnabled && !this.isOpen) {
+          this.scheduleReconnect(`等待扫码口 ${this.desiredPortPath} 插入（每 2s 重试）…`);
+        }
+      }
+    }, this.reconnectIntervalMs);
+  }
+
+  async startAutoConnect(portPath, config = {}) {
+    if (!portPath) return false;
+    this.desiredPortPath = portPath;
+    this.desiredConfig = {
+      baudRate: Number(config.baudRate) || 9600,
+      dataBits: config.dataBits === 7 ? 7 : 8,
+      stopBits: config.stopBits === 2 ? 2 : 1,
+      parity: ['none', 'even', 'odd'].includes(config.parity) ? config.parity : 'none',
+    };
+    this.autoReconnectEnabled = true;
+    try {
+      await this.openPort(this.desiredPortPath, this.desiredConfig, { fromReconnect: true });
+      return true;
+    } catch {
+      this.scheduleReconnect(`开机自连等待扫码口 ${portPath} 插入…`);
+      return false;
+    }
   }
 
   setForwardMode(mode) {
@@ -326,7 +394,7 @@ export class QrSerialBridge {
     attemptSend(1);
   }
 
-  async openPort(portPath, config = {}) {
+  async openPort(portPath, config = {}, opts = {}) {
     await this.init();
     if (!portPath) throw new Error('缺少二维码串口路径参数 path');
 
@@ -337,12 +405,15 @@ export class QrSerialBridge {
       parity: ['none', 'even', 'odd'].includes(config.parity) ? config.parity : 'none',
     };
 
+    this.clearReconnectTimer();
     if (this.isOpen) {
-      await this.closePort('切换二维码串口自动断开');
+      await this.closePort('切换二维码串口自动断开', { stopReconnect: false });
     }
 
     this.rxBuffer = '';
     this.clearFlushTimer();
+    this.desiredPortPath = portPath;
+    this.desiredConfig = cfg;
 
     if (this.driver === 'serialport' && serialportPkg) {
       await new Promise((resolve, reject) => {
@@ -362,12 +433,16 @@ export class QrSerialBridge {
           }
           this.spInstance = sp;
           this.isOpen = true;
+          this.reconnecting = false;
+          this.autoReconnectEnabled = true;
           this.currentPortPath = portPath;
           this.currentConfig = cfg;
 
           sp.on('data', (chunk) => this.handleIncomingChunk(chunk));
           sp.on('error', (spErr) => {
-            this.broadcast({ kind: 'error', message: `二维码串口异常: ${spErr.message}` });
+            if (!this.reconnecting) {
+              this.broadcast({ kind: 'error', message: `二维码串口异常: ${spErr.message}` });
+            }
           });
           sp.on('close', () => {
             if (this.spInstance === sp) {
@@ -375,7 +450,11 @@ export class QrSerialBridge {
               this.isOpen = false;
               this.currentPortPath = null;
               this.clearFlushTimer();
-              this.broadcast({ kind: 'status', ...this.getStatus(), reason: '二维码串口已物理断开' });
+              if (this.autoReconnectEnabled) {
+                this.scheduleReconnect('二维码串口物理断开，正在每 2s 自动重连…');
+              } else {
+                this.broadcast({ kind: 'status', ...this.getStatus(), reason: '二维码串口已物理断开' });
+              }
             }
           });
           resolve();
@@ -412,30 +491,49 @@ export class QrSerialBridge {
       const fd = fs.openSync(portPath, fs.constants.O_RDONLY | fs.constants.O_NOCTTY);
       this.nativeFd = fd;
       this.isOpen = true;
+      this.reconnecting = false;
+      this.autoReconnectEnabled = true;
       this.currentPortPath = portPath;
       this.currentConfig = cfg;
 
       const rs = fs.createReadStream(null, { fd, autoClose: false, highWaterMark: 1024 });
       this.nativeReadStream = rs;
       rs.on('data', (chunk) => this.handleIncomingChunk(chunk));
-      rs.on('error', (err) => {
-        this.broadcast({ kind: 'error', message: `Linux 二维码串口读取异常: ${err.message}` });
-        this.closePort('读取异常断开').catch(() => {});
+      rs.on('error', () => {
+        if (this.nativeReadStream === rs && this.isOpen) {
+          this.closePort('Linux 二维码串口异常', { stopReconnect: false })
+            .then(() => this.scheduleReconnect('二维码串口读取异常，正在每 2s 自动重连…'))
+            .catch(() => {});
+        }
       });
       rs.on('close', () => {
         if (this.nativeReadStream === rs && this.isOpen) {
-          this.closePort('二维码串口流关闭').catch(() => {});
+          this.closePort('二维码串口流关闭', { stopReconnect: false })
+            .then(() => this.scheduleReconnect('二维码串口流断开，正在每 2s 自动重连…'))
+            .catch(() => {});
         }
       });
     } else {
       throw new Error('当前环境缺少串口驱动（请运行 npm install 安装 serialport）');
     }
 
-    this.broadcast({ kind: 'status', ...this.getStatus(), reason: `已连接二维码模块 ${portPath} (${cfg.baudRate})` });
+    this.broadcast({
+      kind: 'status',
+      ...this.getStatus(),
+      reason: opts.fromReconnect
+        ? `已自动重连二维码模块 ${portPath} (${cfg.baudRate})`
+        : `已连接二维码模块 ${portPath} (${cfg.baudRate})`,
+    });
     return this.getStatus();
   }
 
-  async closePort(reason = '已断开二维码串口') {
+  async closePort(reason = '已断开二维码串口', opts = {}) {
+    const shouldStopReconnect = opts.stopReconnect !== false;
+    if (shouldStopReconnect) {
+      this.autoReconnectEnabled = false;
+      this.reconnecting = false;
+      this.clearReconnectTimer();
+    }
     this.clearFlushTimer();
     this.clearRetryTimer();
     if (this.lateSyncTimer) {

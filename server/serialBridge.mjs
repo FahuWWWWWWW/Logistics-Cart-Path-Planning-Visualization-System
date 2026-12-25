@@ -47,6 +47,14 @@ export class SerialBridge {
     this.isWriting = false;
     this.rxListeners = new Set();
     this.openListeners = new Set();
+
+    // 物理断线 2 秒无感自动重连状态机
+    this.autoReconnectEnabled = false;
+    this.reconnecting = false;
+    this.reconnectTimer = null;
+    this.reconnectIntervalMs = 2000;
+    this.desiredPortPath = null;
+    this.desiredConfig = { baudRate: 115200, dataBits: 8, stopBits: 1, parity: 'none' };
   }
 
   onRxLine(cb) {
@@ -57,6 +65,61 @@ export class SerialBridge {
   onPortOpened(cb) {
     this.openListeners.add(cb);
     return () => this.openListeners.delete(cb);
+  }
+
+  clearReconnectTimer() {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  stopReconnect(reason = '已停止自动重连') {
+    this.autoReconnectEnabled = false;
+    const wasReconnecting = this.reconnecting;
+    this.reconnecting = false;
+    this.clearReconnectTimer();
+    if (wasReconnecting) {
+      this.broadcast({ kind: 'status', ...this.getStatus(), reason });
+    }
+  }
+
+  scheduleReconnect(reason = '串口物理断开，2秒后自动重连') {
+    if (!this.autoReconnectEnabled || !this.desiredPortPath) return;
+    this.clearReconnectTimer();
+    this.reconnecting = true;
+    this.broadcast({ kind: 'status', ...this.getStatus(), reason });
+    this.reconnectTimer = setTimeout(async () => {
+      this.reconnectTimer = null;
+      if (!this.autoReconnectEnabled || !this.desiredPortPath || this.isOpen) return;
+      try {
+        await this.openPort(this.desiredPortPath, this.desiredConfig, { fromReconnect: true });
+      } catch {
+        if (this.autoReconnectEnabled && !this.isOpen) {
+          this.scheduleReconnect(`等待 ${this.desiredPortPath} 插入（每 2s 重试）…`);
+        }
+      }
+    }, this.reconnectIntervalMs);
+  }
+
+  /** 启动时静默尝试自动连接（串口未插入时自动进入后台 2s 等待态，不抛未捕获异常） */
+  async startAutoConnect(portPath, config = {}) {
+    if (!portPath) return false;
+    this.desiredPortPath = portPath;
+    this.desiredConfig = {
+      baudRate: Number(config.baudRate) || 115200,
+      dataBits: config.dataBits === 7 ? 7 : 8,
+      stopBits: config.stopBits === 2 ? 2 : 1,
+      parity: ['none', 'even', 'odd'].includes(config.parity) ? config.parity : 'none',
+    };
+    this.autoReconnectEnabled = true;
+    try {
+      await this.openPort(this.desiredPortPath, this.desiredConfig, { fromReconnect: true });
+      return true;
+    } catch {
+      this.scheduleReconnect(`开机自连等待 ${portPath} 插入…`);
+      return false;
+    }
   }
 
   async init() {
@@ -79,6 +142,8 @@ export class SerialBridge {
       config: this.currentConfig,
       clients: this.clients.size,
       platform: process.platform,
+      reconnecting: this.reconnecting,
+      targetPort: this.desiredPortPath,
     };
   }
 
@@ -126,7 +191,7 @@ export class SerialBridge {
     return [];
   }
 
-  async openPort(portPath, config = {}) {
+  async openPort(portPath, config = {}, opts = {}) {
     await this.init();
     if (!portPath) {
       throw new Error('缺少串口路径参数 path');
@@ -139,12 +204,15 @@ export class SerialBridge {
       parity: ['none', 'even', 'odd'].includes(config.parity) ? config.parity : 'none',
     };
 
+    this.clearReconnectTimer();
     if (this.isOpen) {
-      await this.closePort('切换串口自动断开');
+      await this.closePort('切换串口自动断开', { stopReconnect: false });
     }
 
     this.rxBuffer = '';
     this.writeQueue = [];
+    this.desiredPortPath = portPath;
+    this.desiredConfig = cfg;
 
     if (this.driver === 'serialport' && serialportPkg) {
       await new Promise((resolve, reject) => {
@@ -164,19 +232,27 @@ export class SerialBridge {
           }
           this.spInstance = sp;
           this.isOpen = true;
+          this.reconnecting = false;
+          this.autoReconnectEnabled = true;
           this.currentPortPath = portPath;
           this.currentConfig = cfg;
 
           sp.on('data', (chunk) => this.handleIncomingChunk(chunk));
           sp.on('error', (spErr) => {
-            this.broadcast({ kind: 'error', message: `串口底层异常: ${spErr.message}` });
+            if (!this.reconnecting) {
+              this.broadcast({ kind: 'error', message: `串口底层异常: ${spErr.message}` });
+            }
           });
           sp.on('close', () => {
             if (this.spInstance === sp) {
               this.spInstance = null;
               this.isOpen = false;
               this.currentPortPath = null;
-              this.broadcast({ kind: 'status', ...this.getStatus(), reason: '串口物理断开' });
+              if (this.autoReconnectEnabled) {
+                this.scheduleReconnect('串口物理断开，正在每 2s 自动重连…');
+              } else {
+                this.broadcast({ kind: 'status', ...this.getStatus(), reason: '串口物理断开' });
+              }
             }
           });
           resolve();
@@ -213,26 +289,37 @@ export class SerialBridge {
       const fd = fs.openSync(portPath, fs.constants.O_RDWR | fs.constants.O_NOCTTY);
       this.nativeFd = fd;
       this.isOpen = true;
+      this.reconnecting = false;
+      this.autoReconnectEnabled = true;
       this.currentPortPath = portPath;
       this.currentConfig = cfg;
 
       const rs = fs.createReadStream(null, { fd, autoClose: false, highWaterMark: 4096 });
       this.nativeReadStream = rs;
       rs.on('data', (chunk) => this.handleIncomingChunk(chunk));
-      rs.on('error', (err) => {
-        this.broadcast({ kind: 'error', message: `Linux 串口读取异常: ${err.message}` });
-        this.closePort('读取异常断开').catch(() => {});
+      rs.on('error', () => {
+        if (this.nativeReadStream === rs && this.isOpen) {
+          this.closePort('Linux 串口读取异常', { stopReconnect: false })
+            .then(() => this.scheduleReconnect('串口读取异常，正在每 2s 自动重连…'))
+            .catch(() => {});
+        }
       });
       rs.on('close', () => {
         if (this.nativeReadStream === rs && this.isOpen) {
-          this.closePort('串口流已关闭').catch(() => {});
+          this.closePort('串口流已关闭', { stopReconnect: false })
+            .then(() => this.scheduleReconnect('串口流断开，正在每 2s 自动重连…'))
+            .catch(() => {});
         }
       });
     } else {
       throw new Error('当前环境缺少串口桥驱动（请运行 npm install 安装可选 serialport 依赖）');
     }
 
-    this.broadcast({ kind: 'status', ...this.getStatus(), reason: `已打开 ${portPath}` });
+    this.broadcast({
+      kind: 'status',
+      ...this.getStatus(),
+      reason: opts.fromReconnect ? `已自动重连 ${portPath}` : `已打开 ${portPath}`,
+    });
     for (const cb of this.openListeners) {
       try {
         cb(portPath, cfg);
@@ -243,7 +330,13 @@ export class SerialBridge {
     return this.getStatus();
   }
 
-  async closePort(reason = '已断开串口') {
+  async closePort(reason = '已断开串口', opts = {}) {
+    const shouldStopReconnect = opts.stopReconnect !== false;
+    if (shouldStopReconnect) {
+      this.autoReconnectEnabled = false;
+      this.reconnecting = false;
+      this.clearReconnectTimer();
+    }
     this.writeQueue = [];
     this.isWriting = false;
 

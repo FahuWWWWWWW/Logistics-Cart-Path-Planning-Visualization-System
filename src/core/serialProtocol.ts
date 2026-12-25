@@ -102,6 +102,8 @@ export class H7SerialClient {
     open: boolean;
     port: string | null;
     clients: number;
+    reconnecting: boolean;
+    targetPort: string | null;
   }> {
     const origin = H7SerialClient.bridgeHttpOrigin(wsUrl);
     const [portsRes, statusRes] = await Promise.all([
@@ -119,6 +121,8 @@ export class H7SerialClient {
       open: Boolean(statusJson?.open),
       port: statusJson?.port ?? null,
       clients: Number(statusJson?.clients ?? 0),
+      reconnecting: Boolean(statusJson?.reconnecting),
+      targetPort: statusJson?.targetPort ?? null,
     };
   }
 
@@ -298,6 +302,8 @@ export class H7SerialClient {
           remoteOpen: Boolean(msg.open),
           remotePort: msg.port ?? null,
           clients: Number(msg.clients ?? 1),
+          reconnecting: Boolean(msg.reconnecting),
+          targetPort: msg.targetPort ?? null,
         });
         onWelcome?.(msg);
         break;
@@ -308,12 +314,19 @@ export class H7SerialClient {
           remoteOpen: Boolean(msg.open),
           remotePort: msg.port ?? null,
           clients: Number(msg.clients ?? 1),
+          reconnecting: Boolean(msg.reconnecting),
+          targetPort: msg.targetPort ?? null,
         });
         if (!msg.open && this.wsBridgeConnected) {
           this.wsBridgeConnected = false;
           this.stopHeartbeat();
           this.onConnCb?.(false);
           this.emitLog('SYS', `[远程桥接] ${msg.reason || '远程串口已关闭'}`, 'REMOTE_CLOSED');
+        } else if (msg.open && !this.wsBridgeConnected && this.activeMode === 'ws-bridge') {
+          this.wsBridgeConnected = true;
+          this.startHeartbeat();
+          this.onConnCb?.(true);
+          this.emitLog('SYS', `[远程桥接] ${msg.reason || '远程串口已自动重连'}`, 'RECONNECTED');
         }
         break;
 
@@ -513,6 +526,18 @@ export class H7SerialClient {
       data.theta = Number(degToRad(yawDeg).toFixed(4));
     }
     return this.sendFrame('SET_TARGET', data);
+  }
+
+  /** 发送并联 SCARA 视觉偏置 ARM_OFFSET（与固件 json_protocol_dispatch.c:342 1:1 对齐） */
+  async sendArmOffset(dxMm: number, dyMm: number, found = true): Promise<number> {
+    if (!found) {
+      return this.sendFrame('ARM_OFFSET', { found: false });
+    }
+    return this.sendFrame('ARM_OFFSET', {
+      found: true,
+      dx_mm: Number(dxMm.toFixed(2)),
+      dy_mm: Number(dyMm.toFixed(2)),
+    });
   }
 
   async sendEmergencyStop(): Promise<number> {
