@@ -46,7 +46,7 @@ export const FW_CFG = {
   ROT_SAFE_CLEARANCE_M: 0.218,   // CM_ROT_SAFE_CLEARANCE_M (300x300 半对角线 212.1mm + 6mm 裕量)
   PIVOT_FORCE_DYAW_RAD: 2.60,    // >= 150° 大掉头一律走旋转允许点纯原地转身
   PIVOT_WINDOW_MAX_LEN_M: 0.45,  // 窄安全窗上限 (< 0.45m)
-  PIVOT_MIN_DYAW_RAD: 1.92,      // 窄安全窗大转角下限 (>= 110°)
+  PIVOT_MIN_DYAW_RAD: 1.22,      // 窄安全窗转向触发下限 (>= 70°，覆盖中央 E 路口 90° 拐弯原地转身)
   PIVOT_CORNER_KAPPA_MIN: 0.5,   // 旋转允许点优先锚定拐角顶点的曲率阈值 (1/m)
   PIVOT_TRIGGER_DIST_M: 0.045,   // 距允许点 <= 45mm 切入原地转身
   PIVOT_PAUSE_S: 0.02,           // 停顿 1 帧 (20ms) 消尽残余平移动量
@@ -63,9 +63,9 @@ export const FW_CFG = {
 } as const;
 
 export const SPEED_PRESETS = [
-  { id: 'steady', label: '稳健', vMax: 0.65 },
-  { id: 'sweet',  label: '甜点', vMax: 0.88 },
-  { id: 'race',   label: '极速', vMax: 1.05 },
+  { id: 'eco', label: 'ECO', vMax: 0.65, cornerRadiusM: 0.14 },
+  { id: 'std', label: 'STD', vMax: 0.88, cornerRadiusM: 0.16 },
+  { id: 'max', label: 'MAX', vMax: 1.05, cornerRadiusM: 0.22 },
 ] as const;
 
 export const STATION_OFFSET_MIN_MM = -50;
@@ -88,9 +88,9 @@ export const WORLD_ZONES: WorldZone[] = [
   { id: 'table3', label: '禁区 3', xMin: 0.55, xMax: 1.00, yMin: 0.55, yMax: 1.00, kind: 'table', isObstacle: true, dilateInAstar: true },
   { id: 'table4', label: '禁区 4', xMin: 1.40, xMax: 1.85, yMin: 0.55, yMax: 1.00, kind: 'table', isObstacle: true, dilateInAstar: true },
 
-  // 3 个功能区（官方精确尺寸：原料区 480×150 右墙、暂存区 580×150 顶墙、粗加工区 580×150 左墙）
-  // 原料区转盘实际位于场地右黑线 (x=2.400) 外侧，停靠 (2.180, 1.175) 车前缘距右墙留 +70mm，故设为非碰撞参考带但保留 218mm 旋转禁区
-  { id: 'material', label: '原料区', xMin: 2.25, xMax: 2.40, yMin: 0.96, yMax: 1.44, kind: 'nogo', isObstacle: false, isRotationBarrier: true, dilateInAstar: false },
+  // 3 个功能区（2027 正式国赛标准：原料区 Ø300 圆盘伸入右墙 75~85mm(边界 x=2.315)、暂存区 580×150 顶墙、粗加工区 580×150 左墙）
+  // 停靠 F(2.130, materialY) 时车前缘在 x=2.280（距伸入 85mm 的圆盘边缘留 +35mm 物理余量，四轮全在 150mm 灰道内），旋转禁区仍在 trajectory.ts 按 x>=2.25 严格隔离
+  { id: 'material', label: '原料区', xMin: 2.315, xMax: 2.40, yMin: 0.96, yMax: 1.44, kind: 'nogo', isObstacle: true, isRotationBarrier: true, dilateInAstar: false },
   { id: 'tempStorage', label: '暂存区', xMin: 0.91, xMax: 1.49, yMin: 2.25, yMax: 2.40, kind: 'nogo', isObstacle: true, isRotationBarrier: true, dilateInAstar: false },
   { id: 'roughProcess', label: '粗加工区', xMin: 0.00, xMax: 0.15, yMin: 0.91, yMax: 1.49, kind: 'nogo', isObstacle: true, isRotationBarrier: true, dilateInAstar: false },
 ];
@@ -98,14 +98,14 @@ export const WORLD_ZONES: WorldZone[] = [
 // ==================== 9 节点拓扑路网（标准 3×3 顺序，顺时针旋转 90° + 0.32/2.08 外环拉直） ====================
 // 四角路口 A/C/G/I 取 0.320/2.080（底行 y=0.250 与二维码口 H 笔直对齐），
 // 既与工位 0.350/2.050 仅差 3cm 近乎笔直，又距加工台保持 230mm >= 218mm 保留宽安全旋转区；
-// F 原料区口靠右墙边线 x=2.180（车前缘距右黑线留 +70mm 安全余量）
+// F 原料区口对齐 2027 国赛贴边抓取点 x=2.130（车前缘距伸入 85mm 的 Ø300 圆盘留 +35mm 物理间隙，四轮全在灰道内）
 export const TOPO_NODES: TopoNodeDef[] = [
   { id: 'A', x: 0.320, y: 2.080, label: 'A 左上路口' },
   { id: 'B', x: 1.235, y: 2.050, label: 'B 暂存区口', station: 'tempStorage' },
   { id: 'C', x: 2.080, y: 2.080, label: 'C 右上路口' },
   { id: 'D', x: 0.350, y: 1.185, label: 'D 粗加工口', station: 'roughProcess' },
   { id: 'E', x: 1.200, y: 1.200, label: 'E 中央十字' },
-  { id: 'F', x: 2.180, y: 1.175, label: 'F 原料区口', station: 'material' },
+  { id: 'F', x: 2.130, y: 1.200, label: 'F 原料区口', station: 'material' },
   { id: 'G', x: 0.320, y: 0.250, label: 'G 启停区2口', station: 'parking2' },
   { id: 'H', x: 1.200, y: 0.250, label: 'H 二维码口', station: 'qrcode' },
   { id: 'I', x: 2.080, y: 0.250, label: 'I 启停区1口', station: 'parking1' },
@@ -180,17 +180,19 @@ export function sanitizeStationOffsets(raw?: StationOffsetsMap | null): StationO
   return out;
 }
 
-/** 结合底墙二维码板格位与工位现场微调偏移 (mm) 计算各站点实际世界坐标 (m) */
+/** 结合底墙二维码板格位、原料区转盘随机格位与工位现场微调偏移 (mm) 计算各站点实际世界坐标 (m) */
 export function getStationPositions(
   qrBoardXGrid: number,
-  stationOffsets?: StationOffsetsMap
+  stationOffsets?: StationOffsetsMap,
+  materialYGrid: number = 24
 ): Record<StationId, WorldPoint> {
-  const qrX = qrBoardXGrid * CELL_SIZE_M; // 默认 24 -> 1.200m（底墙随机 X=22~26 格）
+  const qrX = qrBoardXGrid * CELL_SIZE_M; // 默认 24 -> 1.200m（底墙随机 X=22~26 格 = 1100~1300mm）
+  const matY = materialYGrid * CELL_SIZE_M; // 默认 24 -> 1.200m（右墙转盘随机 Y=22~26 格 = 1100~1300mm）
   const base: Record<StationId, WorldPoint> = {
     parking1:     { x: 2.250, y: 0.150 }, // 右下角 300×300mm 启停区 1 精确中心 (180°)
-    parking2:     { x: 0.180, y: 0.150 }, // 左下角 300×300mm 启停区 2 基准中心 (180°，实车 X+30mm 对齐 P1 世界系)
+    parking2:     { x: 0.150, y: 0.150 }, // 左下角 300×300mm 启停区 2 精确中心 (180°，与 P1 完全镜像对称)
     qrcode:       { x: Number(qrX.toFixed(3)), y: 0.250 }, // 底墙二维码板前
-    material:     { x: 2.180, y: 1.175 }, // 右墙原料区前（靠右黑线边线，实测向启停区微调 -25mm）
+    material:     { x: 2.130, y: Number(matY.toFixed(3)) }, // 2027 国赛贴边抓取点：车前缘距伸入 85mm 的 Ø300 圆盘留 35~40mm，四轮均在灰道内
     roughProcess: { x: 0.350, y: 1.185 }, // 左墙粗加工区前（对齐实物 ② 号环 y=1.185）
     tempStorage:  { x: 1.235, y: 2.050 }, // 顶墙暂存区前（对齐实物 ② 号环 x=1.235）
   };

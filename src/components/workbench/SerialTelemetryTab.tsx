@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import {
   Activity,
   CircleDot,
+  ClipboardCopy,
   Compass,
   Crosshair,
+  Database,
   Download,
   FileText,
   FolderOpen,
@@ -25,6 +27,7 @@ import {
 } from 'lucide-react';
 import {
   AckPayload,
+  BlackboxReport,
   BridgeMeta,
   BridgePortInfo,
   MATCH_PHASE_LABELS,
@@ -73,6 +76,14 @@ interface SerialTelemetryTabProps {
   onAdvanceNextSegment: () => void;
   onSendTarget: (x: number, y: number, yawDeg?: number) => void;
   onSendRaw: (line: string) => void;
+  flashSyncing: boolean;
+  isFlashDirty?: boolean;
+  onSaveRouteToFlash: () => void;
+  onClearFlashRoute: () => void;
+  blackbox: BlackboxReport | null;
+  blackboxLoading: boolean;
+  onRequestBlackbox: () => void;
+  onCopyBlackboxMarkdown: (md: string) => void;
   onClearTrail: () => void;
   // 05 · 实车录包与误差复盘
   autoRecord: boolean;
@@ -124,6 +135,14 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
   onAdvanceNextSegment,
   onSendTarget,
   onSendRaw,
+  flashSyncing,
+  isFlashDirty = false,
+  onSaveRouteToFlash,
+  onClearFlashRoute,
+  blackbox,
+  blackboxLoading,
+  onRequestBlackbox,
+  onCopyBlackboxMarkdown,
   onClearTrail,
   autoRecord,
   onAutoRecordChange,
@@ -186,10 +205,10 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
             disabled={isConnected}
             onClick={() => onTransportModeChange('webserial')}
             className={`wb-seg-btn ${transportMode === 'webserial' ? 'active' : ''}`}
-            title="本机浏览器通过 Web Serial API 直连 USB-CDC"
+            title="本机浏览器通过 Web Serial API 直连 DAPLink 无线串口 1 (921600) 或 USB-CDC (115200)"
           >
             <Usb className="w-3.5 h-3.5" />
-            <span>本机 USB</span>
+            <span>本机串口 (DAPLink/USB)</span>
           </button>
           <button
             disabled={isConnected}
@@ -198,7 +217,50 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
             title="通过 WebSocket 连接树莓派或局域网主机上的物理串口"
           >
             <Wifi className="w-3.5 h-3.5" />
-            <span>远程 WS 桥</span>
+            <span>Pi 远程 WS 桥</span>
+          </button>
+        </div>
+
+        {/* 快捷端口预设（无线 DAPLink 串口 1 / USB-CDC / Pi 桥接一键切换） */}
+        <div className="grid grid-cols-3 gap-1">
+          <button
+            disabled={isConnected}
+            onClick={() => {
+              onTransportModeChange('webserial');
+              onConfigChange((p) => ({ ...p, baudRate: 921600 }));
+            }}
+            className={`wb-btn !py-1 !px-1.5 text-[10px] ${
+              transportMode === 'webserial' && serialConfig.baudRate === 921600 ? 'wb-btn-active' : ''
+            }`}
+            title="无线 DAPLink 接板子 USART1：921600 波特率直连下发路线、固化 Flash 与读黑匣子"
+          >
+            DAPLink 921600
+          </button>
+          <button
+            disabled={isConnected}
+            onClick={() => {
+              onTransportModeChange('webserial');
+              onConfigChange((p) => ({ ...p, baudRate: 115200 }));
+            }}
+            className={`wb-btn !py-1 !px-1.5 text-[10px] ${
+              transportMode === 'webserial' && serialConfig.baudRate === 115200 ? 'wb-btn-active' : ''
+            }`}
+            title="STM32 USB-CDC 虚拟串口直连"
+          >
+            USB-CDC 115200
+          </button>
+          <button
+            disabled={isConnected}
+            onClick={() => {
+              onTransportModeChange('ws-bridge');
+              onConfigChange((p) => ({ ...p, baudRate: 115200 }));
+            }}
+            className={`wb-btn !py-1 !px-1.5 text-[10px] ${
+              transportMode === 'ws-bridge' ? 'wb-btn-active' : ''
+            }`}
+            title="树莓派本地或局域网 WebSocket 串口桥"
+          >
+            Pi WS 桥接
           </button>
         </div>
 
@@ -501,6 +563,176 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
             <span>RESET</span>
           </button>
         </div>
+
+        {/* 赛场 5 秒免编译换图：直接将当前路线组写入 STM32 W25Q64 Flash 掉电保存 */}
+        <div
+          className="pt-2 mt-1 border-t space-y-1.5"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="flex items-center justify-between gap-2 text-[10px]">
+            <span className="font-semibold inline-flex items-center gap-1.5 min-w-0" style={{ color: 'var(--text-primary)' }}>
+              <span className="truncate">W25Q64 掉电固化</span>
+              {isFlashDirty ? (
+                <span className="wb-badge wb-badge-warning text-[9px] !py-0 !px-1.5 shrink-0">未固化</span>
+              ) : (
+                <span className="wb-badge wb-badge-success text-[9px] !py-0 !px-1.5 shrink-0">已同步</span>
+              )}
+            </span>
+            <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>长按锁车</span>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              onClick={onSaveRouteToFlash}
+              disabled={!isConnected || flashSyncing || isRunnerActive}
+              className="wb-btn wb-btn-primary col-span-2 text-[11px]"
+              title="将当前激活路线组（含障碍绕行、原料/二维码随机位与微调）写入 STM32 W25Q64 Flash，掉电保存、上电优先加载"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>{flashSyncing ? '正在写入 W25Q64…' : '一键固化到 MCU Flash'}</span>
+            </button>
+            <button
+              onClick={onClearFlashRoute}
+              disabled={!isConnected || flashSyncing || isRunnerActive}
+              className="wb-btn text-[11px]"
+              style={{ color: 'var(--danger)' }}
+              title="擦除板端 Flash 路线，恢复内置 .h 默认路线组"
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>清 Flash</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 03.5 · MCU 板端黑匣子定量复盘（免 OpenOCD，串口一键拉取 + 完赛自动刷新） */}
+      <div className="wb-card p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="ef-tag">BBX</span>
+            <Database className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--cyan)' }} />
+            <span className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+              MCU 黑匣子定量表
+            </span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              onClick={onRequestBlackbox}
+              disabled={!isConnected || blackboxLoading}
+              className="wb-btn wb-btn-primary !py-1 !px-2 text-[10px]"
+              title="通过串口 (REQ_BLACKBOX) 直接读取 STM32 最近一圈 1~16 段定量数据，无需 OpenOCD"
+            >
+              <RefreshCw className={`w-3 h-3 ${blackboxLoading ? 'animate-spin' : ''}`} />
+              <span>{blackboxLoading ? '读取中…' : '读取黑匣子'}</span>
+            </button>
+            {blackbox?.valid && blackbox.segs.length > 0 && (
+              <button
+                onClick={() => {
+                  const header = `### MCU 黑匣子 Lap #${blackbox.lap} · G${blackbox.grp} [${blackbox.grpName}] · ${blackbox.done}/${blackbox.planned}段 · 纯运动 ${(blackbox.runMs / 1000).toFixed(2)}s (总 ${(blackbox.wallMs / 1000).toFixed(2)}s)\n\n| 段 | 路长 | 耗时 | Gate | Align | Pivot | 到位Odom(mm) | 误差(mm) | ΔYaw | CTE | 电压 |\n| :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |\n`;
+                  const body = blackbox.segs
+                    .map(
+                      (s) =>
+                        `| ${s.segIdx} | ${(s.pathLenMm / 1000).toFixed(2)}m | ${(s.runMs / 1000).toFixed(2)}s | ${s.gateMs}ms | ${s.alignMs}ms | ${s.pivotMs}ms | (${s.odomXMm},${s.odomYMm}) | (${s.errXMm >= 0 ? '+' : ''}${s.errXMm},${s.errYMm >= 0 ? '+' : ''}${s.errYMm}) | ${s.yawErrDeg >= 0 ? '+' : ''}${s.yawErrDeg.toFixed(1)}° | ${s.maxCteMm}mm | ${(s.battMv / 1000).toFixed(2)}V |`
+                    )
+                    .join('\n');
+                  onCopyBlackboxMarkdown(header + body);
+                }}
+                className="wb-btn !py-1 !px-1.5 text-[10px]"
+                title="复制 Markdown 定量表格到剪贴板"
+              >
+                <ClipboardCopy className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {blackbox ? (
+          blackbox.valid && blackbox.segs.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1 text-[10px] font-mono-num">
+                <span className={`wb-badge ${blackbox.finished ? 'wb-badge-success' : 'wb-badge-warning'}`}>
+                  Lap #{blackbox.lap} · {blackbox.done}/{blackbox.planned}段
+                </span>
+                <span className="wb-badge wb-badge-cyan">
+                  纯运动 {(blackbox.runMs / 1000).toFixed(2)}s
+                </span>
+                {blackbox.wallMs > 0 && (
+                  <span className="wb-badge">总 {(blackbox.wallMs / 1000).toFixed(1)}s</span>
+                )}
+                <span className="wb-badge">
+                  {blackbox.flash && blackbox.grp === 0 ? '⚡Flash组0' : `G${blackbox.grp}`}
+                  {blackbox.locked ? ' · 🔒锁定' : ''}
+                </span>
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border" style={{ borderColor: 'var(--border-subtle)' }}>
+                <table className="w-full text-[10px] font-mono-num border-collapse">
+                  <thead>
+                    <tr style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-muted)' }}>
+                      <th className="py-1 px-1 text-center">段</th>
+                      <th className="py-1 px-1 text-right">耗时</th>
+                      <th className="py-1 px-1 text-right">Gate</th>
+                      <th className="py-1 px-1 text-right">Piv</th>
+                      <th className="py-1 px-1 text-right">误差mm</th>
+                      <th className="py-1 px-1 text-right">ΔYaw</th>
+                      <th className="py-1 px-1 text-right">CTE</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {blackbox.segs.map((s) => {
+                      const errBad = Math.max(Math.abs(s.errXMm), Math.abs(s.errYMm)) > 15;
+                      const gateBad = s.gateMs > 0;
+                      const cteBad = s.maxCteMm > 60;
+                      return (
+                        <tr
+                          key={s.segIdx}
+                          className="border-t hover:bg-[var(--bg-hover)] cursor-pointer"
+                          style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+                          onClick={() => onSelectSegment(s.segIdx)}
+                          title={`Odom=(${s.odomXMm},${s.odomYMm})mm · Align=${s.alignMs}ms · 电压=${(s.battMv / 1000).toFixed(2)}V · 点击定位此段`}
+                        >
+                          <td className="py-1 px-1 text-center font-semibold">#{s.segIdx + 1}</td>
+                          <td className="py-1 px-1 text-right">{(s.runMs / 1000).toFixed(2)}s</td>
+                          <td
+                            className="py-1 px-1 text-right"
+                            style={{ color: gateBad ? 'var(--warning)' : 'var(--success)' }}
+                          >
+                            {s.gateMs}
+                          </td>
+                          <td className="py-1 px-1 text-right" style={{ color: 'var(--text-muted)' }}>
+                            {s.pivotMs > 0 ? `${s.pivotMs}` : '-'}
+                          </td>
+                          <td
+                            className="py-1 px-1 text-right"
+                            style={{ color: errBad ? 'var(--danger)' : 'var(--text-primary)' }}
+                          >
+                            {s.errXMm >= 0 ? `+${s.errXMm}` : s.errXMm},{s.errYMm >= 0 ? `+${s.errYMm}` : s.errYMm}
+                          </td>
+                          <td className="py-1 px-1 text-right">
+                            {s.yawErrDeg >= 0 ? `+${s.yawErrDeg.toFixed(1)}` : s.yawErrDeg.toFixed(1)}°
+                          </td>
+                          <td
+                            className="py-1 px-1 text-right"
+                            style={{ color: cteBad ? 'var(--warning)' : 'var(--cyan)' }}
+                          >
+                            {s.maxCteMm}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="text-[11px] py-1" style={{ color: 'var(--text-muted)' }}>
+              当前暂无完赛黑匣子记录（激活组 G{blackbox.grp} {blackbox.grpName}）。跑完一圈会自动推送，或随时点「读取黑匣子」。
+            </div>
+          )
+        ) : (
+          <div className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+            连接无线 DAPLink (921600) 或 USB 后，点「读取黑匣子」即可秒拉板端 1~16 段量化表（耗时/Gate/Pivot/误差/CTE），完赛后也会自动刷新。
+          </div>
+        )}
       </div>
 
       {/* 04 · 单点直达与原始帧 */}

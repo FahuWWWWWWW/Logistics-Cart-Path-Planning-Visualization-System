@@ -9,7 +9,20 @@ import {
 import { FIELD_SIZE_M, FW_CFG, WORLD_ZONES } from './constants';
 import { clamp, degToRad, dist2d, radToDeg, wrapRad } from './coords';
 
-const ROTATION_BARRIER_ZONES = WORLD_ZONES.filter((z) => z.isObstacle || z.isRotationBarrier);
+// 旋转安全禁区严格与下位机 k_arena_obstacles[7] 1:1 一致（原料区旋转禁区仍严守 150mm 边带 x>=2.25）
+const ROTATION_BARRIER_ZONES = WORLD_ZONES
+  .filter((z) => z.isObstacle || z.isRotationBarrier)
+  .map((z) => (z.id === 'material' ? { ...z, xMin: 2.25 } : z));
+const ARENA_TABLE_ZONES = WORLD_ZONES.slice(0, 4);
+
+function minDistToArenaTables(x: number, y: number): number {
+  let minD = 1e9;
+  for (let i = 0; i < ARENA_TABLE_ZONES.length; i++) {
+    const d = distPointToAabb(x, y, ARENA_TABLE_ZONES[i]);
+    if (d < minD) minD = d;
+  }
+  return minD;
+}
 
 /** 点到轴对齐矩形 AABB 的欧氏距离 (m) — 对齐 chassis_path_planner.c:dist_point_to_aabb */
 function distPointToAabb(
@@ -379,6 +392,10 @@ export function buildSegmentTrajectory(
     if (lIn < 1e-4 || lOut < 1e-4) continue;
 
     let dTrim = cornerRadiusM;
+    // 紧邻 4 个加工台的窄十字拐点（如中央 E < 0.30m）自动收紧圆角至 <= 0.02m，精准落十字正心防转后横移
+    if (minDistToArenaTables(px, py) < 0.30 && dTrim > 0.02) {
+      dTrim = 0.02;
+    }
     if (dTrim > 0.40 * lIn) dTrim = 0.40 * lIn;
     if (dTrim > 0.40 * lOut) dTrim = 0.40 * lOut;
 
@@ -530,9 +547,10 @@ export function buildSegmentTrajectory(
     }
 
     if (bestLen > 1e-3) {
-      // 统一旋转原则：
-      // 1) 有显著拐角取最大曲率拐角顶点；
-      // 2) 直道 180° 调头若首块安全区紧邻起点 (<= 0.35m，如原料区退后 18cm 到 x=2.00)，优先即刻转身直穿 E 区；
+      // 统一旋转原则（与固件 chassis_path_planner.c 1:1 对齐）：
+      // 1) 整个子区间任意安全旋转区内若存在显著拐角 (kappa > 0.5)，优先锚定最大曲率拐角顶点，
+      //    将 90° 急拐刹停与 180°/90° 原地转身合二为一（消除 H→E→F 在底墙入口与中央 E 的双刹停）；
+      // 2) 纯直道 180° 调头若首块安全区紧邻起点 (<= 0.35m，如原料区退后 14~18cm 到 x=1.99)，优先即刻转身直穿 E 区；
       // 3) 其余直道取最长安全区几何中心；宽区 90° 过弯保持连续边走边转并提前 0.08m 稳角收口
       const needPivot =
         Math.abs(dyaw) >= FW_CFG.PIVOT_FORCE_DYAW_RAD ||
@@ -540,7 +558,8 @@ export function buildSegmentTrajectory(
       if (pivotIdx === -1 && needPivot) {
         let pivot = Math.floor((bestA + bestB) / 2);
         let maxK = 0;
-        for (let i = bestA; i <= bestB; i++) {
+        for (let i = idxA; i <= idxB; i++) {
+          if (!pts[i].safeRot) continue;
           if (kappaArr[i] > maxK) {
             maxK = kappaArr[i];
             if (maxK > FW_CFG.PIVOT_CORNER_KAPPA_MIN) {

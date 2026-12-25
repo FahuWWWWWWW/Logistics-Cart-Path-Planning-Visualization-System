@@ -41,6 +41,9 @@ interface FieldCanvasProps {
   segments: RouteSegmentConfig[];
   selectedSegmentIndex: number;
   trajectories: BuiltSegmentTrajectory[];
+  ghostTrajectories?: BuiltSegmentTrajectory[] | null;
+  ghostGroupName?: string | null;
+  onClearGhost?: () => void;
   collisionReports: SegmentCollisionReport[];
   layers: CanvasLayerVisibility;
   onToggleLayer: <K extends keyof CanvasLayerVisibility>(key: K, value: CanvasLayerVisibility[K]) => void;
@@ -98,6 +101,9 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     segments,
     selectedSegmentIndex,
     trajectories,
+    ghostTrajectories,
+    ghostGroupName,
+    onClearGhost,
     collisionReports,
     layers,
     onToggleLayer,
@@ -190,6 +196,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
       segments,
       selectedSegmentIndex,
       trajectories,
+      ghostTrajectories,
       collisionReports,
       layers,
       playbackPose: monitorMode ? null : playbackPose,
@@ -214,6 +221,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     segments,
     selectedSegmentIndex,
     trajectories,
+    ghostTrajectories,
     collisionReports,
     layers,
     playbackPose,
@@ -482,6 +490,36 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
           />
         </div>
       </div>
+
+      {/* 舞台右上角 Ghost 叠画参照胶囊（避开顶部工具栏，窄屏不重叠） */}
+      {!monitorMode && ghostGroupName && (
+        <div
+          className="hud-pill absolute top-14 right-3 z-20 px-2.5 py-1 text-[11px] flex items-center gap-2"
+          style={{
+            borderColor: 'rgba(192, 132, 252, 0.5)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <span
+            className="w-4 h-0.5 border-t-2 border-dashed inline-block"
+            style={{ borderColor: '#c084fc' }}
+          />
+          <span className="truncate max-w-[180px]" title={`画布虚线叠加对比：${ghostGroupName}`}>
+            Ghost: <strong>{ghostGroupName}</strong>
+          </span>
+          {onClearGhost && (
+            <button
+              type="button"
+              onClick={onClearGhost}
+              className="text-[10px] px-1 rounded hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--text-muted)' }}
+              title="关闭 Ghost 轨迹叠画"
+            >
+              ✕
+            </button>
+          )}
+        </div>
+      )}
 
       {/* 舞台左下角物理世界坐标胶囊（监控模式下仅悬停地图时按需浮现，避免平时压住画布底边） */}
       {(!monitorMode || (cursorWorld && cursorGrid)) && (

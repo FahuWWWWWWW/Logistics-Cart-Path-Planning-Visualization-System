@@ -2,8 +2,12 @@ import React, { useState, useEffect } from 'react';
 import {
   Activity,
   Compass,
+  Cpu,
+  Database,
+  Laptop,
   Minimize2,
   OctagonAlert,
+  Play,
   Plug,
   QrCode,
   Radio,
@@ -16,7 +20,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { MATCH_PHASE_LABELS, SerialTransportMode, TelemetryState } from '../../types';
+import { BlackboxReport, MATCH_PHASE_LABELS, SerialTransportMode, TelemetryState, WorkbenchRole } from '../../types';
 import { FW_CFG } from '../../core/constants';
 import { getVisionStreamUrl, VisionViewType } from '../../core/visionClient';
 import { PlaybackPose } from '../../hooks/usePlayback';
@@ -181,6 +185,8 @@ export const AttitudeCompassHud: React.FC<AttitudeCompassHudProps> = ({
 };
 
 interface MonitorTopBarProps {
+  workbenchRole: WorkbenchRole;
+  onWorkbenchRoleChange: (role: WorkbenchRole) => void;
   telemetry: TelemetryState;
   isSerialConnected: boolean;
   transportMode: SerialTransportMode;
@@ -197,6 +203,8 @@ interface MonitorTopBarProps {
 
 /** 赛场监控模式全宽精简顶栏（解放右侧面板宽度，永不折行，承载图例与紧急控制） */
 export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
+  workbenchRole,
+  onWorkbenchRoleChange,
   telemetry,
   isSerialConnected,
   transportMode,
@@ -220,15 +228,34 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
         borderColor: 'var(--border-subtle)',
       }}
     >
-      {/* 左侧：品牌标识 + MCU 实时连接状态 */}
+      {/* 左侧：品牌标识 + 双端模式切换 + MCU 实时连接状态 */}
       <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-        <span className="ef-tag">MCU</span>
+        <span className="ef-tag">{workbenchRole === 'pi' ? 'RPI' : 'MCU'}</span>
         <span
           className="text-sm font-bold tracking-tight whitespace-nowrap"
           style={{ color: 'var(--text-primary)' }}
         >
-          赛场实车监控 HUD
+          {workbenchRole === 'pi' ? 'Raspberry Pi 端侧竞赛 HUD' : '赛场实车监控 HUD'}
         </span>
+
+        <div className="wb-segmented shrink-0">
+          <button
+            onClick={() => onWorkbenchRoleChange('pc')}
+            className={`wb-seg-btn !py-0.5 !px-2 text-[11px] ${workbenchRole === 'pc' ? 'active' : ''}`}
+            title="切回 PC 调试端（完整路线编辑/串口固化/黑匣子详表）"
+          >
+            <Laptop className="w-3 h-3" />
+            <span>PC 调试</span>
+          </button>
+          <button
+            onClick={() => onWorkbenchRoleChange('pi')}
+            className={`wb-seg-btn !py-0.5 !px-2 text-[11px] ${workbenchRole === 'pi' ? 'active' : ''}`}
+            title="保持 Raspberry Pi 端侧精简竞赛 HUD"
+          >
+            <Cpu className="w-3 h-3" />
+            <span>Pi 端侧</span>
+          </button>
+        </div>
 
         <span
           className={`wb-badge text-[11px] whitespace-nowrap ${
@@ -349,6 +376,10 @@ interface MonitorSidePanelProps {
   minClearanceMm: number;
   unsafeSegmentCount: number;
   totalTravelTimeS: number;
+  blackbox?: BlackboxReport | null;
+  blackboxLoading?: boolean;
+  onRequestBlackbox?: () => void;
+  onSendStart?: () => void;
 }
 
 /**
@@ -366,6 +397,10 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
   minClearanceMm,
   unsafeSegmentCount,
   totalTravelTimeS,
+  blackbox,
+  blackboxLoading,
+  onRequestBlackbox,
+  onSendStart,
 }) => {
   const phaseMeta = MATCH_PHASE_LABELS[telemetry.matchPhase] ?? MATCH_PHASE_LABELS[0];
   const hasRealVoltage = isSerialConnected && telemetry.busVoltage > 0.5;
@@ -650,6 +685,46 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
               <span>纯运动 {totalTravelTimeS.toFixed(1)}s</span>
             </span>
           </div>
+
+          {/* 端侧快捷动作：一键发车 + 读取黑匣子 */}
+          <div className="grid grid-cols-2 gap-1.5 pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+            {onSendStart && (
+              <button
+                onClick={onSendStart}
+                disabled={!isSerialConnected}
+                className="wb-btn wb-btn-primary text-[11px] !py-1.5"
+                title="下发 START 指令并自动对齐启停区"
+              >
+                <Play className="w-3 h-3" />
+                <span>一键发车</span>
+              </button>
+            )}
+            {onRequestBlackbox && (
+              <button
+                onClick={onRequestBlackbox}
+                disabled={!isSerialConnected || blackboxLoading}
+                className="wb-btn text-[11px] !py-1.5"
+                title="拉取最近一圈 MCU 黑匣子定量数据"
+              >
+                <Database className="w-3 h-3" />
+                <span>{blackboxLoading ? '拉取中…' : '读黑匣子'}</span>
+              </button>
+            )}
+          </div>
+
+          {blackbox?.valid && blackbox.segs.length > 0 && (
+            <div
+              className="px-2 py-1.5 rounded-lg border text-[10px] font-mono-num flex items-center justify-between"
+              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+            >
+              <span style={{ color: 'var(--success)' }}>
+                Lap #{blackbox.lap} · {blackbox.done}/{blackbox.planned}段
+              </span>
+              <span style={{ color: 'var(--cyan)' }}>
+                {(blackbox.runMs / 1000).toFixed(2)}s · Gate {blackbox.segs.reduce((a, s) => a + s.gateMs, 0)}ms
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </aside>

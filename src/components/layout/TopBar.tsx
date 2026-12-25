@@ -1,9 +1,12 @@
 import React from 'react';
 import {
   Activity,
+  Cpu,
   Download,
   FileCode2,
   FolderOpen,
+  GitCompareArrows,
+  Laptop,
   Maximize2,
   Monitor,
   Moon,
@@ -21,11 +24,13 @@ import {
   BookOpen,
   AppWindow,
 } from 'lucide-react';
-import { ParkingId, SerialTransportMode, TelemetryState } from '../../types';
+import { ParkingId, SerialTransportMode, TelemetryState, WorkbenchRole } from '../../types';
 import { FW_CFG } from '../../core/constants';
 import { Theme } from '../../hooks/useTheme';
 
 interface TopBarProps {
+  workbenchRole: WorkbenchRole;
+  onWorkbenchRoleChange: (role: WorkbenchRole) => void;
   startParking: ParkingId;
   onStartParkingChange: (p: ParkingId) => void;
   totalLengthM: number;
@@ -47,6 +52,8 @@ interface TopBarProps {
   onOpenTaskScore: () => void;
   onOpenVideo: () => void;
   onOpenProtocol: () => void;
+  onOpenPreflight: () => void;
+  isRouteDirty?: boolean;
   onExportHeader: () => void;
   onExportJson: () => void;
   onImportJsonClick: () => void;
@@ -56,6 +63,8 @@ interface TopBarProps {
 }
 
 const TopBar: React.FC<TopBarProps> = ({
+  workbenchRole,
+  onWorkbenchRoleChange,
   startParking,
   onStartParkingChange,
   totalLengthM,
@@ -77,6 +86,8 @@ const TopBar: React.FC<TopBarProps> = ({
   onOpenTaskScore,
   onOpenVideo,
   onOpenProtocol,
+  onOpenPreflight,
+  isRouteDirty = false,
   onExportHeader,
   onExportJson,
   onImportJsonClick,
@@ -123,6 +134,26 @@ const TopBar: React.FC<TopBarProps> = ({
           </div>
         </div>
 
+        {/* 双端模式胶囊切换：PC 调试端 vs Raspberry Pi 端侧 */}
+        <div className="wb-segmented shrink-0" title="切换上位机运行形态（支持 ?mode=pi / ?mode=pc 持久化）">
+          <button
+            onClick={() => onWorkbenchRoleChange('pc')}
+            className={`wb-seg-btn !py-0.5 !px-2 ${workbenchRole === 'pc' ? 'active' : ''}`}
+            title="PC 调试端：全功能路线编辑 + DAPLink 无线串口 921600 固化 Flash + 黑匣子定量表"
+          >
+            <Laptop className="w-3 h-3" />
+            <span>PC 调试</span>
+          </button>
+          <button
+            onClick={() => onWorkbenchRoleChange('pi')}
+            className={`wb-seg-btn !py-0.5 !px-2 ${workbenchRole === 'pi' ? 'active' : ''}`}
+            title="Raspberry Pi 端侧：精简高对比大屏竞赛 HUD，默认 WS 桥接与低功耗渲染"
+          >
+            <Cpu className="w-3 h-3" />
+            <span>Pi 端侧</span>
+          </button>
+        </div>
+
         {/* Apple 胶囊启停区段切 */}
         <div className="wb-segmented shrink-0">
           <button
@@ -135,7 +166,7 @@ const TopBar: React.FC<TopBarProps> = ({
           <button
             onClick={() => onStartParkingChange('parking2')}
             className={`wb-seg-btn !py-0.5 !px-2.5 ${startParking === 'parking2' ? 'active' : ''}`}
-            title="左下角 300×300mm 启停框基准 (0.18, 0.15)m，初始朝向 180°（与 P1 单侧扫码一致）"
+            title="左下角 300×300mm 启停框居中 (0.15, 0.15)m，初始朝向 180°（与 P1 完全镜像对称）"
           >
             P2 180°
           </button>
@@ -239,11 +270,22 @@ const TopBar: React.FC<TopBarProps> = ({
           </button>
           <button
             onClick={onExportHeader}
-            className="wb-btn wb-btn-primary text-[11px] !py-1 !px-2.5"
-            title="一键导出固件 chassis_preset_route.h"
+            className="wb-btn wb-btn-primary text-[11px] !py-1 !px-2.5 relative"
+            title={
+              isRouteDirty
+                ? '当前路线自上次固化 Flash / 导出 .h 后已改动（未同步）· 点击一键导出 chassis_preset_route.h'
+                : '一键导出固件 chassis_preset_route.h'
+            }
           >
             <FileCode2 className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">导出 .h</span>
+            {isRouteDirty && (
+              <span
+                className="w-1.5 h-1.5 rounded-full inline-block"
+                style={{ backgroundColor: '#f59e0b' }}
+                title="未同步"
+              />
+            )}
             <Download className="w-3 h-3 sm:hidden" />
           </button>
         </div>
@@ -253,6 +295,20 @@ const TopBar: React.FC<TopBarProps> = ({
           className="hidden md:inline-flex items-center gap-0.5 p-0.5 rounded-full border"
           style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
         >
+          <button
+            onClick={onOpenPreflight}
+            className="p-1.5 rounded-full transition-colors hover:bg-[var(--bg-hover)] relative"
+            style={{ color: isRouteDirty ? 'var(--warning)' : 'var(--text-secondary)' }}
+            title="多路线组横向对比 · Ghost 叠画 · 赛前 3 秒一键体检"
+          >
+            <GitCompareArrows className="w-3.5 h-3.5" />
+            {isRouteDirty && (
+              <span
+                className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
+                style={{ backgroundColor: 'var(--warning)' }}
+              />
+            )}
+          </button>
           <button
             onClick={onOpenTaskScore}
             className="p-1.5 rounded-full transition-colors hover:bg-[var(--bg-hover)]"

@@ -531,8 +531,71 @@ export class H7SerialClient {
     return this.sendFrame('REQ_STATUS', {});
   }
 
+  async sendReqBlackbox(): Promise<number> {
+    return this.sendFrame('REQ_BLACKBOX', {});
+  }
+
   async sendReset(): Promise<number> {
     return this.sendFrame('RESET', {});
+  }
+
+  /** 赛场 5 秒免编译换图：3 步原子事务写入 W25Q64 Flash */
+  async sendRouteBegin(params: {
+    name: string;
+    parking: 1 | 2;
+    startX: number;
+    startY: number;
+    startYawRad: number;
+    segCount: number;
+  }): Promise<number> {
+    return this.sendFrame('ROUTE_BEGIN', {
+      name: params.name.slice(0, 30),
+      parking: params.parking,
+      start_x: Number(params.startX.toFixed(4)),
+      start_y: Number(params.startY.toFixed(4)),
+      start_yaw: Number(params.startYawRad.toFixed(4)),
+      seg_count: params.segCount,
+    });
+  }
+
+  async sendRouteSeg(params: {
+    idx: number;
+    waypoints: WorldPoint[];
+    cornerRadiusM: number;
+    maxVelMps: number;
+    goalYawDeg: number;
+    dwellMs: number;
+    actionCode: number;
+  }): Promise<number> {
+    const targetPts = params.waypoints.length > 1 ? params.waypoints.slice(1) : params.waypoints;
+    const goalYawRad = Number(degToRad(params.goalYawDeg).toFixed(4));
+    const wps = targetPts.map((pt, i) => {
+      const obj: Record<string, number> = {
+        x: Number(pt.x.toFixed(4)),
+        y: Number(pt.y.toFixed(4)),
+      };
+      if (i === targetPts.length - 1) {
+        obj.theta = goalYawRad;
+      }
+      return obj;
+    });
+    return this.sendFrame('ROUTE_SEG', {
+      idx: params.idx,
+      radius: Number(params.cornerRadiusM.toFixed(3)),
+      max_vel: Number(params.maxVelMps.toFixed(3)),
+      goal_yaw: goalYawRad,
+      dwell_ms: Math.max(0, Math.round(params.dwellMs)),
+      action: params.actionCode,
+      waypoints: wps,
+    });
+  }
+
+  async sendRouteCommit(): Promise<number> {
+    return this.sendFrame('ROUTE_COMMIT', {});
+  }
+
+  async sendRouteClear(): Promise<number> {
+    return this.sendFrame('ROUTE_CLEAR', {});
   }
 
   private startHeartbeat(): void {

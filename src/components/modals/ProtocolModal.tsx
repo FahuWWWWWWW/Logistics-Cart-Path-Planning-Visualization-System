@@ -33,7 +33,7 @@ const ProtocolModal: React.FC<ProtocolModalProps> = ({ isOpen, onClose, onCopyEx
           <div className="flex items-center gap-2">
             <span className="ef-tag">PROTO</span>
             <h3 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-              STM32H7 USB-CDC / WS 桥通信协议速查
+              STM32H7 双通道 (USART1 921600 / USB-CDC) / WS 桥通信协议速查
             </h3>
             <span className="wb-badge wb-badge-accent font-mono-num">v{PROTOCOL_VERSION}</span>
           </div>

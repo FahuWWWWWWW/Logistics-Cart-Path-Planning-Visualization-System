@@ -268,7 +268,7 @@ const TelemetryProfileChart: React.FC<TelemetryProfileChartProps> = ({
               backgroundColor: effKin.isBoosted ? 'var(--accent-soft)' : 'transparent',
             }}
           >
-            {effKin.isBoosted ? '⚡极速' : '黄金'} {effKin.accelMps2.toFixed(2)}/{effKin.decelMps2.toFixed(2)}/{effKin.latAccelMps2.toFixed(2)}/ω{effKin.yawRateRadps.toFixed(2)} · 8cm稳角
+            {effKin.isBoosted ? '⚡MAX' : 'STD'} {effKin.accelMps2.toFixed(2)}/{effKin.decelMps2.toFixed(2)}/{effKin.latAccelMps2.toFixed(2)}/ω{effKin.yawRateRadps.toFixed(2)} · 8cm稳角
           </span>
           <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>拖动定位</span>
         </div>

@@ -44,6 +44,7 @@ export interface FieldRenderParams {
   segments: RouteSegmentConfig[];
   selectedSegmentIndex: number;
   trajectories: BuiltSegmentTrajectory[];
+  ghostTrajectories?: BuiltSegmentTrajectory[] | null;
   collisionReports: SegmentCollisionReport[];
   layers: CanvasLayerVisibility;
   playbackPose: PlaybackPose | null;
@@ -484,18 +485,34 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
       ctx.lineWidth = 1.5;
       ctx.strokeRect(tl.px, tl.py, zw, zh);
 
-      // 原料区转盘弧（右墙）/ 暂存区（顶墙）与粗加工区（左墙）三环示意
+      // 原料区 Ø300mm 电动转盘（2027 国赛图 1：伸入场地 80mm 至 x=2.320，圆心 (2.47, materialY) 随 1100~1300mm 随机联动）
       if (z.id === 'material') {
-        const c = worldToCanvas({ x: 2.47, y: 1.20 }, w, h);
+        const matY = stations.material.y;
+        const c = worldToCanvas({ x: 2.47, y: matY }, w, h);
+        const rPx = 0.15 * pxPerM;
         ctx.save();
         ctx.beginPath();
         ctx.rect(tl.px, tl.py, zw, zh);
         ctx.clip();
         ctx.beginPath();
-        ctx.arc(c.px, c.py, 0.16 * pxPerM, 0, Math.PI * 2);
+        ctx.arc(c.px, c.py, rPx, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(236, 72, 153, 0.14)';
+        ctx.fill();
         ctx.strokeStyle = pal.nogoStroke;
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.6;
         ctx.stroke();
+        // 120° 均匀分布的 3 个 Ø50 物料槽示意（Ø200 节圆）
+        for (let k = 0; k < 3; k++) {
+          const ang = Math.PI + (k * 2 * Math.PI) / 3;
+          const sx = 2.47 + 0.10 * Math.cos(ang);
+          const sy = matY + 0.10 * Math.sin(ang);
+          const sp = worldToCanvas({ x: sx, y: sy }, w, h);
+          ctx.beginPath();
+          ctx.arc(sp.px, sp.py, 0.025 * pxPerM, 0, Math.PI * 2);
+          ctx.strokeStyle = pal.nogoStroke;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+        }
         ctx.restore();
       } else if (z.id === 'tempStorage') {
         for (const rx of [1.05, 1.20, 1.35]) {
@@ -667,6 +684,27 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
         ctx.restore();
       }
     }
+  }
+
+  // 7.9 可选：多路线组 Ghost 半透明参照轨迹叠画（位于主轨迹下方，便于直观对比走线与圆角差异）
+  if (params.ghostTrajectories && params.ghostTrajectories.length > 0) {
+    ctx.save();
+    ctx.strokeStyle = theme === 'dark' ? 'rgba(192, 132, 252, 0.58)' : 'rgba(124, 58, 237, 0.50)';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.setLineDash([7, 5]);
+    for (const gTraj of params.ghostTrajectories) {
+      if (!gTraj || !gTraj.valid || gTraj.samples.length < 2) continue;
+      ctx.beginPath();
+      for (let i = 0; i < gTraj.samples.length; i++) {
+        const p = worldToCanvas(gTraj.samples[i], w, h);
+        if (i === 0) ctx.moveTo(p.px, p.py);
+        else ctx.lineTo(p.px, p.py);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // 8. 轨迹绘制（先画非选中段，再高亮画当前选中段）

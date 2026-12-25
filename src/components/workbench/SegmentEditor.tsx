@@ -167,7 +167,7 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
             style={{ borderColor: 'var(--border-subtle)', color: effKin.isBoosted ? 'var(--accent-text)' : 'var(--text-muted)' }}
           >
             <span>
-              {effKin.isBoosted ? '⚡极速自适应包络' : '黄金抓地包络'}: a+{effKin.accelMps2.toFixed(2)} / a-{effKin.decelMps2.toFixed(2)} / a⊥{effKin.latAccelMps2.toFixed(2)} / ω{effKin.yawRateRadps.toFixed(2)}
+              {effKin.isBoosted ? '⚡MAX 自适应包络' : 'STD 稳态包络'}: a+{effKin.accelMps2.toFixed(2)} / a-{effKin.decelMps2.toFixed(2)} / a⊥{effKin.latAccelMps2.toFixed(2)} / ω{effKin.yawRateRadps.toFixed(2)}
             </span>
             <span style={{ color: 'var(--cyan)' }}>宽区提前8cm稳角</span>
           </div>

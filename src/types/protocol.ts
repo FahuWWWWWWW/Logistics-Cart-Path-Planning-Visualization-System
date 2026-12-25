@@ -9,13 +9,19 @@ export type TxFrameType =
   | 'SET_TARGET'
   | 'SET_PATH'
   | 'SET_OBSTACLES'
+  | 'ROUTE_BEGIN'
+  | 'ROUTE_SEG'
+  | 'ROUTE_COMMIT'
+  | 'ROUTE_CLEAR'
   | 'EMERGENCY_STOP'
   | 'REQ_STATUS'
+  | 'REQ_BLACKBOX'
   | 'RESET';
 
 export type RxFrameType =
   | 'TELEMETRY'
   | 'STATUS'
+  | 'BLACKBOX'
   | 'ACK'
   | 'ARRIVED'
   | 'ERROR'
@@ -25,6 +31,43 @@ export type RxFrameType =
   | 'QR_RESULT'
   | 'TASK_CODE'
   | 'FIND_BLOCK';
+
+/** 工作台运行形态：PC 调试端（全功能编辑/无线串口固化/黑匣子复盘） vs Raspberry Pi 端侧（精简竞赛 HUD） */
+export type WorkbenchRole = 'pc' | 'pi';
+
+export interface BlackboxSegEntry {
+  segIdx: number;
+  pathLenMm: number;
+  runMs: number;
+  gateMs: number;
+  alignMs: number;
+  pivotMs: number;
+  odomXMm: number;
+  odomYMm: number;
+  odomYawDeg: number;
+  errXMm: number;
+  errYMm: number;
+  yawErrDeg: number;
+  maxCteMm: number;
+  battMv: number;
+  hwtOk: boolean;
+}
+
+export interface BlackboxReport {
+  valid: boolean;
+  lap: number;
+  grp: number;
+  grpName: string;
+  flash: boolean;
+  locked: boolean;
+  done: number;
+  planned: number;
+  finished: boolean;
+  runMs: number;
+  wallMs: number;
+  segs: BlackboxSegEntry[];
+  receivedAtMs: number;
+}
 
 export type FrameType = TxFrameType | RxFrameType | string;
 
@@ -186,6 +229,81 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
     example: '{"ver":"1.0.0","type":"RESET","seq":7,"ts":1700000000,"data":{}}',
   },
   {
+    type: 'ROUTE_BEGIN',
+    direction: 'TX',
+    name: '开始固化路线至 W25Q64 Flash',
+    firmwareSource: 'json_protocol_dispatch.c (W25Q64 0x010000)',
+    description: '5 秒免编译换图第 1 步：声明本次固化路线名称、发车启停区与总段数 (1~16)，下位机进入原子事务接收态。',
+    fields: [
+      { field: 'name', type: 'string', required: true, desc: '路线名称（≤30 字符）' },
+      { field: 'parking', type: '1|2', required: true, desc: '出发启停区（1=右下，2=左下）' },
+      { field: 'start_x', type: 'number', required: true, desc: '初始发车世界 X (m)' },
+      { field: 'start_y', type: 'number', required: true, desc: '初始发车世界 Y (m)' },
+      { field: 'start_yaw', type: 'number', required: true, desc: '初始发车航向 (rad)' },
+      { field: 'seg_count', type: 'number', required: true, desc: '总段数 (1..16)' },
+    ],
+    example: '{"ver":"1.0.0","type":"ROUTE_BEGIN","seq":8,"ts":1700000000,"data":{"name":"P1 STD (8段)","parking":1,"start_x":2.25,"start_y":0.15,"start_yaw":3.1416,"seg_count":8}}',
+  },
+  {
+    type: 'ROUTE_SEG',
+    direction: 'TX',
+    name: '写入单段路线到 Flash 事务缓冲',
+    firmwareSource: 'json_protocol_dispatch.c (W25Q64)',
+    description: '5 秒免编译换图第 2 步：按序下发第 idx 段 (0..seg_count-1) 稀疏航点、圆角、限速、目标朝向与动作码。',
+    fields: [
+      { field: 'idx', type: 'number', required: true, desc: '段索引 (0..seg_count-1)' },
+      { field: 'radius', type: 'number', required: true, desc: '拐角贝塞尔圆角半径 (m)' },
+      { field: 'max_vel', type: 'number', required: true, desc: '最大巡航线速度 (m/s)' },
+      { field: 'goal_yaw', type: 'number', required: true, desc: '目标终点朝向 (rad)' },
+      { field: 'dwell_ms', type: 'number', required: true, desc: '到达停留/作业时长 (ms)' },
+      { field: 'action', type: 'number', required: true, desc: 'PresetAction_t 枚举值 (0..8)' },
+      { field: 'waypoints', type: '{x,y,theta?}[]', required: true, desc: '目标稀疏航点数组（不含起点，末点含 theta）' },
+    ],
+    example: '{"ver":"1.0.0","type":"ROUTE_SEG","seq":9,"ts":1700000000,"data":{"idx":0,"radius":0.16,"max_vel":0.88,"goal_yaw":3.1416,"dwell_ms":800,"action":1,"waypoints":[{"x":2.08,"y":0.25},{"x":1.2,"y":0.25,"theta":3.1416}]}}',
+  },
+  {
+    type: 'ROUTE_COMMIT',
+    direction: 'TX',
+    name: '提交并写入 W25Q64 Flash 扇区',
+    firmwareSource: 'json_protocol_dispatch.c (RTF1 + CRC32)',
+    description: '5 秒免编译换图第 3 步：校验段数完整性并带 Magic "RTF1" + CRC32 持久化至 0x010000，上电自动作为组 0 加载（原内置 .h 顺延为组 1..N）。',
+    fields: [],
+    example: '{"ver":"1.0.0","type":"ROUTE_COMMIT","seq":10,"ts":1700000000,"data":{}}',
+  },
+  {
+    type: 'ROUTE_CLEAR',
+    direction: 'TX',
+    name: '清空 W25Q64 Flash 自定义路线',
+    firmwareSource: 'json_protocol_dispatch.c (W25Q64)',
+    description: '擦除 0x010000 扇区自定义路线，恢复固件编译内置多路线组索引 0..N-1。',
+    fields: [],
+    example: '{"ver":"1.0.0","type":"ROUTE_CLEAR","seq":11,"ts":1700000000,"data":{}}',
+  },
+  {
+    type: 'REQ_BLACKBOX',
+    direction: 'TX',
+    name: '拉取 MCU 最近一圈黑匣子报告',
+    firmwareSource: 'json_protocol_dispatch.c',
+    description: '主动请求下位机回传最近一圈 1~16 段实车定量黑匣子（下位机完赛时亦会主动推送 BLACKBOX 帧）。',
+    fields: [],
+    example: '{"ver":"1.0.0","type":"REQ_BLACKBOX","seq":12,"ts":1700000000,"data":{}}',
+  },
+  {
+    type: 'BLACKBOX',
+    direction: 'RX',
+    name: 'MCU 赛程黑匣子定量报告',
+    firmwareSource: 'chassis_route_runner.c',
+    description: '返回最近一圈（1~16 段）的路线组来源、Flash 标识、防误触锁状态、总耗时及逐段里程/门控/对齐/原地转/末端误差/最大 CTE/电压/HWT101 状态。',
+    fields: [
+      { field: 'lap / grp / grp_name', type: 'number / string', required: true, desc: '圈次、生效路线组索引与名称' },
+      { field: 'flash / locked', type: 'boolean', required: true, desc: '是否来自 W25Q64 Flash、赛前长按 USR_KEY 防误触锁定态' },
+      { field: 'done / planned / finished', type: 'number / boolean', required: true, desc: '已完成段数 / 计划段数 / 是否完赛' },
+      { field: 'run_ms / wall_ms', type: 'number', required: true, desc: '纯运动总耗时 (ms) 与含作业总墙钟耗时 (ms)' },
+      { field: 'segs', type: 'array[15][]', required: true, desc: '每段紧凑数组 [seg,len_mm,run,gate,align,pivot,ox,oy,oyaw,ex,ey,dyaw,cte,batt,hwt]' },
+    ],
+    example: '{"ver":"1.0.0","type":"BLACKBOX","seq":0,"ts":52000,"data":{"valid":true,"lap":1,"grp":0,"grp_name":"P1 STD (8段)","flash":false,"locked":false,"done":8,"planned":8,"finished":true,"run_ms":34210,"wall_ms":49010,"segs":[[0,1070,2380,0,180,0,1202,251,180.1,2,1,0.1,11,24150,1]]}}',
+  },
+  {
     type: 'TELEMETRY',
     direction: 'RX',
     name: '10Hz 系统遥测推流',
@@ -214,7 +332,7 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
       { field: 'theta', type: 'number', required: true, desc: '航向角 (rad)' },
       { field: 'yaw', type: 'number', required: true, desc: '航向角 (°)' },
     ],
-    example: '{"ver":"1.0.0","type":"STATUS","seq":5,"ts":12500,"data":{"x":2.180,"y":1.175,"theta":0.0000,"yaw":0.0}}',
+    example: '{"ver":"1.0.0","type":"STATUS","seq":5,"ts":12500,"data":{"x":2.130,"y":1.200,"theta":0.0000,"yaw":0.0}}',
   },
   {
     type: 'ACK',

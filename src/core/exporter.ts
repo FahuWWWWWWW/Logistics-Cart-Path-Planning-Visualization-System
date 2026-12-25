@@ -50,12 +50,17 @@ export function buildProjectJson(params: {
   narrowCorridorPenalty: number;
   startParking: ParkingId;
   qrBoardYGrid: number;
+  materialYGrid?: number;
   stationOffsets?: StationOffsetsMap;
   blockedEdges: TopoEdgeId[];
   obstacles: DynamicObstacle[];
   segments: RouteSegmentConfig[];
 }): RouteProjectFile {
   const cleanOffsets = sanitizeStationOffsets(params.stationOffsets);
+  const materialYGrid =
+    typeof params.materialYGrid === 'number'
+      ? Math.max(22, Math.min(26, Math.round(params.materialYGrid)))
+      : 24;
   return {
     schemaVersion: '2.0.0',
     exportedAt: new Date().toISOString(),
@@ -69,6 +74,7 @@ export function buildProjectJson(params: {
     narrowCorridorPenalty: params.narrowCorridorPenalty,
     startParking: params.startParking,
     qrBoardYGrid: params.qrBoardYGrid,
+    materialYGrid,
     ...(Object.keys(cleanOffsets).length > 0 ? { stationOffsets: cleanOffsets } : {}),
     blockedEdges: [...params.blockedEdges],
     obstacles: params.obstacles.map((o) => ({ ...o })),
@@ -102,6 +108,7 @@ export function buildRouteGroupsJson(params: {
         narrowCorridorPenalty: g.narrowCorridorPenalty,
         startParking: g.startParking,
         qrBoardYGrid: g.qrBoardYGrid,
+        materialYGrid: g.materialYGrid ?? 24,
         ...(Object.keys(cleanOffsets).length > 0 ? { stationOffsets: cleanOffsets } : {}),
         blockedEdges: [...g.blockedEdges],
         obstacles: g.obstacles.map((o) => ({ ...o })),
@@ -124,6 +131,10 @@ function normalizeImportedGroup(raw: any, fallbackIndex: number): RouteGroup {
     typeof raw.qrBoardYGrid === 'number'
       ? Math.max(22, Math.min(26, Math.round(raw.qrBoardYGrid)))
       : 24;
+  const materialYGrid =
+    typeof raw.materialYGrid === 'number'
+      ? Math.max(22, Math.min(26, Math.round(raw.materialYGrid)))
+      : 24;
   const stationOffsets = sanitizeStationOffsets(raw.stationOffsets);
   const id =
     typeof raw.id === 'string' && raw.id.trim().length > 0
@@ -142,6 +153,7 @@ function normalizeImportedGroup(raw: any, fallbackIndex: number): RouteGroup {
       typeof raw.narrowCorridorPenalty === 'number' ? raw.narrowCorridorPenalty : 1.15,
     startParking,
     qrBoardYGrid,
+    materialYGrid,
     ...(Object.keys(stationOffsets).length > 0 ? { stationOffsets } : {}),
     blockedEdges: Array.isArray(raw.blockedEdges) ? raw.blockedEdges : [],
     obstacles: Array.isArray(raw.obstacles) ? raw.obstacles : [],
@@ -167,6 +179,10 @@ export function parseProjectJson(rawText: string): RouteProjectFile {
     typeof obj.qrBoardYGrid === 'number'
       ? Math.max(22, Math.min(26, Math.round(obj.qrBoardYGrid)))
       : 24;
+  const materialYGrid =
+    typeof obj.materialYGrid === 'number'
+      ? Math.max(22, Math.min(26, Math.round(obj.materialYGrid)))
+      : 24;
   const stationOffsets = sanitizeStationOffsets(obj.stationOffsets);
 
   return {
@@ -183,6 +199,7 @@ export function parseProjectJson(rawText: string): RouteProjectFile {
       typeof obj.narrowCorridorPenalty === 'number' ? obj.narrowCorridorPenalty : 1.15,
     startParking,
     qrBoardYGrid,
+    materialYGrid,
     ...(Object.keys(stationOffsets).length > 0 ? { stationOffsets } : {}),
     blockedEdges: Array.isArray(obj.blockedEdges) ? obj.blockedEdges : [],
     obstacles: Array.isArray(obj.obstacles) ? obj.obstacles : [],
@@ -317,14 +334,24 @@ export function generatePresetRouteHeader(params: {
   routeName?: string;
   startParking: ParkingId;
   qrBoardYGrid: number;
+  materialYGrid?: number;
   stationOffsets?: StationOffsetsMap;
   blockedEdges: TopoEdgeId[];
   narrowCorridorPenalty: number;
   segments: RouteSegmentConfig[];
 }): string {
-  const { routeName, startParking, qrBoardYGrid, stationOffsets, blockedEdges, narrowCorridorPenalty, segments } = params;
+  const {
+    routeName,
+    startParking,
+    qrBoardYGrid,
+    materialYGrid = 24,
+    stationOffsets,
+    blockedEdges,
+    narrowCorridorPenalty,
+    segments,
+  } = params;
   const cleanOffsets = sanitizeStationOffsets(stationOffsets);
-  const stations = getStationPositions(qrBoardYGrid, cleanOffsets);
+  const stations = getStationPositions(qrBoardYGrid, cleanOffsets, materialYGrid);
   const effectiveNodes = getEffectiveTopoNodes(stations);
   const startPos = stations[startParking];
   const startYawDeg = getStartYawDeg(startParking);
@@ -354,6 +381,7 @@ export function generatePresetRouteHeader(params: {
   }
   lines.push(` *          - 启停区 ${parkingNum} 初始位姿: (${startPos.x.toFixed(3)}m, ${startPos.y.toFixed(3)}m, ${startYawDeg}deg)`);
   lines.push(` *          - 底墙二维码板位置: X_grid=${qrBoardYGrid} -> world_x=${stations.qrcode.x.toFixed(3)}m`);
+  lines.push(` *          - 右墙原料圆盘位置: Y_grid=${materialYGrid} -> world_y=${stations.material.y.toFixed(3)}m`);
   if (offsetSummary) {
     lines.push(` *          - 工位现场微调: ${offsetSummary}`);
   }
@@ -445,7 +473,7 @@ export function generatePresetRouteHeaderBundle(params: {
   );
   const defGroup = validGroups[defaultIdx];
   const defCleanOffsets = sanitizeStationOffsets(defGroup.stationOffsets);
-  const defStations = getStationPositions(defGroup.qrBoardYGrid, defCleanOffsets);
+  const defStations = getStationPositions(defGroup.qrBoardYGrid, defCleanOffsets, defGroup.materialYGrid ?? 24);
   const defEffectiveNodes = getEffectiveTopoNodes(defStations);
   const nowStr = new Date().toISOString();
 
@@ -528,7 +556,7 @@ export function generatePresetRouteHeaderBundle(params: {
   lines.push('static const PresetRoute_t g_preset_route_groups[PRESET_ROUTE_GROUP_COUNT] = {');
   validGroups.forEach((g, gi) => {
     const cleanOff = sanitizeStationOffsets(g.stationOffsets);
-    const st = getStationPositions(g.qrBoardYGrid, cleanOff);
+    const st = getStationPositions(g.qrBoardYGrid, cleanOff, g.materialYGrid ?? 24);
     const sp = st[g.startParking];
     const startYawRad = degToRad(getStartYawDeg(g.startParking));
     const parkingNum = g.startParking === 'parking1' ? 1 : 2;

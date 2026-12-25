@@ -37,6 +37,8 @@ interface FieldExportTabProps {
   startParking: ParkingId;
   qrBoardYGrid: number;
   onQrBoardYChange: (y: number) => void;
+  materialYGrid: number;
+  onMaterialYChange: (y: number) => void;
   stations: Record<StationId, WorldPoint>;
   stationOffsets: StationOffsetsMap;
   onStationOffsetChange: (station: TunableStationId, patch: Partial<StationOffsetMm>) => void;
@@ -45,6 +47,7 @@ interface FieldExportTabProps {
   onSyncLatestBaseline: () => void;
   blockedEdges: TopoEdgeId[];
   onToggleTopoEdge: (edgeId: TopoEdgeId) => void;
+  onToggleCenterE: () => void;
   obstacles: DynamicObstacle[];
   onRemoveObstacle: (id: string) => void;
   onClearObstacles: () => void;
@@ -71,6 +74,8 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
   startParking,
   qrBoardYGrid,
   onQrBoardYChange,
+  materialYGrid,
+  onMaterialYChange,
   stations,
   stationOffsets,
   onStationOffsetChange,
@@ -79,6 +84,7 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
   onSyncLatestBaseline,
   blockedEdges,
   onToggleTopoEdge,
+  onToggleCenterE,
   obstacles,
   onRemoveObstacle,
   onClearObstacles,
@@ -140,6 +146,7 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
   ]);
 
   const qrWorldX = qrBoardYGrid * CELL_SIZE_M;
+  const matWorldY = materialYGrid * CELL_SIZE_M;
 
   return (
     <div className="space-y-3 text-xs">
@@ -168,6 +175,32 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
             />
             <button
               onClick={() => onQrBoardYChange(22 + Math.floor(Math.random() * 5))}
+              className="wb-btn text-[11px] py-1"
+            >
+              随机
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label className="wb-label flex justify-between">
+            <span>右墙原料区 Ø300 转盘位置 (现场随机 Y=22~26 格)</span>
+            <span className="font-mono-num" style={{ color: 'var(--text-primary)' }}>
+              格{materialYGrid} / {matWorldY.toFixed(2)}m
+            </span>
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              type="range"
+              min={22}
+              max={26}
+              step={1}
+              value={materialYGrid}
+              onChange={(e) => onMaterialYChange(Number(e.target.value))}
+              className="wb-range flex-1"
+            />
+            <button
+              onClick={() => onMaterialYChange(22 + Math.floor(Math.random() * 5))}
               className="wb-btn text-[11px] py-1"
             >
               随机
@@ -223,7 +256,7 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
         {showOffsetPanel && (
           <div className="px-3 pb-3 pt-1 space-y-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
             <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-              相对实车精校基准（原料 Y=1.175 / 粗加工 Y=1.185 / 暂存 X=1.235 / P2 X=0.180, 180°）叠加偏移，实时同步画布、SAT、.h 与 SET_PATH
+              相对 2027 国赛基准（原料 X=2.130 / 粗加工 Y=1.185 / 暂存 X=1.235 / P2 X=0.150, 180°）叠加偏移，实时同步画布、SAT、.h 与 Flash 下发
             </div>
 
             <div className="space-y-1.5">
@@ -364,6 +397,26 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
               </button>
             );
           })}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          {(() => {
+            const centerEBlocked = (['B-E', 'D-E', 'E-F', 'E-H'] as TopoEdgeId[]).every((eid) =>
+              blockedEdges.includes(eid)
+            );
+            return (
+              <button
+                onClick={onToggleCenterE}
+                className={`wb-btn text-[10px] py-1 px-2 shrink-0 ${centerEBlocked ? 'wb-btn-danger' : ''}`}
+                title="封锁中央十字 E 路口（自动联封 B-E / D-E / E-F / E-H 四条内道，改走外环）"
+              >
+                {centerEBlocked ? '解封中央 E 路口' : '封锁中央 E 路口'}
+              </button>
+            );
+          })()}
+          <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+            画布直接点 E/A/C 路口也可自动胶囊联封
+          </span>
         </div>
 
         {obstacles.length > 0 && (

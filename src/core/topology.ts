@@ -1,5 +1,6 @@
 import { StationId, TopoEdgeId, TopoNodeDef, TopoNodeId, WorldPoint } from '../types';
 import {
+  CAR_HALF_M,
   getEffectiveTopoNodes,
   STATION_TO_TOPO_NODE,
   TOPO_EDGES,
@@ -9,7 +10,26 @@ import {
 import { dist2d } from './coords';
 
 export const TOPO_INF = 1e6;
+export const CENTRAL_E_EDGES: TopoEdgeId[] = ['B-E', 'D-E', 'E-F', 'E-H'];
 const TURN_PENALTY_M = 0.08; // 等长路径下每多 1 次 90° 拐弯增加 8cm 等效代价，天然偏向少拐弯
+const CAPSULE_EXTRA_MARGIN_M = 0.01; // 几何胶囊安全裕量 10mm（总阈值 = 车半宽150mm + 障碍半径 + 10mm）
+
+/** 点到有限线段的最短欧氏距离 (m) */
+function distPointToSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const len2 = vx * vx + vy * vy;
+  if (len2 < 1e-9) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / len2));
+  return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+}
 
 export interface FloydWarshallResult {
   nodeOrder: TopoNodeId[];
@@ -200,6 +220,14 @@ function pruneCollinearWorldPoints(pts: WorldPoint[]): WorldPoint[] {
   return out;
 }
 
+/** 中间过境工位节点（非本段起止停靠点）拐入/拐出中央窄道时的外环标准正交中轴交点，避免绕向贴边抓取点 */
+const TRANSIT_AXIS_NODE: Partial<Record<TopoNodeId, WorldPoint>> = {
+  F: { x: 2.080, y: 1.200 },
+  D: { x: 0.320, y: 1.200 },
+  B: { x: 1.200, y: 2.080 },
+  H: { x: 1.200, y: 0.250 },
+};
+
 /**
  * 规划两个站点间的拓扑稀疏航点（自动从起止站点平稳接入通道中轴）
  */
@@ -246,7 +274,9 @@ export function planTopologySegment(
     // 保留启停区出入库引导路口 (I/G)，防止斜切擦碰功能区边角
     if (i === 0 && dist2d(startPt.x, startPt.y, n.x, n.y) < 0.08) continue;
     if (i === nodePath.length - 1 && dist2d(endPt.x, endPt.y, n.x, n.y) < 0.08) continue;
-    rawPts.push({ x: n.x, y: n.y });
+    // 中间过境工位节点（例如 I→F→E 路过 F 拐进中央 E-F）走外环正交中轴，不贴近伸入右墙的 Ø300 原料圆盘
+    const transitPt = i > 0 && i < nodePath.length - 1 ? TRANSIT_AXIS_NODE[nid] : undefined;
+    rawPts.push(transitPt ? { ...transitPt } : { x: n.x, y: n.y });
   }
   rawPts.push(endPt);
 
@@ -273,15 +303,32 @@ export function isTopologyFullyConnected(
   return true;
 }
 
-/** 根据障碍物世界坐标自动推断命中的走廊边（用于同步拓扑封锁状态） */
+/**
+ * 根据障碍物世界坐标自动推断命中的走廊边（车体几何胶囊判定 + 走廊矩形命中，零盲区）：
+ * - 障碍放在中央 E 路口中心 -> 自动命中 B-E / D-E / E-F / E-H 四条关联内道
+ * - 障碍放在四角路口 A / C 中心 -> 自动命中两条关联外道
+ * - 障碍压在路口边角或走廊交界处 -> 凡距边中轴 < 150mm + 障碍半径 + 10mm 均自动封锁
+ */
 export function detectBlockedEdgesFromObstacles(
-  obstacles: { x: number; y: number }[]
+  obstacles: { x: number; y: number; diameterM?: number }[],
+  topoNodes?: TopoNodeDef[]
 ): Set<TopoEdgeId> {
   const blocked = new Set<TopoEdgeId>();
+  const nodeMap = buildNodeMap(topoNodes);
   for (const obs of obstacles) {
+    const rObs = (obs.diameterM ?? 0.05) * 0.5;
+    const capsuleThresh = CAR_HALF_M + rObs + CAPSULE_EXTRA_MARGIN_M;
     for (const edge of TOPO_EDGES) {
       const r = edge.rect;
-      if (obs.x >= r.xMin && obs.x <= r.xMax && obs.y >= r.yMin && obs.y <= r.yMax) {
+      const inRect =
+        obs.x >= r.xMin && obs.x <= r.xMax && obs.y >= r.yMin && obs.y <= r.yMax;
+      if (inRect) {
+        blocked.add(edge.id);
+        continue;
+      }
+      const nu = nodeMap[edge.from];
+      const nv = nodeMap[edge.to];
+      if (distPointToSegment(obs.x, obs.y, nu.x, nu.y, nv.x, nv.y) < capsuleThresh) {
         blocked.add(edge.id);
       }
     }

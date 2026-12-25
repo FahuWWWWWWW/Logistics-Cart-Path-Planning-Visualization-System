@@ -197,6 +197,52 @@ export interface CanvasLayerVisibility {
 
 export type RouteGroupTemplateId = 'full8_p1' | 'full8_p2' | 'batch1_4' | 'single1';
 
+export type RouteGroupStructureId = 'full8' | 'batch1_4' | 'single1' | 'clone_active' | 'custom_sequence';
+
+export type RouteActionMode = 'full' | 'scan_only' | 'chassis_only';
+
+export type RouteOffsetPreset = 'inherit' | 'training' | 'national';
+
+export type RouteObstaclePreset = 'none' | 'center_e' | 'dg_hi' | 'random2' | 'custom_edges';
+
+export interface CreateRouteGroupSpec {
+  name: string;
+  structure: RouteGroupStructureId;
+  startParking: ParkingId;
+  /** 当 structure === 'custom_sequence' 时生效：按顺序经过的目标站点（起点为 startParking，1~16 段） */
+  customStops: StationId[];
+  maxVelMps: number;
+  cornerRadiusM: number;
+  actionMode: RouteActionMode;
+  scanDwellMs: number;
+  workDwellMs: number;
+  plannerEngine: PlannerEngine;
+  narrowCorridorPenalty: number;
+  qrBoardYGrid: number;
+  materialYGrid: number;
+  offsetPreset: RouteOffsetPreset;
+  obstaclePreset: RouteObstaclePreset;
+  customBlockedEdges: TopoEdgeId[];
+  /** 可选覆盖扫码与返航朝向（默认 180°） */
+  overrideParkingYawDeg?: number;
+}
+
+export interface RouteGroupMetrics {
+  groupId: string;
+  totalLengthM: number;
+  totalTravelTimeS: number;
+  totalDwellTimeS: number;
+  totalTimeS: number;
+  minClearanceMm: number;
+  unsafeSegmentCount: number;
+  firstUnsafeSegIndex: number | null;
+  lockedSegmentCount: number;
+  connected: boolean;
+  trajectories: BuiltSegmentTrajectory[];
+  collisionReports: SegmentCollisionReport[];
+  fingerprint: string;
+}
+
 export type HeaderExportMode = 'single' | 'bundle';
 
 export interface RouteGroup {
@@ -206,6 +252,7 @@ export interface RouteGroup {
   narrowCorridorPenalty: number;
   startParking: ParkingId;
   qrBoardYGrid: number;
+  materialYGrid?: number;
   stationOffsets?: StationOffsetsMap;
   blockedEdges: TopoEdgeId[];
   obstacles: DynamicObstacle[];
@@ -225,6 +272,7 @@ export interface RouteProjectFile {
   narrowCorridorPenalty: number;
   startParking: ParkingId;
   qrBoardYGrid: number;
+  materialYGrid?: number;
   stationOffsets?: StationOffsetsMap;
   blockedEdges: TopoEdgeId[];
   obstacles: DynamicObstacle[];

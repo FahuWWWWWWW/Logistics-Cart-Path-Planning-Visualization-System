@@ -1,6 +1,8 @@
 import { useRef, useState, useEffect, useCallback } from 'react';
 import {
   AckPayload,
+  BlackboxReport,
+  BlackboxSegEntry,
   BridgeMeta,
   BridgePortInfo,
   LogEntry,
@@ -87,6 +89,9 @@ export function useSerialSession(options: UseSerialSessionOptions) {
   const [telemetryTrail, setTelemetryTrail] = useState<WorldPoint[]>([]);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [lastAck, setLastAck] = useState<AckPayload | null>(null);
+  const [flashSyncing, setFlashSyncing] = useState(false);
+  const [blackbox, setBlackbox] = useState<BlackboxReport | null>(null);
+  const [blackboxLoading, setBlackboxLoading] = useState(false);
   const [raceRunner, setRaceRunner] = useState<RaceRunnerState>({
     status: 'idle',
     currentIndex: -1,
@@ -451,6 +456,55 @@ export function useSerialSession(options: UseSerialSessionOptions) {
           break;
         }
 
+        case 'BLACKBOX': {
+          const rawSegs = Array.isArray(d.segs) ? d.segs : [];
+          const segs: BlackboxSegEntry[] = rawSegs
+            .filter((row: any) => Array.isArray(row) && row.length >= 14)
+            .map((row: any[]) => ({
+              segIdx: Number(row[0] ?? 0),
+              pathLenMm: Number(row[1] ?? 0),
+              runMs: Number(row[2] ?? 0),
+              gateMs: Number(row[3] ?? 0),
+              alignMs: Number(row[4] ?? 0),
+              pivotMs: Number(row[5] ?? 0),
+              odomXMm: Number(row[6] ?? 0),
+              odomYMm: Number(row[7] ?? 0),
+              odomYawDeg: Number(row[8] ?? 0) / 10,
+              errXMm: Number(row[9] ?? 0),
+              errYMm: Number(row[10] ?? 0),
+              yawErrDeg: Number(row[11] ?? 0) / 10,
+              maxCteMm: Number(row[12] ?? 0),
+              battMv: Number(row[13] ?? 0),
+              hwtOk: Number(row[14] ?? 1) !== 0,
+            }));
+          const report: BlackboxReport = {
+            valid: Number(d.valid ?? 0) !== 0,
+            lap: Number(d.lap ?? 0),
+            grp: Number(d.grp ?? 0),
+            grpName: String(d.grp_name ?? ''),
+            flash: Number(d.flash ?? 0) !== 0,
+            locked: Number(d.locked ?? 0) !== 0,
+            done: Number(d.done ?? segs.length),
+            planned: Number(d.planned ?? segs.length),
+            finished: Number(d.fin ?? 0) !== 0,
+            runMs: Number(d.run_ms ?? 0),
+            wallMs: Number(d.wall_ms ?? 0),
+            segs,
+            receivedAtMs: Date.now(),
+          };
+          setBlackbox(report);
+          setBlackboxLoading(false);
+          if (report.valid) {
+            onToast?.(
+              `已读取 MCU 黑匣子：Lap #${report.lap} (${report.done}/${report.planned}段 · 纯运动 ${(report.runMs / 1000).toFixed(2)}s)`,
+              'success'
+            );
+          } else {
+            onToast?.(`MCU 当前暂无黑匣子记录（当前激活 G${report.grp} ${report.grpName}）`, 'info');
+          }
+          break;
+        }
+
         case 'ACK': {
           const status = d.status !== undefined ? Number(d.status) : d.result === 'ok' ? 0 : 1;
           const msg = String(d.msg ?? '');
@@ -762,6 +816,109 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     [client, onToast]
   );
 
+  /** 一键将当前路线组（1~16 段）原子写入 STM32 外部 W25Q64 Flash（掉电保存，免编译 5 秒换图） */
+  const saveRouteToFlash = useCallback(
+    async (params: {
+      name: string;
+      parking: 1 | 2;
+      startX: number;
+      startY: number;
+      startYawRad: number;
+      segments: RouteSegmentConfig[];
+    }) => {
+      if (!client.isConnected()) {
+        onToast?.('请先连接 STM32 串口', 'warning');
+        return false;
+      }
+      if (params.segments.length === 0 || params.segments.length > 16) {
+        onToast?.('固化路线段数必须在 1~16 段之间', 'warning');
+        return false;
+      }
+      const actionMap: Record<string, number> = {
+        PRESET_ACT_NONE: 0,
+        PRESET_ACT_SCAN_QR: 1,
+        PRESET_ACT_GRAB_BATCH1: 2,
+        PRESET_ACT_PLACE_ROUGH_BATCH1: 3,
+        PRESET_ACT_PLACE_TEMP_BATCH1: 4,
+        PRESET_ACT_GRAB_BATCH2: 5,
+        PRESET_ACT_PLACE_ROUGH_BATCH2: 6,
+        PRESET_ACT_PLACE_TEMP_BATCH2: 7,
+        PRESET_ACT_RETURN_PARK: 8,
+      };
+      setFlashSyncing(true);
+      try {
+        await client.sendRouteBegin({
+          name: params.name,
+          parking: params.parking,
+          startX: params.startX,
+          startY: params.startY,
+          startYawRad: params.startYawRad,
+          segCount: params.segments.length,
+        });
+        await new Promise((r) => setTimeout(r, 45));
+        for (let i = 0; i < params.segments.length; i++) {
+          const seg = params.segments[i];
+          await client.sendRouteSeg({
+            idx: i,
+            waypoints: seg.waypoints,
+            cornerRadiusM: seg.cornerRadiusM,
+            maxVelMps: seg.maxVelMps,
+            goalYawDeg: seg.goalYawDeg,
+            dwellMs: seg.dwellMs,
+            actionCode: actionMap[seg.action] ?? 0,
+          });
+          await new Promise((r) => setTimeout(r, 45));
+        }
+        await client.sendRouteCommit();
+        await new Promise((r) => setTimeout(r, 120));
+        onToast?.(
+          `已将「${params.name}」(${params.segments.length}段) 固化至 MCU W25Q64 Flash，掉电保存生效！`,
+          'success'
+        );
+        return true;
+      } catch (err: any) {
+        onToast?.(`固化 Flash 失败: ${err?.message ?? err}`, 'error');
+        return false;
+      } finally {
+        setFlashSyncing(false);
+      }
+    },
+    [client, onToast]
+  );
+
+  const clearFlashRoute = useCallback(async () => {
+    if (!client.isConnected()) {
+      onToast?.('请先连接 STM32 串口', 'warning');
+      return;
+    }
+    setFlashSyncing(true);
+    try {
+      await client.sendRouteClear();
+      onToast?.('已擦除 MCU W25Q64 Flash 路线，恢复内置 .h 默认路线组', 'info');
+    } catch (err: any) {
+      onToast?.(`清空 Flash 失败: ${err?.message ?? err}`, 'error');
+    } finally {
+      setFlashSyncing(false);
+    }
+  }, [client, onToast]);
+
+  const requestBlackbox = useCallback(async () => {
+    if (!client.isConnected()) {
+      onToast?.('请先连接 STM32 串口（无线 DAPLink 921600 / USB-CDC / WS 桥）', 'warning');
+      return;
+    }
+    setBlackboxLoading(true);
+    try {
+      await client.sendReqBlackbox();
+      setTimeout(() => setBlackboxLoading(false), 2500);
+    } catch (err: any) {
+      setBlackboxLoading(false);
+      onToast?.(`读取黑匣子失败: ${err?.message ?? err}`, 'error');
+    }
+  }, [client, onToast]);
+
+  const clearBlackbox = useCallback(() => setBlackbox(null), []);
+
   const clearLogs = useCallback(() => setLogs([]), []);
   const clearTrail = useCallback(() => setTelemetryTrail([]), []);
 
@@ -806,6 +963,13 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     emergencyStop,
     sendTargetPose,
     sendRawLine,
+    flashSyncing,
+    saveRouteToFlash,
+    clearFlashRoute,
+    blackbox,
+    blackboxLoading,
+    requestBlackbox,
+    clearBlackbox,
     clearLogs,
     clearTrail,
     exportLogs,

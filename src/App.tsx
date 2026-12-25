@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { CanvasLayerVisibility, CanvasToolMode, HeaderExportMode, RouteSegmentConfig, TopoEdgeId } from './types';
-import { SPEED_PRESETS } from './core/constants';
+import { CanvasLayerVisibility, CanvasToolMode, HeaderExportMode, RouteSegmentConfig, TopoEdgeId, WorkbenchRole } from './types';
+import { getStartYawDeg, SPEED_PRESETS } from './core/constants';
 import {
   buildProjectJson,
   buildRouteGroupsJson,
@@ -13,6 +13,7 @@ import {
   analyzeTelemetryRecording,
   generateTelemetryMarkdownReport,
 } from './core/telemetryAnalysis';
+import { computeGroupFingerprint, evaluateRouteGroup } from './core/routeAnalytics';
 import { getDefaultVisionBaseUrl } from './core/visionClient';
 import { parseTaskCode } from './utils/taskCode';
 import { useTheme } from './hooks/useTheme';
@@ -35,6 +36,8 @@ import FieldExportTab from './components/workbench/FieldExportTab';
 import TaskScoreModal from './components/modals/TaskScoreModal';
 import ProtocolModal from './components/modals/ProtocolModal';
 import CollisionConfirmModal from './components/modals/CollisionConfirmModal';
+import CreateRouteGroupModal from './components/modals/CreateRouteGroupModal';
+import PreflightCompareModal, { GroupSyncRecord } from './components/modals/PreflightCompareModal';
 import CommandPalette, { CommandItem } from './components/modals/CommandPalette';
 import VideoPanel from './components/VideoPanel';
 import './index.css';
@@ -46,6 +49,31 @@ interface ToastItem {
 }
 
 const PERF_LITE_KEY = 'gc2027_perf_lite_v1';
+const WORKBENCH_ROLE_KEY = 'gc2027_workbench_role_v1';
+const SYNC_RECORDS_KEY = 'gc2027_sync_records_v1';
+
+function loadSyncRecords(): Record<string, GroupSyncRecord> {
+  try {
+    const raw = localStorage.getItem(SYNC_RECORDS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function getInitialWorkbenchRole(): WorkbenchRole {
+  try {
+    const q = new URLSearchParams(window.location.search).get('mode');
+    if (q === 'pi' || q === 'pc') return q;
+    const saved = localStorage.getItem(WORKBENCH_ROLE_KEY);
+    if (saved === 'pi' || saved === 'pc') return saved;
+  } catch {
+    // ignore
+  }
+  return 'pc';
+}
 
 const App: React.FC = () => {
   const { theme, cycleTheme, effectiveTheme } = useTheme();
@@ -91,11 +119,16 @@ const App: React.FC = () => {
   const [rightTab, setRightTab] = useState<WorkbenchTab>('segments');
   const [headerExportMode, setHeaderExportMode] = useState<HeaderExportMode>('single');
   const [bundleGroupIds, setBundleGroupIds] = useState<string[]>(() => planner.groups.map((g) => g.id));
-  const [monitorMode, setMonitorMode] = useState(false);
+  const [workbenchRole, setWorkbenchRole] = useState<WorkbenchRole>(getInitialWorkbenchRole);
+  const [monitorMode, setMonitorMode] = useState<boolean>(() => getInitialWorkbenchRole() === 'pi');
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
   const [showTaskScore, setShowTaskScore] = useState(false);
   const [showProtocol, setShowProtocol] = useState(false);
+  const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
+  const [preflightModalTab, setPreflightModalTab] = useState<'compare' | 'preflight' | null>(null);
+  const [ghostGroupId, setGhostGroupId] = useState<string | null>(null);
+  const [syncRecords, setSyncRecords] = useState<Record<string, GroupSyncRecord>>(loadSyncRecords);
   const [showVideo, setShowVideo] = useState(false);
   const [showMonitorVisionPip, setShowMonitorVisionPip] = useState(false);
   const [visionUrl, setVisionUrl] = useState<string>(() => getDefaultVisionBaseUrl());
@@ -191,6 +224,57 @@ const App: React.FC = () => {
     [planner.collisionReports, planner.summary.unsafeSegmentCount]
   );
 
+  const activeGroupFingerprint = useMemo(
+    () => computeGroupFingerprint(planner.activeGroup),
+    [planner.activeGroup]
+  );
+
+  const activeSyncRec = syncRecords[planner.activeGroupId];
+  const isFlashSynced = Boolean(
+    activeSyncRec?.flashFingerprint && activeSyncRec.flashFingerprint === activeGroupFingerprint
+  );
+  const isHeaderSynced = Boolean(
+    activeSyncRec?.headerFingerprint && activeSyncRec.headerFingerprint === activeGroupFingerprint
+  );
+  const isActiveRouteDirty = !isFlashSynced && !isHeaderSynced;
+
+  const markGroupSynced = useCallback(
+    (groupEntries: { id: string; fingerprint: string }[], target: 'header' | 'flash') => {
+      const stamp = new Date().toLocaleTimeString('zh-CN', {
+        hour12: false,
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      setSyncRecords((prev) => {
+        const next = { ...prev };
+        for (const { id, fingerprint } of groupEntries) {
+          const cur = next[id] ?? {};
+          next[id] =
+            target === 'flash'
+              ? { ...cur, flashFingerprint: fingerprint, flashAt: stamp }
+              : { ...cur, headerFingerprint: fingerprint, headerAt: stamp };
+        }
+        try {
+          localStorage.setItem(SYNC_RECORDS_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  // 画布半透明 Ghost 参照组计算（若当前切换到 Ghost 组本身或已删除则自动隐藏）
+  const ghostOverlay = useMemo(() => {
+    if (!ghostGroupId || ghostGroupId === planner.activeGroupId) return null;
+    const g = planner.groups.find((item) => item.id === ghostGroupId);
+    if (!g) return null;
+    const metrics = evaluateRouteGroup(g);
+    return { name: g.name, trajectories: metrics.trajectories };
+  }, [ghostGroupId, planner.activeGroupId, planner.groups]);
+
   const doDownloadHeader = useCallback(() => {
     if (headerExportMode === 'bundle') {
       const picked = planner.groups.filter((g) => bundleGroupIds.includes(g.id));
@@ -200,6 +284,10 @@ const App: React.FC = () => {
         defaultGroupId: planner.activeGroupId,
       });
       downloadTextFile('chassis_preset_route.h', content);
+      markGroupSynced(
+        exportGroups.map((g) => ({ id: g.id, fingerprint: computeGroupFingerprint(g) })),
+        'header'
+      );
       pushToast(`已导出多路线合集 chassis_preset_route.h (${exportGroups.length} 组)`, 'success');
       return;
     }
@@ -207,14 +295,19 @@ const App: React.FC = () => {
       routeName: planner.activeGroup.name,
       startParking: planner.startParking,
       qrBoardYGrid: planner.qrBoardYGrid,
+      materialYGrid: planner.materialYGrid,
       stationOffsets: planner.stationOffsets,
       blockedEdges: planner.blockedEdges,
       narrowCorridorPenalty: planner.narrowCorridorPenalty,
       segments: planner.segments,
     });
     downloadTextFile('chassis_preset_route.h', content);
+    markGroupSynced(
+      [{ id: planner.activeGroupId, fingerprint: activeGroupFingerprint }],
+      'header'
+    );
     pushToast(`已导出「${planner.activeGroup.name}」chassis_preset_route.h`, 'success');
-  }, [headerExportMode, bundleGroupIds, planner, pushToast]);
+  }, [headerExportMode, bundleGroupIds, planner, activeGroupFingerprint, markGroupSynced, pushToast]);
 
   const handleExportHeader = useCallback(() => {
     guardCollisionRisk(
@@ -229,6 +322,7 @@ const App: React.FC = () => {
       narrowCorridorPenalty: planner.narrowCorridorPenalty,
       startParking: planner.startParking,
       qrBoardYGrid: planner.qrBoardYGrid,
+      materialYGrid: planner.materialYGrid,
       stationOffsets: planner.stationOffsets,
       blockedEdges: planner.blockedEdges,
       obstacles: planner.obstacles,
@@ -351,16 +445,45 @@ const App: React.FC = () => {
 
   const handleSyncLatestBaseline = useCallback(() => {
     const ok = window.confirm(
-      '将全部路线组同步至最新实车精校基准？\n\n' +
-        '• 原料 (2.180, 1.175) / 粗加工 (0.350, 1.185) / 暂存 (1.235, 2.050)\n' +
-        '• 启停区 2 对齐 (0.180, 0.150, 180°)\n' +
+      '将全部路线组同步至 2027 正式国赛基准？\n\n' +
+        '• 原料 (2.130, 1.200) / 粗加工 (0.350, 1.185) / 暂存 (1.235, 2.050)\n' +
+        '• 启停区 2 镜像归正 (0.150, 0.150, 180°)\n' +
         '• 保留各路线组自定义障碍、封锁边与手动锁定中间拐点（可通过 Ctrl+Z 撤销）'
     );
     if (!ok) return;
     planner.syncAllGroupsToLatestBaseline();
     playback.reset();
-    pushToast('已将全部路线组同步至最新实车基准（保留自定义绕障与锁定拐点）', 'success');
+    pushToast('已将全部路线组同步至最新国赛基准（保留自定义绕障与锁定拐点）', 'success');
   }, [planner, playback, pushToast]);
+
+  const handleWorkbenchRoleChange = useCallback(
+    (nextRole: WorkbenchRole) => {
+      setWorkbenchRole(nextRole);
+      try {
+        localStorage.setItem(WORKBENCH_ROLE_KEY, nextRole);
+      } catch {
+        // ignore
+      }
+      if (nextRole === 'pi') {
+        setMonitorMode(true);
+        setPerfLite(true);
+        if (!serial.isConnected) {
+          serial.setTransportMode('ws-bridge');
+          serial.setSerialConfig((p) => ({ ...p, baudRate: 115200 }));
+        }
+        pushToast('已切换为「Raspberry Pi 端侧」精简竞赛 HUD（低功耗渲染 · 默认 WS 串口桥）', 'info');
+      } else {
+        setMonitorMode(false);
+        setPerfLite(false);
+        if (!serial.isConnected && serial.isSupported) {
+          serial.setTransportMode('webserial');
+          serial.setSerialConfig((p) => ({ ...p, baudRate: 921600 }));
+        }
+        pushToast('已切换为「PC 调试端」（支持 DAPLink 无线串口 921600 直连固化 Flash 与黑匣子复盘）', 'info');
+      }
+    },
+    [serial, pushToast]
+  );
 
   const handleSelectSegment = useCallback(
     (idx: number) => {
@@ -487,6 +610,30 @@ const App: React.FC = () => {
         shortcut: 'Ctrl+Z',
         keywords: 'undo 撤销 恢复',
         action: handleUndo,
+      },
+      {
+        id: 'new-group',
+        category: 'ROUTE',
+        title: '新建自定义路线组（向导配置）',
+        subtitle: '支持自编站点序列、ECO/STD/MAX 档位、动作开关与实时 SAT 试算',
+        keywords: 'new group create custom route 新建 路线组 向导',
+        action: () => setShowCreateGroupModal(true),
+      },
+      {
+        id: 'preflight-check',
+        category: 'SAFE',
+        title: '赛前 3 秒一键体检（Pre-Flight Check）',
+        subtitle: 'SAT 碰撞、连通性、同步脏状态、电池电压与 HWT101 巡检',
+        keywords: 'preflight check safety 体检 检查 赛前',
+        action: () => setPreflightModalTab('preflight'),
+      },
+      {
+        id: 'compare-groups',
+        category: 'ROUTE',
+        title: '多路线组横向对比 & Ghost 画布叠画',
+        subtitle: '一屏对比全部路线组耗时/净空，并叠加半透明参照轨迹',
+        keywords: 'compare ghost diff matrix 对比 叠画',
+        action: () => setPreflightModalTab('compare'),
       },
       {
         id: 'export-h',
@@ -696,6 +843,8 @@ const App: React.FC = () => {
 
       {monitorMode ? (
         <MonitorTopBar
+          workbenchRole={workbenchRole}
+          onWorkbenchRoleChange={handleWorkbenchRoleChange}
           telemetry={serial.telemetry}
           isSerialConnected={serial.isConnected}
           transportMode={serial.transportMode}
@@ -709,11 +858,16 @@ const App: React.FC = () => {
             setMonitorMode(false);
             setRightTab('serial');
           }}
-          onExitMonitor={() => setMonitorMode(false)}
+          onExitMonitor={() => {
+            setMonitorMode(false);
+            if (workbenchRole === 'pi') setWorkbenchRole('pc');
+          }}
           onEmergencyStop={serial.emergencyStop}
         />
       ) : (
         <TopBar
+          workbenchRole={workbenchRole}
+          onWorkbenchRoleChange={handleWorkbenchRoleChange}
           startParking={planner.startParking}
           onStartParkingChange={(p) => {
             planner.setStartParking(p);
@@ -738,6 +892,8 @@ const App: React.FC = () => {
           onOpenTaskScore={() => setShowTaskScore(true)}
           onOpenVideo={() => setShowVideo((v) => !v)}
           onOpenProtocol={() => setShowProtocol(true)}
+          onOpenPreflight={() => setPreflightModalTab('preflight')}
+          isRouteDirty={isActiveRouteDirty}
           onExportHeader={handleExportHeader}
           onExportJson={handleExportJson}
           onImportJsonClick={() => fileInputRef.current?.click()}
@@ -786,6 +942,9 @@ const App: React.FC = () => {
             segments={planner.segments}
             selectedSegmentIndex={planner.selectedSegmentIndex}
             trajectories={planner.trajectories}
+            ghostTrajectories={ghostOverlay?.trajectories ?? null}
+            ghostGroupName={ghostOverlay?.name ?? null}
+            onClearGhost={() => setGhostGroupId(null)}
             collisionReports={planner.collisionReports}
             layers={layers}
             onToggleLayer={(key, val) => setLayers((prev) => ({ ...prev, [key]: val }))}
@@ -798,7 +957,17 @@ const App: React.FC = () => {
             onInsertWaypoint={planner.insertWaypoint}
             onDeleteWaypoint={planner.deleteWaypoint}
             onToggleTopoEdge={handleToggleTopoEdge}
-            onAddObstacle={planner.addObstacle}
+            onAddObstacle={(pt) => {
+              const res = planner.addObstacle(pt);
+              if (!res.added && res.reason) {
+                pushToast(res.reason, 'warning');
+              } else if (res.added && !res.connected) {
+                pushToast(
+                  '该障碍导致必达站点断连不可达！请 Ctrl+Z 撤销、擦除障碍或切至 A* 网格模式',
+                  'warning'
+                );
+              }
+            }}
             onEraseObstacle={planner.removeObstacleNear}
             onRandomObstacles={(n) => {
               const ok = planner.generateRandomObstacles(n);
@@ -845,6 +1014,14 @@ const App: React.FC = () => {
             minClearanceMm={planner.summary.minClearanceMm}
             unsafeSegmentCount={planner.summary.unsafeSegmentCount}
             totalTravelTimeS={planner.summary.totalTravelTimeS}
+            blackbox={serial.blackbox}
+            blackboxLoading={serial.blackboxLoading}
+            onRequestBlackbox={serial.requestBlackbox}
+            onSendStart={() =>
+              serial.client
+                .sendStart(planner.startParking === 'parking1' ? 1 : 2, planner.activeGroupIndex)
+                .catch((e) => pushToast(`发送 START 失败: ${e}`, 'error'))
+            }
           />
         ) : (
           <RightWorkbench
@@ -858,15 +1035,14 @@ const App: React.FC = () => {
                 activeGroup={planner.activeGroup}
                 canUndo={planner.canUndo}
                 undoCount={planner.undoCount}
+                isDirty={isActiveRouteDirty}
+                hasGhost={Boolean(ghostOverlay)}
                 onSelectGroup={(id) => {
                   planner.selectGroup(id);
                   playback.reset();
                 }}
-                onCreateGroup={(tpl) => {
-                  const created = planner.createGroup(tpl);
-                  playback.reset();
-                  pushToast(`已新建路线组「${created.name}」`, 'success');
-                }}
+                onOpenCreateModal={() => setShowCreateGroupModal(true)}
+                onOpenCompareModal={() => setPreflightModalTab('compare')}
                 onDuplicateGroup={() => {
                   const copy = planner.duplicateActiveGroup();
                   playback.reset();
@@ -979,6 +1155,44 @@ const App: React.FC = () => {
                 onAdvanceNextSegment={serial.advanceNextSegment}
                 onSendTarget={serial.sendTargetPose}
                 onSendRaw={serial.sendRawLine}
+                flashSyncing={serial.flashSyncing}
+                isFlashDirty={!isFlashSynced}
+                onSaveRouteToFlash={async () => {
+                  const startPt = planner.stations[planner.startParking];
+                  const ok = await serial.saveRouteToFlash({
+                    name: planner.activeGroup.name,
+                    parking: planner.startParking === 'parking1' ? 1 : 2,
+                    startX: startPt.x,
+                    startY: startPt.y,
+                    startYawRad: (getStartYawDeg(planner.startParking) * Math.PI) / 180,
+                    segments: planner.segments,
+                  });
+                  if (ok) {
+                    markGroupSynced(
+                      [{ id: planner.activeGroupId, fingerprint: activeGroupFingerprint }],
+                      'flash'
+                    );
+                  }
+                }}
+                onClearFlashRoute={async () => {
+                  await serial.clearFlashRoute();
+                  setSyncRecords((prev) => {
+                    const next: Record<string, GroupSyncRecord> = {};
+                    for (const [k, v] of Object.entries(prev)) {
+                      next[k] = { headerFingerprint: v.headerFingerprint, headerAt: v.headerAt };
+                    }
+                    try {
+                      localStorage.setItem(SYNC_RECORDS_KEY, JSON.stringify(next));
+                    } catch {
+                      // ignore
+                    }
+                    return next;
+                  });
+                }}
+                blackbox={serial.blackbox}
+                blackboxLoading={serial.blackboxLoading}
+                onRequestBlackbox={serial.requestBlackbox}
+                onCopyBlackboxMarkdown={handleCopyText}
                 onClearTrail={serial.clearTrail}
                 autoRecord={serial.autoRecord}
                 onAutoRecordChange={serial.setAutoRecord}
@@ -1008,12 +1222,14 @@ const App: React.FC = () => {
                 startParking={planner.startParking}
                 qrBoardYGrid={planner.qrBoardYGrid}
                 onQrBoardYChange={planner.setQrBoardYGrid}
+                materialYGrid={planner.materialYGrid}
+                onMaterialYChange={planner.setMaterialYGrid}
                 stations={planner.stations}
                 stationOffsets={planner.stationOffsets}
                 onStationOffsetChange={planner.setStationOffset}
                 onApplyTrainingFieldPreset={() => {
                   planner.applyTrainingFieldPreset();
-                  pushToast('已恢复当前训练场默认（原料 Y=1.175 / 粗加工 Y=1.185 / 暂存 X=1.235）', 'info');
+                  pushToast('已恢复 2027 国赛默认工位基准（原料 X=2.050 Y=1.200 / 粗加工 Y=1.185 / 暂存 X=1.235）', 'info');
                 }}
                 onApplyNationalStandardPreset={() => {
                   planner.applyNationalStandardPreset();
@@ -1022,6 +1238,19 @@ const App: React.FC = () => {
                 onSyncLatestBaseline={handleSyncLatestBaseline}
                 blockedEdges={planner.blockedEdges}
                 onToggleTopoEdge={handleToggleTopoEdge}
+                onToggleCenterE={() => {
+                  const res = planner.toggleCenterEBlocked();
+                  if (!res.ok) {
+                    pushToast(res.reason || '无法封锁中央 E 路口', 'warning');
+                  } else {
+                    pushToast(
+                      res.blocked
+                        ? '已封锁中央 E 路口（自动联封 B-E/D-E/E-F/E-H，改走外环）'
+                        : '已解封中央 E 路口',
+                      'info'
+                    );
+                  }
+                }}
                 obstacles={planner.obstacles}
                 onRemoveObstacle={planner.removeObstacleById}
                 onClearObstacles={planner.clearObstacles}
@@ -1085,6 +1314,41 @@ const App: React.FC = () => {
         isOpen={showProtocol}
         onClose={() => setShowProtocol(false)}
         onCopyExample={handleCopyText}
+      />
+
+      <CreateRouteGroupModal
+        isOpen={showCreateGroupModal}
+        activeGroup={planner.activeGroup}
+        onClose={() => setShowCreateGroupModal(false)}
+        onCreate={(spec) => {
+          const created = planner.createCustomGroup(spec);
+          playback.reset();
+          pushToast(`已创建自定义路线组「${created.name}」(${created.segments.length}段)`, 'success');
+        }}
+      />
+
+      <PreflightCompareModal
+        isOpen={preflightModalTab !== null}
+        initialTab={preflightModalTab ?? 'compare'}
+        groups={planner.groups}
+        activeGroupId={planner.activeGroupId}
+        ghostGroupId={ghostGroupId}
+        syncRecords={syncRecords}
+        isSerialConnected={serial.isConnected}
+        telemetry={serial.telemetry}
+        blackbox={serial.blackbox}
+        onClose={() => setPreflightModalTab(null)}
+        onSelectGroup={(id) => {
+          planner.selectGroup(id);
+          playback.reset();
+        }}
+        onSetGhostGroupId={setGhostGroupId}
+        onJumpToSegment={(segIdx) => {
+          setRightTab('segments');
+          handleSelectSegment(segIdx);
+        }}
+        onGoToSerial={() => setRightTab('serial')}
+        onExportHeader={handleExportHeader}
       />
 
       <CollisionConfirmModal

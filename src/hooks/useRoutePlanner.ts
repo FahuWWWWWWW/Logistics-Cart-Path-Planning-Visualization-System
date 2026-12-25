@@ -1,10 +1,12 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import {
   BuiltSegmentTrajectory,
+  CreateRouteGroupSpec,
   DynamicObstacle,
   ParkingId,
   PlannerEngine,
   PresetAction,
+  RouteActionMode,
   RouteGroup,
   RouteGroupTemplateId,
   RouteProjectFile,
@@ -18,6 +20,7 @@ import {
   WorldPoint,
 } from '../types';
 import {
+  CAR_HALF_M,
   createDefaultSegmentsTemplate,
   DEFAULT_OBSTACLE_DIAMETER_M,
   FW_CFG,
@@ -32,6 +35,7 @@ import {
 } from '../core/constants';
 import { dist2d, roundM } from '../core/coords';
 import {
+  CENTRAL_E_EDGES,
   computeFloydWarshall,
   detectBlockedEdgesFromObstacles,
   isTopologyFullyConnected,
@@ -42,7 +46,7 @@ import { buildSegmentTrajectory } from '../core/trajectory';
 import { checkSegmentCollision } from '../core/collision';
 
 const STORAGE_KEY = 'gc2027_route_groups_v1';
-const STORAGE_SCHEMA_VERSION = 2; // v2: P2=(0.180,0.150,180°) + 3工位实车精校 (M 1.175 / RP 1.185 / TS 1.235)
+const STORAGE_SCHEMA_VERSION = 5; // v5: 过境工位中轴拉直 (I→F→E 走 x=2.080) + 拐角优先合并原地转身 + 4 组权威对齐
 const MAX_UNDO_STEPS = 25;
 
 function cloneGroup(g: RouteGroup): RouteGroup {
@@ -137,9 +141,10 @@ function buildSegmentsFromTemplates(
   blockedEdges: TopoEdgeId[],
   obstacles: DynamicObstacle[],
   narrowPenalty: number,
-  stationOffsets?: StationOffsetsMap
+  stationOffsets?: StationOffsetsMap,
+  materialYGrid: number = 24
 ): RouteSegmentConfig[] {
-  const stations = getStationPositions(qrBoardYGrid, stationOffsets);
+  const stations = getStationPositions(qrBoardYGrid, stationOffsets, materialYGrid);
   const blockedSet = new Set(blockedEdges);
   const grid = engine === 'astar' ? buildDilatedOccupancyGrid(obstacles) : undefined;
   return templates.map((tpl, idx) =>
@@ -174,9 +179,9 @@ function buildGroupFromTemplate(
   }));
 
   let pickedTpls = baseTpls;
-  let defaultName = 'P1 黄金甜点 (8段)';
+  let defaultName = 'P1 STD (8段)';
   if (template === 'full8_p2') {
-    defaultName = 'P2 黄金甜点 (8段)';
+    defaultName = 'P2 STD (8段)';
   } else if (template === 'batch1_4') {
     pickedTpls = baseTpls.slice(0, 4);
     defaultName = '第一批单测 (4段)';
@@ -211,6 +216,7 @@ function buildGroupFromTemplate(
     narrowCorridorPenalty: 1.15,
     startParking,
     qrBoardYGrid: 24,
+    materialYGrid: 24,
     ...(Object.keys(stationOffsets).length > 0 ? { stationOffsets } : {}),
     blockedEdges,
     obstacles,
@@ -218,35 +224,271 @@ function buildGroupFromTemplate(
   };
 }
 
-/** 开箱内置 4 套即用路线组（与固件多路线合集 100% 对齐：P1 黄金 / P2 黄金 / P1 极速 / P1 DG-HI 绕障） */
+/** 开箱内置 4 套即用路线组（与固件多路线合集 100% 对齐：P1 STD / P2 STD / P1 MAX / P1 DG-HI 绕障） */
 export function createBuiltinRouteGroups(): RouteGroup[] {
   return [
     buildGroupFromTemplate('full8_p1', {
       id: 'grp-p1-sweet',
-      name: 'P1 黄金甜点 (8段)',
+      name: 'P1 STD (8段)',
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
       cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
     }),
     buildGroupFromTemplate('full8_p2', {
       id: 'grp-p2-sweet',
-      name: 'P2 黄金甜点 (8段)',
+      name: 'P2 STD (8段)',
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
       cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
     }),
     buildGroupFromTemplate('full8_p1', {
       id: 'grp-p1-race',
-      name: 'P1 极速竞速 (8段)',
+      name: 'P1 MAX (8段)',
       maxVelMps: 1.05,
       cornerRadiusM: 0.22,
     }),
     buildGroupFromTemplate('full8_p1', {
       id: 'grp-p1-dg-hi',
-      name: 'P1 黄金甜点 (8段) - 两段随机障碍（DG-HI）',
+      name: 'P1 STD · 绕障(DG-HI)',
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
       cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
       blockedEdges: ['D-G', 'H-I'],
     }),
   ];
+}
+
+function applyActionAndDwell(
+  tpl: Omit<RouteSegmentConfig, 'waypoints'>,
+  actionMode: RouteActionMode,
+  scanDwellMs: number,
+  workDwellMs: number,
+  overrideParkingYawDeg?: number
+): Omit<RouteSegmentConfig, 'waypoints'> {
+  let action: PresetAction = tpl.action;
+  if (actionMode === 'chassis_only') {
+    action = 'PRESET_ACT_NONE';
+  } else if (actionMode === 'scan_only') {
+    action =
+      tpl.action === 'PRESET_ACT_SCAN_QR' || tpl.action === 'PRESET_ACT_RETURN_PARK'
+        ? tpl.action
+        : 'PRESET_ACT_NONE';
+  }
+
+  let dwellMs = tpl.dwellMs;
+  if (tpl.toStation === 'qrcode') {
+    dwellMs = Math.max(0, Math.round(scanDwellMs));
+  } else if (tpl.toStation === 'parking1' || tpl.toStation === 'parking2') {
+    dwellMs = 0;
+  } else {
+    dwellMs = Math.max(0, Math.round(workDwellMs));
+  }
+
+  let goalYawDeg = tpl.goalYawDeg;
+  if (
+    overrideParkingYawDeg !== undefined &&
+    (tpl.toStation === 'qrcode' || tpl.toStation === 'parking1' || tpl.toStation === 'parking2')
+  ) {
+    goalYawDeg = overrideParkingYawDeg;
+  }
+
+  return { ...tpl, action, dwellMs, goalYawDeg };
+}
+
+/**
+ * 纯函数：根据自定义建组规格构建完整的 RouteGroup（供新建弹窗实时试算与正式创建共用）
+ */
+export function buildCustomRouteGroup(
+  spec: CreateRouteGroupSpec,
+  currentActiveGroup?: RouteGroup
+): RouteGroup {
+  const startParking = spec.startParking;
+  const qrBoardYGrid = Math.max(22, Math.min(26, Math.round(spec.qrBoardYGrid)));
+  const materialYGrid = Math.max(22, Math.min(26, Math.round(spec.materialYGrid)));
+
+  // 1. 解析工位偏移来源
+  let stationOffsets: StationOffsetsMap = {};
+  if (spec.offsetPreset === 'inherit' && currentActiveGroup?.stationOffsets) {
+    stationOffsets = sanitizeStationOffsets(currentActiveGroup.stationOffsets);
+  } else if (spec.offsetPreset === 'national') {
+    stationOffsets = sanitizeStationOffsets({
+      roughProcess: { dxMm: 0, dyMm: 15 },
+      tempStorage: { dxMm: -35, dyMm: 0 },
+    });
+  }
+
+  // 2. 解析初始障碍与封锁边
+  let blockedEdges: TopoEdgeId[] = [];
+  let obstacles: DynamicObstacle[] = [];
+  if (spec.obstaclePreset === 'center_e') {
+    blockedEdges = [...CENTRAL_E_EDGES];
+    obstacles = [
+      {
+        id: `obs-custom-center-E`,
+        x: 1.2,
+        y: 1.2,
+        diameterM: DEFAULT_OBSTACLE_DIAMETER_M,
+      },
+    ];
+  } else if (spec.obstaclePreset === 'dg_hi') {
+    blockedEdges = ['D-G', 'H-I'];
+    obstacles = blockedEdges.map((eid, i) => ({
+      id: `obs-custom-${eid}-${i}`,
+      x: TOPO_EDGE_MAP[eid].center.x,
+      y: TOPO_EDGE_MAP[eid].center.y,
+      diameterM: DEFAULT_OBSTACLE_DIAMETER_M,
+      edgeId: eid,
+    }));
+  } else if (spec.obstaclePreset === 'random2') {
+    const pool = [...TOPO_EDGES].sort(() => Math.random() - 0.5);
+    const picked: TopoEdgeId[] = [];
+    for (const edge of pool) {
+      if (picked.length >= 2) break;
+      const cand = new Set([...picked, edge.id]);
+      if (isTopologyFullyConnected(startParking, cand)) {
+        picked.push(edge.id);
+      }
+    }
+    blockedEdges = picked;
+    obstacles = picked.map((eid, i) => ({
+      id: `obs-custom-rand-${eid}-${i}`,
+      x: TOPO_EDGE_MAP[eid].center.x,
+      y: TOPO_EDGE_MAP[eid].center.y,
+      diameterM: DEFAULT_OBSTACLE_DIAMETER_M,
+      edgeId: eid,
+    }));
+  } else if (spec.obstaclePreset === 'custom_edges') {
+    blockedEdges = [...spec.customBlockedEdges];
+    obstacles = blockedEdges.map((eid, i) => ({
+      id: `obs-custom-edge-${eid}-${i}`,
+      x: TOPO_EDGE_MAP[eid].center.x,
+      y: TOPO_EDGE_MAP[eid].center.y,
+      diameterM: DEFAULT_OBSTACLE_DIAMETER_M,
+      edgeId: eid,
+    }));
+  }
+
+  // 3. 解析段模板序列
+  let templates: Omit<RouteSegmentConfig, 'waypoints'>[];
+  if (spec.structure === 'clone_active' && currentActiveGroup) {
+    templates = currentActiveGroup.segments.map((s, idx) => {
+      const fromStation: StationId =
+        idx === 0 && (s.fromStation === 'parking1' || s.fromStation === 'parking2')
+          ? startParking
+          : s.fromStation;
+      const toStation: StationId =
+        idx === currentActiveGroup.segments.length - 1 &&
+        (s.toStation === 'parking1' || s.toStation === 'parking2')
+          ? startParking
+          : s.toStation;
+      const { waypoints: _w, rawAstarPath: _r, topoNodes: _tn, ...rest } = s;
+      return applyActionAndDwell(
+        {
+          ...rest,
+          index: idx,
+          id: `seg-${idx}`,
+          fromStation,
+          toStation,
+          maxVelMps: spec.maxVelMps,
+          cornerRadiusM: spec.cornerRadiusM,
+          isManualLocked: false,
+        },
+        spec.actionMode,
+        spec.scanDwellMs,
+        spec.workDwellMs,
+        spec.overrideParkingYawDeg
+      );
+    });
+  } else if (spec.structure === 'custom_sequence') {
+    const stops: StationId[] =
+      spec.customStops.length > 0 ? spec.customStops.slice(0, 16) : ['qrcode'];
+    let curFrom: StationId = startParking;
+    let matVisits = 0;
+    let rpVisits = 0;
+    let tsVisits = 0;
+    templates = stops.map((rawTo, idx) => {
+      const toStation: StationId =
+        rawTo === 'parking1' || rawTo === 'parking2' ? startParking : rawTo;
+      let action: PresetAction = defaultActionForStation(toStation);
+      if (toStation === 'material') {
+        matVisits++;
+        action = matVisits >= 2 ? 'PRESET_ACT_GRAB_BATCH2' : 'PRESET_ACT_GRAB_BATCH1';
+      } else if (toStation === 'roughProcess') {
+        rpVisits++;
+        action = rpVisits >= 2 ? 'PRESET_ACT_PLACE_ROUGH_BATCH2' : 'PRESET_ACT_PLACE_ROUGH_BATCH1';
+      } else if (toStation === 'tempStorage') {
+        tsVisits++;
+        action = tsVisits >= 2 ? 'PRESET_ACT_PLACE_TEMP_BATCH2' : 'PRESET_ACT_PLACE_TEMP_BATCH1';
+      }
+      const baseTpl: Omit<RouteSegmentConfig, 'waypoints'> = {
+        id: `seg-${idx}`,
+        index: idx,
+        name: `${STATION_META[curFrom].name} → ${STATION_META[toStation].name}`,
+        fromStation: curFrom,
+        toStation,
+        color: SEGMENT_COLORS[idx % SEGMENT_COLORS.length],
+        cornerRadiusM: spec.cornerRadiusM,
+        maxVelMps: spec.maxVelMps,
+        goalYawDeg: defaultYawForStation(toStation, startParking),
+        dwellMs: toStation === 'qrcode' ? 800 : toStation === startParking ? 0 : 2500,
+        action,
+        isManualLocked: false,
+      };
+      curFrom = toStation;
+      return applyActionAndDwell(
+        baseTpl,
+        spec.actionMode,
+        spec.scanDwellMs,
+        spec.workDwellMs,
+        spec.overrideParkingYawDeg
+      );
+    });
+  } else {
+    const fullTpls = createDefaultSegmentsTemplate(startParking);
+    const sliced =
+      spec.structure === 'batch1_4'
+        ? fullTpls.slice(0, 4)
+        : spec.structure === 'single1'
+          ? fullTpls.slice(0, 1)
+          : fullTpls;
+    templates = sliced.map((t, idx) =>
+      applyActionAndDwell(
+        {
+          ...t,
+          index: idx,
+          id: `seg-${idx}`,
+          maxVelMps: spec.maxVelMps,
+          cornerRadiusM: spec.cornerRadiusM,
+        },
+        spec.actionMode,
+        spec.scanDwellMs,
+        spec.workDwellMs,
+        spec.overrideParkingYawDeg
+      )
+    );
+  }
+
+  const segments = buildSegmentsFromTemplates(
+    templates,
+    qrBoardYGrid,
+    spec.plannerEngine,
+    blockedEdges,
+    obstacles,
+    spec.narrowCorridorPenalty,
+    stationOffsets,
+    materialYGrid
+  );
+
+  return {
+    id: `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: spec.name.trim() || `${startParking === 'parking2' ? 'P2' : 'P1'} 自定义路线`,
+    plannerEngine: spec.plannerEngine,
+    narrowCorridorPenalty: spec.narrowCorridorPenalty,
+    startParking,
+    qrBoardYGrid,
+    materialYGrid,
+    ...(Object.keys(stationOffsets).length > 0 ? { stationOffsets } : {}),
+    blockedEdges,
+    obstacles,
+    segments,
+  };
 }
 
 interface PersistedGroupsStore {
@@ -258,7 +500,7 @@ interface PersistedGroupsStore {
 /**
  * 向后兼容迁移单个路线组至最新实车基准（不破坏用户自定义绕障、障碍物与手动锁定中间拐点）：
  * - 对 P2 路线将旧版 0° 扫码/返航朝向统一迁移为 180°；
- * - 未手动锁定段按最新 P2 (0.180, 0.150) 与 3 工位精校基准重算，手动锁定段仅同步首尾站点基准。
+ * - 未手动锁定段按最新 P2 (0.150, 0.150) 与 F=(2.130, 1.200) 基准重算，手动锁定段仅同步首尾站点基准。
  */
 function migrateGroupToLatestBaseline(g: RouteGroup): RouteGroup {
   const initYaw = getStartYawDeg(g.startParking);
@@ -301,6 +543,7 @@ function loadSavedGroupsStore(): PersistedGroupsStore | null {
         narrowCorridorPenalty: typeof g.narrowCorridorPenalty === 'number' ? g.narrowCorridorPenalty : 1.15,
         startParking: g.startParking === 'parking2' ? 'parking2' : 'parking1',
         qrBoardYGrid: typeof g.qrBoardYGrid === 'number' ? Math.max(22, Math.min(26, Math.round(g.qrBoardYGrid))) : 24,
+        materialYGrid: typeof g.materialYGrid === 'number' ? Math.max(22, Math.min(26, Math.round(g.materialYGrid))) : 24,
         stationOffsets: sanitizeStationOffsets(g.stationOffsets),
         blockedEdges: Array.isArray(g.blockedEdges) ? g.blockedEdges : [],
         obstacles: Array.isArray(g.obstacles) ? g.obstacles : [],
@@ -327,7 +570,7 @@ function replanGroupSegments(
     parkingChanged?: boolean;
   }
 ): RouteGroup {
-  const nextStations = getStationPositions(g.qrBoardYGrid, g.stationOffsets);
+  const nextStations = getStationPositions(g.qrBoardYGrid, g.stationOffsets, g.materialYGrid ?? 24);
   const nextEdgeSet = new Set(g.blockedEdges);
   const grid = g.plannerEngine === 'astar' ? buildDilatedOccupancyGrid(g.obstacles) : undefined;
   const initYaw = getStartYawDeg(g.startParking);
@@ -492,6 +735,7 @@ export function useRoutePlanner() {
   const narrowCorridorPenalty = activeGroup.narrowCorridorPenalty;
   const startParking = activeGroup.startParking;
   const qrBoardYGrid = activeGroup.qrBoardYGrid;
+  const materialYGrid = activeGroup.materialYGrid ?? 24;
   const stationOffsets = useMemo(
     () => sanitizeStationOffsets(activeGroup.stationOffsets),
     [activeGroup.stationOffsets]
@@ -501,8 +745,8 @@ export function useRoutePlanner() {
   const segments = activeGroup.segments;
 
   const stations = useMemo(
-    () => getStationPositions(qrBoardYGrid, stationOffsets),
-    [qrBoardYGrid, stationOffsets]
+    () => getStationPositions(qrBoardYGrid, stationOffsets, materialYGrid),
+    [qrBoardYGrid, stationOffsets, materialYGrid]
   );
   const effectiveTopoNodes = useMemo(() => getEffectiveTopoNodes(stations), [stations]);
   const blockedEdgeSet = useMemo(() => new Set(blockedEdges), [blockedEdges]);
@@ -575,6 +819,17 @@ export function useRoutePlanner() {
     setSelectedSegmentIndex(0);
     return created;
   }, []);
+
+  const createCustomGroup = useCallback(
+    (spec: CreateRouteGroupSpec): RouteGroup => {
+      const created = buildCustomRouteGroup(spec, activeGroup);
+      setGroups((prev) => [...prev, created]);
+      setActiveGroupId(created.id);
+      setSelectedSegmentIndex(0);
+      return created;
+    },
+    [activeGroup]
+  );
 
   const duplicateActiveGroup = useCallback((): RouteGroup => {
     const copy: RouteGroup = {
@@ -652,6 +907,14 @@ export function useRoutePlanner() {
     [mutateActiveGroup]
   );
 
+  const setMaterialYGrid = useCallback(
+    (y: number) => {
+      const clamped = Math.max(22, Math.min(26, Math.round(y)));
+      mutateActiveGroup((cur) => replanGroupSegments({ ...cur, materialYGrid: clamped }));
+    },
+    [mutateActiveGroup]
+  );
+
   const setStationOffset = useCallback(
     (station: TunableStationId, patch: Partial<StationOffsetMm>) => {
       mutateActiveGroup((cur) => {
@@ -678,8 +941,8 @@ export function useRoutePlanner() {
       replanGroupSegments({
         ...cur,
         qrBoardYGrid: 24,
+        materialYGrid: 24,
         stationOffsets: {
-          material: { dxMm: 0, dyMm: 25 },
           roughProcess: { dxMm: 0, dyMm: 15 },
           tempStorage: { dxMm: -35, dyMm: 0 },
         },
@@ -723,10 +986,25 @@ export function useRoutePlanner() {
   );
 
   const addObstacle = useCallback(
-    (pt: WorldPoint) => {
+    (pt: WorldPoint): { added: boolean; blockedCount: number; connected: boolean; reason?: string } => {
       const snapped: WorldPoint = { x: roundM(pt.x, 2), y: roundM(pt.y, 2) };
       if (obstacles.some((o) => dist2d(o.x, o.y, snapped.x, snapped.y) < 0.05)) {
-        return;
+        return { added: false, blockedCount: blockedEdges.length, connected: true };
+      }
+      // 防呆：禁止把动态障碍放到启停区或 4 大必达工位的 300×300mm 车体停靠包络内，避免起止点必然碰擦死锁
+      const rObs = DEFAULT_OBSTACLE_DIAMETER_M / 2;
+      const keepoutHalf = CAR_HALF_M + rObs;
+      const protectedStations: StationId[] = [startParking, 'qrcode', 'material', 'roughProcess', 'tempStorage'];
+      for (const sid of protectedStations) {
+        const sp = stations[sid];
+        if (Math.abs(snapped.x - sp.x) < keepoutHalf && Math.abs(snapped.y - sp.y) < keepoutHalf) {
+          return {
+            added: false,
+            blockedCount: blockedEdges.length,
+            connected: true,
+            reason: `禁止在「${STATION_META[sid].name}」车体停靠范围内放置动态障碍（会导致起止点碰擦）`,
+          };
+        }
       }
       const hitEdge = TOPO_EDGES.find(
         (e) =>
@@ -745,35 +1023,88 @@ export function useRoutePlanner() {
           edgeId: hitEdge?.id,
         },
       ];
-      const nextEdges = Array.from(detectBlockedEdgesFromObstacles(nextObs));
+      const effNodes = getEffectiveTopoNodes(stations);
+      const nextEdgeSet = detectBlockedEdgesFromObstacles(nextObs, effNodes);
+      const nextEdges = Array.from(nextEdgeSet);
+      const connected = isTopologyFullyConnected(startParking, nextEdgeSet);
       mutateActiveGroup((cur) =>
         replanGroupSegments({ ...cur, obstacles: nextObs, blockedEdges: nextEdges })
       );
+      return { added: true, blockedCount: nextEdges.length, connected };
     },
-    [obstacles, mutateActiveGroup]
+    [obstacles, blockedEdges.length, stations, startParking, mutateActiveGroup]
   );
+
+  const toggleCenterEBlocked = useCallback((): { ok: boolean; blocked: boolean; reason?: string } => {
+    const effNodes = getEffectiveTopoNodes(stations);
+    const nodeE = effNodes.find((n) => n.id === 'E') ?? { x: 1.2, y: 1.2 };
+    const isCurrentlyBlocked = CENTRAL_E_EDGES.every((eid) => blockedEdges.includes(eid));
+
+    if (isCurrentlyBlocked) {
+      // 移除落在中央 E 附近的障碍物并同步重算封锁边
+      const nextObs = obstacles.filter((o) => dist2d(o.x, o.y, nodeE.x, nodeE.y) > 0.22);
+      const detected = detectBlockedEdgesFromObstacles(nextObs, effNodes);
+      const nextEdges = blockedEdges.filter(
+        (eid) => !CENTRAL_E_EDGES.includes(eid) || detected.has(eid)
+      );
+      for (const eid of detected) {
+        if (!nextEdges.includes(eid)) nextEdges.push(eid);
+      }
+      mutateActiveGroup((cur) =>
+        replanGroupSegments({ ...cur, obstacles: nextObs, blockedEdges: nextEdges })
+      );
+      return { ok: true, blocked: false };
+    }
+
+    const candSet = new Set<TopoEdgeId>([...blockedEdges, ...CENTRAL_E_EDGES]);
+    if (!isTopologyFullyConnected(startParking, candSet)) {
+      return {
+        ok: false,
+        blocked: false,
+        reason: '当前外环已有封锁，再封中央 E 路口会导致必达站点不可达！',
+      };
+    }
+
+    const hasCenterObs = obstacles.some((o) => dist2d(o.x, o.y, nodeE.x, nodeE.y) < 0.08);
+    const nextObs: DynamicObstacle[] = hasCenterObs
+      ? obstacles
+      : [
+          ...obstacles,
+          {
+            id: `obs-center-E-${Date.now()}`,
+            x: nodeE.x,
+            y: nodeE.y,
+            diameterM: DEFAULT_OBSTACLE_DIAMETER_M,
+          },
+        ];
+    const nextEdges = Array.from(candSet);
+    mutateActiveGroup((cur) =>
+      replanGroupSegments({ ...cur, obstacles: nextObs, blockedEdges: nextEdges })
+    );
+    return { ok: true, blocked: true };
+  }, [stations, blockedEdges, obstacles, startParking, mutateActiveGroup]);
 
   const removeObstacleNear = useCallback(
     (pt: WorldPoint, radiusM = 0.09) => {
       const nextObs = obstacles.filter((o) => dist2d(o.x, o.y, pt.x, pt.y) > radiusM);
       if (nextObs.length === obstacles.length) return;
-      const nextEdges = Array.from(detectBlockedEdgesFromObstacles(nextObs));
+      const nextEdges = Array.from(detectBlockedEdgesFromObstacles(nextObs, getEffectiveTopoNodes(stations)));
       mutateActiveGroup((cur) =>
         replanGroupSegments({ ...cur, obstacles: nextObs, blockedEdges: nextEdges })
       );
     },
-    [obstacles, mutateActiveGroup]
+    [obstacles, stations, mutateActiveGroup]
   );
 
   const removeObstacleById = useCallback(
     (id: string) => {
       const nextObs = obstacles.filter((o) => o.id !== id);
-      const nextEdges = Array.from(detectBlockedEdgesFromObstacles(nextObs));
+      const nextEdges = Array.from(detectBlockedEdgesFromObstacles(nextObs, getEffectiveTopoNodes(stations)));
       mutateActiveGroup((cur) =>
         replanGroupSegments({ ...cur, obstacles: nextObs, blockedEdges: nextEdges })
       );
     },
-    [obstacles, mutateActiveGroup]
+    [obstacles, stations, mutateActiveGroup]
   );
 
   const clearObstacles = useCallback(() => {
@@ -891,7 +1222,7 @@ export function useRoutePlanner() {
       mutateActiveGroup((cur) => {
         const lastSeg = cur.segments[cur.segments.length - 1];
         const fromStation: StationId = lastSeg ? lastSeg.toStation : cur.startParking;
-        const curStations = getStationPositions(cur.qrBoardYGrid, cur.stationOffsets);
+        const curStations = getStationPositions(cur.qrBoardYGrid, cur.stationOffsets, cur.materialYGrid ?? 24);
         const grid = cur.plannerEngine === 'astar' ? buildDilatedOccupancyGrid(cur.obstacles) : undefined;
         const newSeg = computeSegmentWaypoints(
           {
@@ -957,7 +1288,8 @@ export function useRoutePlanner() {
         [],
         [],
         cur.narrowCorridorPenalty,
-        cur.stationOffsets
+        cur.stationOffsets,
+        cur.materialYGrid ?? 24
       );
       return {
         ...cur,
@@ -1048,6 +1380,7 @@ export function useRoutePlanner() {
     activeGroupIndex,
     selectGroup,
     createGroup,
+    createCustomGroup,
     duplicateActiveGroup,
     renameGroup,
     deleteGroup,
@@ -1069,6 +1402,8 @@ export function useRoutePlanner() {
     setStartParking,
     qrBoardYGrid,
     setQrBoardYGrid,
+    materialYGrid,
+    setMaterialYGrid,
     stationOffsets,
     setStationOffset,
     applyTrainingFieldPreset,
@@ -1086,6 +1421,7 @@ export function useRoutePlanner() {
     collisionReports,
     summary,
     toggleTopoEdge,
+    toggleCenterEBlocked,
     addObstacle,
     removeObstacleNear,
     removeObstacleById,
