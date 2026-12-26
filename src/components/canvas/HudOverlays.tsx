@@ -36,11 +36,20 @@ import { RaceStats } from '../../hooks/useRaceStats';
 import { QrH7DeliveryStatus } from '../../hooks/useQrScannerSession';
 import { VisionRealtimeStatsBlock } from './PiCockpitView';
 
+export interface ActiveScaraTaskBanner {
+  name: string;
+  stepCount: number;
+  source: 'sim' | 'live';
+  remainS?: number;
+  taskSummary?: string;
+}
+
 interface AttitudeCompassHudProps {
   playbackPose: PlaybackPose | null;
   telemetry: TelemetryState;
   isSerialConnected: boolean;
   monitorMode?: boolean;
+  activeScaraTask?: ActiveScaraTaskBanner | null;
 }
 
 /** 迷你 SVG 航空姿态罗盘刻度盘（供规划态浮窗与监控态仪表板复用） */
@@ -198,6 +207,7 @@ export const AttitudeCompactChip: React.FC<AttitudeCompassHudProps> = ({
   playbackPose,
   telemetry,
   isSerialConnected,
+  activeScaraTask = null,
 }) => {
   const hasRealPose = isSerialConnected && telemetry.hasPose;
   const yawDeg = hasRealPose ? telemetry.yawDeg : (playbackPose?.yawDeg ?? 180);
@@ -205,7 +215,10 @@ export const AttitudeCompactChip: React.FC<AttitudeCompassHudProps> = ({
 
   let modeLabel = 'SIM 待命';
   let modeStyle: React.CSSProperties = { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' };
-  if (hasRealPose) {
+  if (activeScaraTask) {
+    modeLabel = `SCARA ${activeScaraTask.name}${activeScaraTask.remainS !== undefined ? ` ${activeScaraTask.remainS.toFixed(1)}s` : ''}`;
+    modeStyle = { backgroundColor: 'var(--cyan-soft)', color: 'var(--cyan)' };
+  } else if (hasRealPose) {
     modeLabel = 'LIVE MCU';
     modeStyle = { backgroundColor: 'var(--success-soft)', color: 'var(--success)' };
   } else if (playbackPose?.isPivoting) {

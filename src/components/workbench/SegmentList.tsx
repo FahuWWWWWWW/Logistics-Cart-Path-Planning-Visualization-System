@@ -1,5 +1,19 @@
-import React, { useState } from 'react';
-import { Lock, Plus, RotateCcw, RotateCw, ShieldAlert, Trash2 } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Bot,
+  ChevronDown,
+  ChevronRight,
+  ClipboardList,
+  Lock,
+  Plus,
+  RotateCcw,
+  RotateCw,
+  ShieldAlert,
+  Trash2,
+  Upload,
+  Zap,
+} from 'lucide-react';
 import {
   BuiltSegmentTrajectory,
   RouteSegmentConfig,
@@ -7,6 +21,18 @@ import {
   StationId,
 } from '../../types';
 import { STATION_META } from '../../core/constants';
+import {
+  computeDwellBackfillPlan,
+  formatGripperShort,
+  formatScaraWaypointsSummary,
+  isSegmentDwellTooShort,
+} from '../../core/scaraManifest';
+import {
+  describeSegmentTaskSummary,
+  resolveSegmentScaraAction,
+} from '../../core/missionPlaybook';
+import { usePlannerContext } from '../../contexts/PlannerContext';
+import { useAppToast } from '../../contexts/AppToastContext';
 
 interface SegmentListProps {
   segments: RouteSegmentConfig[];
@@ -17,6 +43,7 @@ interface SegmentListProps {
   onAddSegment?: (toStation: StationId) => void;
   onRemoveSegment?: (index: number) => void;
   onResetStandard8?: () => void;
+  onOpenPlaybook?: () => void;
 }
 
 const ADD_STATION_OPTIONS: StationId[] = [
@@ -37,12 +64,119 @@ const SegmentList: React.FC<SegmentListProps> = ({
   onAddSegment,
   onRemoveSegment,
   onResetStandard8,
+  onOpenPlaybook,
 }) => {
   const [nextToStation, setNextToStation] = useState<StationId>('material');
+  const [expandedScaraSegId, setExpandedScaraSegId] = useState<string | null>(null);
+  const scaraInputRef = useRef<HTMLInputElement>(null);
   const lastTo = segments[segments.length - 1]?.toStation;
+
+  const {
+    scaraManifest,
+    scaraAllowFallback,
+    importScaraManifestText,
+    applyScaraDwellBackfill,
+  } = usePlannerContext();
+  const { pushToast } = useAppToast();
+
+  const backfillPreview = useMemo(
+    () => computeDwellBackfillPlan(segments, scaraManifest, scaraAllowFallback),
+    [segments, scaraManifest, scaraAllowFallback]
+  );
+
+  const handleQuickScaraImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = importScaraManifestText(String(reader.result ?? ''));
+      if (res.ok) {
+        pushToast(`已导入 SCARA 动作组（${res.manifest.actions.length} 组）`, 'success');
+      } else {
+        pushToast(`SCARA 动作组导入失败：${res.error}`, 'error');
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+  };
+
+  const handleQuickBackfill = () => {
+    const plan = applyScaraDwellBackfill();
+    if (!plan) return;
+    if (plan.updates.length === 0) {
+      pushToast(`已匹配的 ${plan.matchedSegCount} 段 dwell_ms 均已符合建议值`, 'info');
+      return;
+    }
+    const segTags = plan.updates.map((u) => `S${u.segIdx + 1}`).join('/');
+    const deltaS = plan.deltaDwellMs / 1000;
+    pushToast(
+      `已回填 ${plan.updates.length} 段 (${segTags}) dwell_ms，总赛程预计耗时 ${deltaS >= 0 ? '+' : ''}${deltaS.toFixed(2)}s`,
+      'success'
+    );
+  };
 
   return (
     <div className="space-y-1.5">
+      {/* 极简 SCARA 动作组快捷联动条 */}
+      <div
+        className="px-2.5 py-1.5 rounded-xl border flex flex-wrap items-center justify-between gap-1.5 text-[10px]"
+        style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+      >
+        <input
+          ref={scaraInputRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={handleQuickScaraImport}
+        />
+        <div className="inline-flex items-center gap-1.5 min-w-0">
+          <Bot className="w-3.5 h-3.5 shrink-0" style={{ color: scaraManifest ? 'var(--cyan)' : 'var(--text-muted)' }} />
+          {scaraManifest ? (
+            <span className="truncate font-mono-num" style={{ color: 'var(--text-primary)' }}>
+              SCARA 已载 <strong style={{ color: 'var(--cyan)' }}>{scaraManifest.actions.length}</strong> 组 · 匹配{' '}
+              {backfillPreview.matchedSegCount} 段
+            </span>
+          ) : (
+            <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+              SCARA 动作组未导入
+            </span>
+          )}
+        </div>
+        <div className="inline-flex items-center gap-1 shrink-0">
+          {scaraManifest && backfillPreview.matchedSegCount > 0 && (
+            <button
+              type="button"
+              onClick={handleQuickBackfill}
+              className="wb-btn wb-btn-primary text-[10px] !py-0.5 !px-2"
+              title="按 SCARA recommendedDwellMs 一键回填所有匹配路段的 dwell_ms"
+            >
+              <Zap className="w-2.5 h-2.5" />
+              <span>回填 dwell{backfillPreview.updates.length > 0 ? `(${backfillPreview.updates.length})` : ''}</span>
+            </button>
+          )}
+          {onOpenPlaybook && (
+            <button
+              type="button"
+              onClick={onOpenPlaybook}
+              className="wb-btn wb-btn-cyan text-[10px] !py-0.5 !px-2"
+              title="打开独立 8 行赛程工作点剧本总表（支持 3 档一键切换与决赛任意变题）"
+            >
+              <ClipboardList className="w-2.5 h-2.5" />
+              <span>赛程剧本</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => scaraInputRef.current?.click()}
+            className="wb-btn text-[10px] !py-0.5 !px-2"
+            title="导入 scara_actions_manifest.json"
+          >
+            <Upload className="w-2.5 h-2.5" />
+            <span>{scaraManifest ? '重导' : '导入 SCARA'}</span>
+          </button>
+        </div>
+      </div>
+
       {segments.map((seg, idx) => {
         const traj = trajectories[idx];
         const col = collisionReports[idx];
@@ -50,6 +184,12 @@ const SegmentList: React.FC<SegmentListProps> = ({
         const isUnsafe = col && !col.isSafe;
         const hasPivot = Boolean(traj?.pivot);
         const hasMovingRot = Boolean(traj?.samples.some((s) => s.isRotating));
+        const scaraMatch = resolveSegmentScaraAction(seg, scaraManifest, scaraAllowFallback);
+        const dwellTooShort = scaraMatch ? isSegmentDwellTooShort(seg.dwellMs, scaraMatch.action) : false;
+        const isScaraExpanded = expandedScaraSegId === seg.id;
+        const customTaskText = seg.taskProfile
+          ? describeSegmentTaskSummary(seg, scaraManifest, scaraAllowFallback)
+          : '';
 
         return (
           <div
@@ -124,6 +264,93 @@ const SegmentList: React.FC<SegmentListProps> = ({
                   <span className="truncate opacity-80">{seg.topoNodes.join('→')}</span>
                 )}
               </div>
+
+              {/* SCARA 动作组联动徽标 + dwell 偏短琥珀预警 + 可展开航点步骤预览 */}
+              {customTaskText && !scaraMatch && (
+                <div className="mt-1 text-[9.5px] truncate" style={{ color: 'var(--cyan)' }} title={customTaskText}>
+                  剧本: {customTaskText}
+                </div>
+              )}
+              {scaraMatch && (
+                <div className="mt-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setExpandedScaraSegId(isScaraExpanded ? null : seg.id);
+                      }}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-mono-num font-semibold border transition-colors"
+                      style={{
+                        backgroundColor: 'var(--cyan-soft)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--cyan)',
+                      }}
+                      title={`${formatScaraWaypointsSummary(scaraMatch.action.waypoints)}（点击展开/折叠航点步骤）`}
+                    >
+                      {isScaraExpanded ? <ChevronDown className="w-2.5 h-2.5" /> : <ChevronRight className="w-2.5 h-2.5" />}
+                      <span>
+                        SCARA: {scaraMatch.action.name} · {scaraMatch.action.stepCount}点 ·{' '}
+                        {(scaraMatch.action.estDurationMs / 1000).toFixed(2)}s
+                      </span>
+                      {scaraMatch.matchKind === 'fallback' && (
+                        <span
+                          className="px-1 rounded text-[8.5px] font-sans"
+                          style={{ backgroundColor: 'rgba(56,189,248,0.2)' }}
+                        >
+                          复用
+                        </span>
+                      )}
+                    </button>
+
+                    {dwellTooShort && (
+                      <span
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9.5px] font-mono-num font-semibold"
+                        style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
+                        title={`当前 dwell=${seg.dwellMs}ms < 动作预计耗时(${scaraMatch.action.estDurationMs}ms)+200ms 安全裕量`}
+                      >
+                        <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                        <span>dwell 偏短，建议 ≥ {scaraMatch.action.recommendedDwellMs}ms</span>
+                      </span>
+                    )}
+                  </div>
+
+                  {isScaraExpanded && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="px-2 py-1.5 rounded-lg border text-[9.5px] font-mono-num space-y-0.5"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <div className="flex items-center justify-between text-[9px]" style={{ color: 'var(--text-muted)' }}>
+                        <span>{scaraMatch.action.branch}</span>
+                        <span>建议 dwell {scaraMatch.action.recommendedDwellMs}ms</span>
+                      </div>
+                      <div className="flex flex-wrap gap-x-1.5 gap-y-0.5 leading-relaxed">
+                        {scaraMatch.action.waypoints.map((wp, wi) => {
+                          const op = formatGripperShort(wp.gripper);
+                          return (
+                            <span key={`${wp.step}-${wi}`}>
+                              {wi > 0 ? '→ ' : ''}#{wp.step} ({Math.round(wp.x_mm)},{Math.round(wp.y_mm)})
+                              {op && (
+                                <strong
+                                  className="ml-0.5"
+                                  style={{ color: op === '抓' ? 'var(--accent-text)' : 'var(--success)' }}
+                                >
+                                  {op}
+                                </strong>
+                              )}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="shrink-0 flex items-center gap-1 font-mono-num">

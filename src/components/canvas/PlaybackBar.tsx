@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Activity, ChevronDown, ChevronUp, GitCompareArrows, Pause, Play, RotateCcw } from 'lucide-react';
+import { Activity, Bot, ChevronDown, ChevronUp, GitCompareArrows, Pause, Play, RotateCcw } from 'lucide-react';
 import { BuiltSegmentTrajectory, RouteSegmentConfig, SegmentCollisionReport } from '../../types';
 import { DualCarSyncDelta } from '../../core/telemetryAnalysis';
 import { PlaybackPose, PlaybackScope, PlaybackSpeed } from '../../hooks/usePlayback';
+import { ActiveScaraTaskBanner } from './HudOverlays';
 import TelemetryProfileChart from './TelemetryProfileChart';
 
 interface PlaybackBarProps {
@@ -28,6 +29,7 @@ interface PlaybackBarProps {
   dualReplayOffsetS?: number;
   onChangeDualReplayOffset?: (offsetS: number) => void;
   dualSyncDelta?: DualCarSyncDelta | null;
+  activeScaraTask?: ActiveScaraTaskBanner | null;
 }
 
 export const PlaybackBar: React.FC<PlaybackBarProps> = ({
@@ -53,6 +55,7 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
   dualReplayOffsetS = 0,
   onChangeDualReplayOffset,
   dualSyncDelta = null,
+  activeScaraTask = null,
 }) => {
   const [showChart, setShowChart] = useState(true);
 
@@ -226,6 +229,41 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
           {showChart ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
         </button>
       </div>
+
+      {/* 仿真/实车到达终点进入停顿窗口时的 SCARA 作业任务 HUD 提示条 */}
+      {activeScaraTask && (
+        <div
+          className="px-2.5 py-1 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-[11px]"
+          style={{
+            backgroundColor: 'var(--cyan-soft)',
+            borderColor: 'var(--cyan)',
+            color: 'var(--cyan)',
+          }}
+        >
+          <div className="inline-flex items-center gap-1.5 font-semibold">
+            <span className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: 'var(--cyan)' }} />
+            <Bot className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              正在执行对应工作任务：
+              {activeScaraTask.stepCount > 0 ? (
+                <>
+                  <strong className="font-mono-num">{activeScaraTask.name}</strong>（
+                  <span className="font-mono-num">{activeScaraTask.stepCount}</span> 点）
+                </>
+              ) : (
+                <strong>{activeScaraTask.name}</strong>
+              )}
+              {activeScaraTask.taskSummary && (
+                <span className="ml-1.5 font-normal opacity-90">· {activeScaraTask.taskSummary}</span>
+              )}
+            </span>
+          </div>
+          <span className="font-mono-num text-[10px]">
+            {activeScaraTask.source === 'live' ? 'LIVE 实车停顿窗口' : 'SIM 仿真停顿窗口'}
+            {activeScaraTask.remainS !== undefined ? ` · 剩余 ${activeScaraTask.remainS.toFixed(1)}s` : ''}
+          </span>
+        </div>
+      )}
 
       {/* 精简四轮麦轮动力学状态行 */}
       {pose && (

@@ -39,11 +39,17 @@ import WorkspaceRail, { PcWorkspaceId } from '../components/layout/WorkspaceRail
 import BottomLogDrawer from '../components/layout/BottomLogDrawer';
 import FieldCanvas from '../components/canvas/FieldCanvas';
 import {
+  ActiveScaraTaskBanner,
   AttitudeCompactChip,
   MonitorSidePanel,
   MonitorTopBar,
   VisionMonitorDock,
 } from '../components/canvas/HudOverlays';
+import {
+  describeSegmentTaskSummary,
+  resolveSegmentScaraAction,
+  resolveSegmentTaskProfile,
+} from '../core/missionPlaybook';
 import { useVisionHealthPoll } from '../components/canvas/PiCockpitView';
 import PlaybackBar from '../components/canvas/PlaybackBar';
 import RightWorkbench, { WorkbenchTab } from '../components/workbench/RightWorkbench';
@@ -58,6 +64,7 @@ import CollisionConfirmModal from '../components/modals/CollisionConfirmModal';
 import CreateRouteGroupModal from '../components/modals/CreateRouteGroupModal';
 import PreflightCompareModal, { GroupSyncRecord } from '../components/modals/PreflightCompareModal';
 import BlackboxCalibrationModal from '../components/modals/BlackboxCalibrationModal';
+import MissionPlaybookModal from '../components/modals/MissionPlaybookModal';
 import CommandPalette, { CommandItem } from '../components/modals/CommandPalette';
 
 // 扩展子工作台按需懒加载：切到哪个才挂载哪个，互不干扰
@@ -133,8 +140,56 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
   const uiScale = useUiScale(
     useCallback((pct: number) => pushToast(`界面缩放已调整为 ${pct}%`, 'info'), [pushToast])
   );
-  const { planner, playback } = usePlannerContext();
+  const { planner, playback, scaraManifest, scaraAllowFallback } = usePlannerContext();
   const { serial, qrScanner, taskCode, taskInfo, stats, resetStats, visionUrl } = useComm();
+
+  const activeScaraTask = useMemo<ActiveScaraTaskBanner | null>(() => {
+    const buildBanner = (
+      segIdx: number,
+      source: 'sim' | 'live',
+      remainS?: number
+    ): ActiveScaraTaskBanner | null => {
+      const seg = planner.segments[segIdx];
+      if (!seg) return null;
+      const scaraMatch = resolveSegmentScaraAction(seg, scaraManifest, scaraAllowFallback);
+      const profile = resolveSegmentTaskProfile(seg);
+      const taskSummary = describeSegmentTaskSummary(seg, scaraManifest, scaraAllowFallback);
+      if (scaraMatch) {
+        return {
+          name: scaraMatch.action.name,
+          stepCount: scaraMatch.action.stepCount,
+          source,
+          remainS,
+          taskSummary,
+        };
+      }
+      if (profile.op !== 'none') {
+        return {
+          name: seg.name,
+          stepCount: 0,
+          source,
+          remainS,
+          taskSummary,
+        };
+      }
+      return null;
+    };
+
+    if (serial.raceRunner.status === 'dwelling') {
+      return buildBanner(serial.raceRunner.currentIndex, 'live');
+    }
+    if (playback.pose?.isDwelling) {
+      return buildBanner(playback.pose.segmentIndex, 'sim', playback.pose.dwellRemainingS);
+    }
+    return null;
+  }, [
+    scaraManifest,
+    scaraAllowFallback,
+    serial.raceRunner.status,
+    serial.raceRunner.currentIndex,
+    playback.pose,
+    planner.segments,
+  ]);
 
   const telemetryAnalysis = useMemo(
     () => analyzeTelemetryRecording(serial.activeRecording, planner.segments, planner.trajectories),
@@ -150,6 +205,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
   const [showTaskScore, setShowTaskScore] = useState(false);
+  const [showMissionPlaybook, setShowMissionPlaybook] = useState(false);
   const [showProtocol, setShowProtocol] = useState(false);
   const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
   const [showBlackboxCalibModal, setShowBlackboxCalibModal] = useState(false);
@@ -384,6 +440,8 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
       const content = generatePresetRouteHeaderBundle({
         groups: exportGroups,
         defaultGroupId: planner.activeGroupId,
+        scaraManifest,
+        scaraAllowFallback,
       });
       downloadTextFile('chassis_preset_route.h', content);
       markGroupSynced(
@@ -403,11 +461,22 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
       blockedEdges: planner.blockedEdges,
       narrowCorridorPenalty: planner.narrowCorridorPenalty,
       segments: planner.segments,
+      scaraManifest,
+      scaraAllowFallback,
     });
     downloadTextFile('chassis_preset_route.h', content);
     markGroupSynced([{ id: planner.activeGroupId, fingerprint: activeGroupFingerprint }], 'header');
     pushToast(`已导出「${planner.activeGroup.name}」chassis_preset_route.h`, 'success');
-  }, [headerExportMode, bundleGroupIds, planner, activeGroupFingerprint, markGroupSynced, pushToast]);
+  }, [
+    headerExportMode,
+    bundleGroupIds,
+    planner,
+    scaraManifest,
+    scaraAllowFallback,
+    activeGroupFingerprint,
+    markGroupSynced,
+    pushToast,
+  ]);
 
   const handleExportHeader = useCallback(() => {
     guardCollisionRisk(
@@ -987,6 +1056,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
             }
             onOpenProtocol={() => setShowProtocol(true)}
             onOpenPreflight={() => setPreflightModalTab('preflight')}
+            onOpenPlaybook={() => setShowMissionPlaybook(true)}
             isRouteDirty={isActiveRouteDirty}
             onExportHeader={handleExportHeader}
             onExportJson={handleExportJson}
@@ -1127,6 +1197,8 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
                   onClearObstacles={planner.clearObstacles}
                   onReplanAll={handleReplanAll}
                   onSendTarget={(pt) => serial.sendTargetPose(pt.x, pt.y)}
+                  scaraManifest={scaraManifest}
+                  scaraAllowFallback={scaraAllowFallback}
                 />
               </SectionErrorBoundary>
 
@@ -1143,8 +1215,10 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
                       <LiveAttitudeBridge
                         playbackPose={playback.pose}
                         isSerialConnected={serial.isConnected}
+                        activeScaraTask={activeScaraTask}
                       />
                     }
+                    activeScaraTask={activeScaraTask}
                     segments={planner.segments}
                     selectedSegmentIndex={planner.selectedSegmentIndex}
                     trajectories={planner.trajectories}
@@ -1263,6 +1337,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
                           playback.reset();
                           pushToast('已恢复当前路线组为干净标准 8 段赛程', 'success');
                         }}
+                        onOpenPlaybook={() => setShowMissionPlaybook(true)}
                       />
                       {selectedSegment && (
                         <SegmentEditor
@@ -1299,6 +1374,8 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
                           startY: sp.y,
                           startYawRad: sp.yawRad,
                           segments: planner.segments,
+                          scaraManifest,
+                          scaraAllowFallback,
                         });
                         if (ok) {
                           markGroupSynced(
@@ -1483,6 +1560,11 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
           setRightTab('serial');
         }}
         onExportHeader={handleExportHeader}
+      />
+
+      <MissionPlaybookModal
+        isOpen={showMissionPlaybook}
+        onClose={() => setShowMissionPlaybook(false)}
       />
 
       <BlackboxCalibrationModal

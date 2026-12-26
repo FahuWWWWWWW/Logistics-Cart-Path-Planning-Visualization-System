@@ -3,6 +3,8 @@ import {
   BuiltSegmentTrajectory,
   CreateRouteGroupSpec,
   DynamicObstacle,
+  MissionGlobalConfig,
+  MissionProfileMode,
   ParkingId,
   PlannerEngine,
   RouteGroup,
@@ -10,6 +12,7 @@ import {
   RouteProjectFile,
   RouteSegmentConfig,
   SegmentCollisionReport,
+  SegmentTaskProfile,
   StartPoseOffset,
   StationId,
   StationOffsetMm,
@@ -42,6 +45,10 @@ import {
 import { buildDilatedOccupancyGrid } from '../core/astar';
 import { buildSegmentTrajectory } from '../core/trajectory';
 import { checkSegmentCollision } from '../core/collision';
+import {
+  resolveSegmentTaskProfile,
+  sanitizeMissionGlobalConfig,
+} from '../core/missionPlaybook';
 import {
   buildCustomRouteGroup,
   buildGroupFromTemplate,
@@ -184,6 +191,10 @@ export function useRoutePlanner() {
   const stationOffsets = useMemo(
     () => sanitizeStationOffsets(activeGroup.stationOffsets),
     [activeGroup.stationOffsets]
+  );
+  const missionConfig = useMemo(
+    () => sanitizeMissionGlobalConfig(activeGroup.missionConfig),
+    [activeGroup.missionConfig]
   );
   const startPoseOffset = useMemo(
     () => sanitizeStartPoseOffset(activeGroup.startPoseOffset),
@@ -657,6 +668,73 @@ export function useRoutePlanner() {
     [mutateActiveGroup]
   );
 
+  const batchUpdateSegmentDwells = useCallback(
+    (updates: Array<{ segIdx: number; dwellMs: number }>) => {
+      if (updates.length === 0) return;
+      const byIdx = new Map<number, number>();
+      updates.forEach((u) => {
+        byIdx.set(u.segIdx, Math.max(0, Math.round(u.dwellMs)));
+      });
+      mutateActiveGroup((cur) => ({
+        ...cur,
+        segments: cur.segments.map((seg, i) =>
+          byIdx.has(i) ? { ...seg, dwellMs: byIdx.get(i)! } : seg
+        ),
+      }));
+    },
+    [mutateActiveGroup]
+  );
+
+  const updateMissionConfig = useCallback(
+    (patch: Partial<MissionGlobalConfig>) => {
+      mutateActiveGroup((cur) => ({
+        ...cur,
+        missionConfig: sanitizeMissionGlobalConfig({ ...cur.missionConfig, ...patch }),
+      }));
+    },
+    [mutateActiveGroup]
+  );
+
+  const updateSegmentTaskProfile = useCallback(
+    (segIdx: number, patch: Partial<SegmentTaskProfile>) => {
+      mutateActiveGroup((cur) => ({
+        ...cur,
+        segments: cur.segments.map((seg, i) => {
+          if (i !== segIdx) return seg;
+          const prev = resolveSegmentTaskProfile(seg);
+          return { ...seg, taskProfile: { ...prev, ...patch } };
+        }),
+      }));
+    },
+    [mutateActiveGroup]
+  );
+
+  const applyMissionBatchPatches = useCallback(
+    (
+      patches: Array<{ segIdx: number; dwellMs?: number; taskProfile: SegmentTaskProfile }>,
+      mode?: MissionProfileMode
+    ) => {
+      const byIdx = new Map<number, { dwellMs?: number; taskProfile: SegmentTaskProfile }>();
+      patches.forEach((p) => byIdx.set(p.segIdx, p));
+      mutateActiveGroup((cur) => ({
+        ...cur,
+        missionConfig: mode
+          ? sanitizeMissionGlobalConfig({ ...cur.missionConfig, mode })
+          : cur.missionConfig,
+        segments: cur.segments.map((seg, i) => {
+          const hit = byIdx.get(i);
+          if (!hit) return seg;
+          return {
+            ...seg,
+            dwellMs: hit.dwellMs !== undefined ? Math.max(0, Math.round(hit.dwellMs)) : seg.dwellMs,
+            taskProfile: hit.taskProfile,
+          };
+        }),
+      }));
+    },
+    [mutateActiveGroup]
+  );
+
   const moveWaypoint = useCallback(
     (segIdx: number, wpIdx: number, pt: WorldPoint) => {
       const cleanPt: WorldPoint = { x: roundM(pt.x, 3), y: roundM(pt.y, 3) };
@@ -910,6 +988,7 @@ export function useRoutePlanner() {
     setStationOffset,
     startPoseOffset,
     effectiveStartPose,
+    missionConfig,
     setStartPoseOffset,
     resetStartPoseOffset,
     applyTrainingFieldPreset,
@@ -934,6 +1013,10 @@ export function useRoutePlanner() {
     clearObstacles,
     generateRandomObstacles,
     updateSegmentParam,
+    batchUpdateSegmentDwells,
+    updateMissionConfig,
+    updateSegmentTaskProfile,
+    applyMissionBatchPatches,
     moveWaypoint,
     insertWaypoint,
     deleteWaypoint,

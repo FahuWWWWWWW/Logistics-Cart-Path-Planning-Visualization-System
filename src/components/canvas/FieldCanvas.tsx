@@ -29,6 +29,7 @@ import {
 import { canvasToWorld, clamp, dist2d, radToDeg, worldToCanvas, worldToGrid } from '../../core/coords';
 import { PlaybackPose } from '../../hooks/usePlayback';
 import { RecordedCarPose, TelemetryAnalysisReport } from '../../core/telemetryAnalysis';
+import { ScaraActionsManifest } from '../../core/scaraManifest';
 import {
   getStartPoseRotHandle,
   renderFieldCanvas,
@@ -82,6 +83,8 @@ interface FieldCanvasProps {
   onClearObstacles: () => void;
   onReplanAll: () => void;
   onSendTarget?: (pt: WorldPoint) => void;
+  scaraManifest?: ScaraActionsManifest | null;
+  scaraAllowFallback?: boolean;
 }
 
 function pointToSegmentDistPx(
@@ -147,6 +150,8 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     onClearObstacles,
     onReplanAll,
     onSendTarget,
+    scaraManifest = null,
+    scaraAllowFallback = true,
   } = props;
 
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -255,6 +260,8 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
       hoveredWaypoint,
       draggingWaypoint,
       animPhase,
+      scaraManifest,
+      scaraAllowFallback,
     });
   }, [
     size,
@@ -285,6 +292,8 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     hoveredWaypoint,
     draggingWaypoint,
     animPhase,
+    scaraManifest,
+    scaraAllowFallback,
   ]);
 
   const getPointerCoords = useCallback(

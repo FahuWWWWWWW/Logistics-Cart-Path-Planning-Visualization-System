@@ -29,6 +29,8 @@ import { degToRad, radToDeg, worldToCanvas, wrapRad } from '../../core/coords';
 import { isSafeRotationPoint, velocityToColor } from '../../core/trajectory';
 import { cteToHeatmapColor, RecordedCarPose, TelemetryAnalysisReport } from '../../core/telemetryAnalysis';
 import { PlaybackPose } from '../../hooks/usePlayback';
+import { ScaraActionsManifest } from '../../core/scaraManifest';
+import { resolveSegmentScaraAction } from '../../core/missionPlaybook';
 
 export type StartPoseInteractionState = 'none' | 'hover-body' | 'hover-rot' | 'drag-body' | 'drag-rot';
 
@@ -85,6 +87,8 @@ export interface FieldRenderParams {
   hoveredWaypoint: { segIdx: number; wpIdx: number } | null;
   draggingWaypoint: { segIdx: number; wpIdx: number } | null;
   animPhase?: number; // 0..1 轨迹流动光粒相位
+  scaraManifest?: ScaraActionsManifest | null;
+  scaraAllowFallback?: boolean;
 }
 
 interface CanvasPalette {
@@ -406,6 +410,8 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     hoveredWaypoint,
     draggingWaypoint,
     animPhase = 0,
+    scaraManifest = null,
+    scaraAllowFallback = true,
   } = params;
 
   const pal = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
@@ -1116,6 +1122,82 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     ctx.globalAlpha = 1;
   });
 
+  // 11.5 工作点终点 SCARA 动作组战术标签（原料区/粗加工区/暂存区 + 当前选中段终点）
+  if (scaraManifest && scaraManifest.actions.length > 0) {
+    const workStations = new Set<StationId>(['material', 'roughProcess', 'tempStorage']);
+    const badgeByStation = new Map<
+      string,
+      { pt: WorldPoint; text: string; highlight: boolean }
+    >();
+
+    segments.forEach((seg, segIdx) => {
+      const isSel = segIdx === selectedSegmentIndex;
+      if (!isSel && !workStations.has(seg.toStation)) return;
+      const match = resolveSegmentScaraAction(seg, scaraManifest, scaraAllowFallback);
+      if (!match) return;
+      const endPt = seg.waypoints[seg.waypoints.length - 1] ?? stations[seg.toStation];
+      if (!endPt) return;
+
+      const key = isSel ? `sel-${seg.toStation}` : seg.toStation;
+      const existing = badgeByStation.get(seg.toStation);
+      if (isSel) {
+        badgeByStation.delete(seg.toStation);
+      } else if (existing || badgeByStation.has(`sel-${seg.toStation}`)) {
+        return;
+      }
+
+      const durStr = `${(match.action.estDurationMs / 1000).toFixed(2)}s`;
+      badgeByStation.set(key, {
+        pt: endPt,
+        text: `SCARA ${match.action.name} · ${durStr}`,
+        highlight: isSel,
+      });
+    });
+
+    ctx.save();
+    ctx.font = "700 9.5px 'JetBrains Mono', monospace";
+    ctx.textBaseline = 'middle';
+    badgeByStation.forEach(({ pt, text, highlight }) => {
+      const p = worldToCanvas(pt, w, h);
+      const padX = 6;
+      const boxH = 16;
+      const textW = ctx.measureText(text).width;
+      const boxW = textW + padX * 2;
+
+      let bx = p.px - boxW / 2;
+      let by = p.py - 28;
+      if (by < 6) by = p.py + 14;
+      if (bx < 6) bx = 6;
+      if (bx + boxW > w - 6) bx = w - 6 - boxW;
+
+      ctx.fillStyle =
+        theme === 'dark'
+          ? highlight
+            ? 'rgba(8, 22, 34, 0.92)'
+            : 'rgba(15, 23, 42, 0.78)'
+          : highlight
+            ? 'rgba(255, 255, 255, 0.96)'
+            : 'rgba(248, 250, 252, 0.88)';
+      ctx.strokeStyle = highlight ? '#22d3ee' : 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = highlight ? 1.4 : 1;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, boxW, boxH, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = highlight
+        ? theme === 'dark'
+          ? '#67e8f9'
+          : '#0369a1'
+        : theme === 'dark'
+          ? '#94a3b8'
+          : '#334155';
+      ctx.textAlign = 'center';
+      ctx.fillText(text, bx + boxW / 2, by + boxH / 2 + 0.5);
+    });
+    ctx.restore();
+  }
+
   // 12. 选中段可拖拽稀疏拐点手柄
   const selSeg = segments[selectedSegmentIndex];
   if (selSeg) {
@@ -1266,8 +1348,15 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
 
   // 14. 仿真小车模型（开启摆车位姿工具且车体停在起点附近时暂停绘制仿真车标签，避免压住发车轮廓）
   if (playbackPose && !startPoseToolActive) {
+    const dwellSeg = segments[playbackPose.segmentIndex];
+    const dwellScara =
+      playbackPose.isDwelling && dwellSeg
+        ? resolveSegmentScaraAction(dwellSeg, scaraManifest, scaraAllowFallback)
+        : null;
     const carLabel = playbackPose.isDwelling
-      ? `作业停留 ${playbackPose.dwellRemainingS.toFixed(1)}s`
+      ? dwellScara
+        ? `SCARA ${dwellScara.action.name} (${dwellScara.action.stepCount}点) · ${playbackPose.dwellRemainingS.toFixed(1)}s`
+        : `作业停留 ${playbackPose.dwellRemainingS.toFixed(1)}s`
       : playbackPose.isPivoting
         ? `原地S曲线转身 ${playbackPose.yawDeg.toFixed(0)}°`
         : playbackPose.isMovingRotate

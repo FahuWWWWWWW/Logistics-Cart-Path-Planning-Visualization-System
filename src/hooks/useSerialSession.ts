@@ -26,6 +26,8 @@ import {
 import { telemetryStore } from '../core/telemetryStore';
 import { dist2d } from '../core/coords';
 import { downloadTextFile } from '../core/exporter';
+import { encodeSegmentTaskWord } from '../core/missionPlaybook';
+import { ScaraActionsManifest } from '../core/scaraManifest';
 import {
   MAX_RECORDING_FRAMES,
   parseTelemetryRecordingJson,
@@ -903,6 +905,8 @@ export function useSerialSession(options: UseSerialSessionOptions) {
       startY: number;
       startYawRad: number;
       segments: RouteSegmentConfig[];
+      scaraManifest?: ScaraActionsManifest | null;
+      scaraAllowFallback?: boolean;
     }) => {
       if (!client.isConnected()) {
         onToast?.('请先连接 STM32 串口', 'warning');
@@ -944,6 +948,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
             goalYawDeg: seg.goalYawDeg,
             dwellMs: seg.dwellMs,
             actionCode: actionMap[seg.action] ?? 0,
+            taskWord: encodeSegmentTaskWord(seg, params.scaraManifest, params.scaraAllowFallback ?? true),
           });
           await new Promise((r) => setTimeout(r, 45));
         }

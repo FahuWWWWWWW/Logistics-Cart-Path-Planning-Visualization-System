@@ -111,6 +111,46 @@ export interface DynamicObstacle {
   edgeId?: TopoEdgeId;
 }
 
+export type MissionProfileMode = 'chassis_only' | 'bench_debug' | 'national_auto';
+
+export type StationSurface = 'none' | 'turntable' | 'ground_ring' | 'stack_layer2' | 'qr_board';
+
+export type StationAtomicOp =
+  | 'none'
+  | 'scan_qr'
+  | 'pick_to_tray'
+  | 'place_from_tray'
+  | 'place_and_recover';
+
+export type VisionCalibPolicy = 'off' | 'hybrid_smart' | 'chassis_only';
+
+export type QrGatePolicy = 'wait_and_send' | 'fallback_sample' | 'skip';
+
+export type GrabTimingMode = 'static_first' | 'dynamic_lead';
+
+/** 路线组级全局赛程剧本参数（位于总表顶部，全组共享） */
+export interface MissionGlobalConfig {
+  mode: MissionProfileMode;
+  visionAlignMaxDxMm: number;   // 混合智能档触发底盘微调的位移阈值 (mm, 默认 25)
+  visionAlignMaxYawDeg: number; // 混合智能档触发底盘微调的角度阈值 (°, 默认 3.0)
+  qrWaitTimeoutMs: number;      // 扫码确认等待超时 (ms, 默认 3000)
+  visionWaitTimeoutMs: number;  // 视觉请求 ARM_OFFSET 超时 (ms, 默认 2500)
+  allowEarlyQrCache: boolean;   // 车未到扫码区前扫到合法码直接缓存，到位秒过
+}
+
+/** 单段工作点正交任务剧本（兼容初赛标准 8 段与决赛任意反转工艺链） */
+export interface SegmentTaskProfile {
+  op: StationAtomicOp;          // 原子动作：扫码 / 抓→储物盘 / 储物盘→放 / 放→再抓回 / 仅停靠
+  surface: StationSurface;      // 作业介质：转盘 / 地面圆环 / 二层码垛 / 二维码板 / 无
+  visionCalib: VisionCalibPolicy; // 视觉校准：关闭 / 混合智能 / 强制底盘微调
+  updateChassisOdom: boolean;   // 视觉残差是否同步修正底盘里程计与 IMU 零偏
+  grabTiming: GrabTimingMode;   // 转盘抓取时机：静止优先 / 动态提前量
+  qrGate: QrGatePolicy;         // 扫码区门禁策略
+  colorGroup: 0 | 1 | 2 | 3 | 4; // 引用任务码第 1..4 组作为选色顺序（0=无）
+  slotGroup: 0 | 1 | 2 | 3 | 4;  // 引用任务码第 1..4 组作为 1/2/3 落位顺序（0=固定 1-2-3）
+  scaraActionOverride?: string; // 显式覆盖绑定的 SCARA 动作名（留空则按 PresetAction 自动匹配）
+}
+
 export interface RouteSegmentConfig {
   id: string;
   index: number;
@@ -125,6 +165,7 @@ export interface RouteSegmentConfig {
   dwellMs: number;         // 到达后的作业/停留时长 (ms)
   action: PresetAction;    // 到达动作枚举
   isManualLocked: boolean; // 是否已手工微调锁定（锁定后障碍变更不自动覆盖）
+  taskProfile?: SegmentTaskProfile; // 可选正交工作点剧本（缺省按 action 自动推导，100% 向后兼容）
   topoNodes?: TopoNodeId[];
   rawAstarPath?: WorldPoint[]; // A* 原始未抽稀路径（用于可选图层叠加对比）
 }
@@ -263,6 +304,7 @@ export interface RouteGroup {
   materialYGrid?: number;
   stationOffsets?: StationOffsetsMap;
   startPoseOffset?: StartPoseOffset;
+  missionConfig?: MissionGlobalConfig;
   blockedEdges: TopoEdgeId[];
   obstacles: DynamicObstacle[];
   segments: RouteSegmentConfig[];
@@ -284,6 +326,7 @@ export interface RouteProjectFile {
   materialYGrid?: number;
   stationOffsets?: StationOffsetsMap;
   startPoseOffset?: StartPoseOffset;
+  missionConfig?: MissionGlobalConfig;
   blockedEdges: TopoEdgeId[];
   obstacles: DynamicObstacle[];
   segments: Omit<RouteSegmentConfig, 'rawAstarPath'>[];

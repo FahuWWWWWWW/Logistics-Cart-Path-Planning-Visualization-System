@@ -680,6 +680,7 @@ export class H7SerialClient {
     goalYawDeg: number;
     dwellMs: number;
     actionCode: number;
+    taskWord?: number;
   }): Promise<number> {
     const targetPts = params.waypoints.length > 1 ? params.waypoints.slice(1) : params.waypoints;
     const goalYawRad = Number(degToRad(params.goalYawDeg).toFixed(4));
@@ -700,6 +701,7 @@ export class H7SerialClient {
       goal_yaw: goalYawRad,
       dwell_ms: Math.max(0, Math.round(params.dwellMs)),
       action: params.actionCode,
+      task_word: (params.taskWord ?? 0) >>> 0,
       waypoints: wps,
     });
   }

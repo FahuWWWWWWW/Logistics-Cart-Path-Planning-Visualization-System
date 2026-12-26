@@ -24,6 +24,12 @@ import {
 } from './constants';
 import { degToRad } from './coords';
 import { computeFloydWarshall, TOPO_INF } from './topology';
+import {
+  describeSegmentTaskSummary,
+  encodeSegmentTaskWord,
+  formatTaskWordHex,
+} from './missionPlaybook';
+import { ScaraActionsManifest } from './scaraManifest';
 
 function fmtF(n: number, digits = 3): string {
   return `${n.toFixed(digits)}f`;
@@ -261,6 +267,18 @@ function appendCommonCDefinitions(lines: string[]) {
   lines.push('    PRESET_ACT_RETURN_PARK');
   lines.push('} PresetAction_t;');
   lines.push('');
+  lines.push('/* 32-bit 正交工作点任务编码 task_word 解包宏（初赛自动推导 / 决赛 30s 任意魔改） */');
+  lines.push('#define SEG_TASK_IS_VALID(w)     (((w) & 0x1UL) != 0UL)');
+  lines.push('#define SEG_TASK_OP(w)           (((w) >> 1U)  & 0x7UL) /* 0=NONE 1=SCAN_QR 2=PICK 3=PLACE 4=PLACE_RECOVER */');
+  lines.push('#define SEG_TASK_SURFACE(w)      (((w) >> 4U)  & 0x3UL) /* 0=NONE/QR 1=TURNTABLE 2=GROUND_RING 3=STACK_L2 */');
+  lines.push('#define SEG_TASK_VISION(w)       (((w) >> 6U)  & 0x3UL) /* 0=OFF 1=HYBRID_SMART 2=CHASSIS_ONLY */');
+  lines.push('#define SEG_TASK_UPDATE_ODOM(w)  ((((w) >> 8U) & 0x1UL) != 0UL)');
+  lines.push('#define SEG_TASK_GRAB_DYN(w)     ((((w) >> 9U) & 0x1UL) != 0UL)');
+  lines.push('#define SEG_TASK_QR_STRICT(w)    ((((w) >> 10U) & 0x1UL) != 0UL)');
+  lines.push('#define SEG_TASK_COLOR_GRP(w)    (((w) >> 11U) & 0x7UL) /* 0=无 1..4=任务码组1..4 */');
+  lines.push('#define SEG_TASK_SLOT_GRP(w)     (((w) >> 14U) & 0x7UL) /* 0=固定123 1..4=任务码组1..4 */');
+  lines.push('#define SEG_TASK_SCARA_SLOT(w)   (((w) >> 17U) & 0xFUL) /* 0=自动 1..15=显式动作槽位 */');
+  lines.push('');
   lines.push('typedef struct {');
   lines.push('    const char           *name;');
   lines.push('    const PathWaypoint_t *waypoints;       /**< 目标稀疏航点序列（不含起点，T7_SetPath 自动拼当前里程计） */');
@@ -269,7 +287,8 @@ function appendCommonCDefinitions(lines: string[]) {
   lines.push('    float                 max_vel_mps;     /**< 段内最大巡航线速度 (m/s) */');
   lines.push('    float                 goal_yaw_rad;    /**< 终点精对齐目标朝向 (rad) */');
   lines.push('    uint32_t              dwell_ms;        /**< 到达后建议停留/作业时间 (ms) */');
-  lines.push('    PresetAction_t        action;          /**< 到达后触发的赛程业务动作 */');
+  lines.push('    PresetAction_t        action;          /**< 到达后触发的赛程业务动作（向后兼容旧枚举） */');
+  lines.push('    uint32_t              task_word;       /**< 32-bit 正交工作点任务编码（支持决赛任意变题，0=按 action 默认） */');
   lines.push('} PresetSegment_t;');
   lines.push('');
   lines.push('typedef struct {');
@@ -351,6 +370,8 @@ export function generatePresetRouteHeader(params: {
   blockedEdges: TopoEdgeId[];
   narrowCorridorPenalty: number;
   segments: RouteSegmentConfig[];
+  scaraManifest?: ScaraActionsManifest | null;
+  scaraAllowFallback?: boolean;
 }): string {
   const {
     routeName,
@@ -362,6 +383,8 @@ export function generatePresetRouteHeader(params: {
     blockedEdges,
     narrowCorridorPenalty,
     segments,
+    scaraManifest = null,
+    scaraAllowFallback = true,
   } = params;
   const cleanOffsets = sanitizeStationOffsets(stationOffsets);
   const stations = getStationPositions(qrBoardYGrid, cleanOffsets, materialYGrid);
@@ -440,6 +463,8 @@ export function generatePresetRouteHeader(params: {
   segments.forEach((seg, idx) => {
     const outCount = seg.waypoints.length >= 2 ? seg.waypoints.length - 1 : seg.waypoints.length;
     const goalYawRad = degToRad(seg.goalYawDeg);
+    const taskWord = encodeSegmentTaskWord(seg, scaraManifest, scaraAllowFallback);
+    const taskDesc = describeSegmentTaskSummary(seg, scaraManifest, scaraAllowFallback);
     lines.push('    {');
     lines.push(`        .name            = "${escapeCString(seg.name)}",`);
     lines.push(`        .waypoints       = s_preset_seg${idx}_wps,`);
@@ -449,6 +474,7 @@ export function generatePresetRouteHeader(params: {
     lines.push(`        .goal_yaw_rad    = ${fmtF(goalYawRad, 4)},`);
     lines.push(`        .dwell_ms        = ${Math.round(seg.dwellMs)}U,`);
     lines.push(`        .action          = ${seg.action},`);
+    lines.push(`        .task_word       = ${formatTaskWordHex(taskWord)}, /* ${taskDesc} */`);
     lines.push('    },');
   });
   lines.push('};');
@@ -476,7 +502,10 @@ export function generatePresetRouteHeader(params: {
 export function generatePresetRouteHeaderBundle(params: {
   groups: RouteGroup[];
   defaultGroupId: string;
+  scaraManifest?: ScaraActionsManifest | null;
+  scaraAllowFallback?: boolean;
 }): string {
+  const { scaraManifest = null, scaraAllowFallback = true } = params;
   const validGroups = params.groups.filter((g) => g.segments.length > 0);
   if (validGroups.length === 0) {
     throw new Error('至少需要包含 1 个有效路线组才能导出');
@@ -544,6 +573,8 @@ export function generatePresetRouteHeaderBundle(params: {
     g.segments.forEach((seg, si) => {
       const outCount = seg.waypoints.length >= 2 ? seg.waypoints.length - 1 : seg.waypoints.length;
       const goalYawRad = degToRad(seg.goalYawDeg);
+      const taskWord = encodeSegmentTaskWord(seg, scaraManifest, scaraAllowFallback);
+      const taskDesc = describeSegmentTaskSummary(seg, scaraManifest, scaraAllowFallback);
       lines.push('    {');
       lines.push(`        .name            = "${escapeCString(seg.name)}",`);
       lines.push(`        .waypoints       = s_grp${gi}_seg${si}_wps,`);
@@ -553,6 +584,7 @@ export function generatePresetRouteHeaderBundle(params: {
       lines.push(`        .goal_yaw_rad    = ${fmtF(goalYawRad, 4)},`);
       lines.push(`        .dwell_ms        = ${Math.round(seg.dwellMs)}U,`);
       lines.push(`        .action          = ${seg.action},`);
+      lines.push(`        .task_word       = ${formatTaskWordHex(taskWord)}, /* ${taskDesc} */`);
       lines.push('    },');
     });
     lines.push('};');

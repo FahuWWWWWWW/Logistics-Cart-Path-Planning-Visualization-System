@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { AlertTriangle, Bot, ChevronDown, ChevronRight, Zap } from 'lucide-react';
 import {
   BuiltSegmentTrajectory,
   PresetAction,
@@ -9,6 +10,17 @@ import {
 import { PRESET_ACTION_LABELS, SPEED_PRESETS } from '../../core/constants';
 import { radToDeg } from '../../core/coords';
 import { computeEffectiveKinematics } from '../../core/trajectory';
+import {
+  formatGripperShort,
+  isSegmentDwellTooShort,
+} from '../../core/scaraManifest';
+import {
+  describeSegmentTaskSummary,
+  encodeSegmentTaskWord,
+  formatTaskWordHex,
+  resolveSegmentScaraAction,
+} from '../../core/missionPlaybook';
+import { usePlannerContext } from '../../contexts/PlannerContext';
 
 interface SegmentEditorProps {
   segment: RouteSegmentConfig;
@@ -50,6 +62,14 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
   onSendSegment,
 }) => {
   const effKin = computeEffectiveKinematics(segment.maxVelMps);
+  const { scaraManifest, scaraAllowFallback } = usePlannerContext();
+  const [showScaraSteps, setShowScaraSteps] = useState(true);
+  const scaraMatch = resolveSegmentScaraAction(segment, scaraManifest, scaraAllowFallback);
+  const scaraDwellShort = scaraMatch ? isSegmentDwellTooShort(segment.dwellMs, scaraMatch.action) : false;
+  const taskSummary = describeSegmentTaskSummary(segment, scaraManifest, scaraAllowFallback);
+  const taskWordHex = formatTaskWordHex(
+    encodeSegmentTaskWord(segment, scaraManifest, scaraAllowFallback)
+  );
   return (
     <div className="wb-card p-3 space-y-3">
       {/* 标题与快捷操作 */}
@@ -226,6 +246,7 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
             value={segment.dwellMs}
             onChange={(e) => onUpdateParam({ dwellMs: Math.max(0, Number(e.target.value) || 0) })}
             className="wb-input font-mono-num"
+            style={scaraDwellShort ? { borderColor: 'var(--warning)' } : undefined}
           />
         </div>
         <div className="col-span-2">
@@ -243,6 +264,118 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
           </select>
         </div>
       </div>
+
+      {/* 本段工作点剧本摘要 + task_word 预览 */}
+      <div
+        className="px-2 py-1 rounded-md border flex flex-wrap items-center justify-between gap-1 text-[10px]"
+        style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+      >
+        <span className="truncate" title={taskSummary}>
+          工作剧本: <strong style={{ color: 'var(--text-primary)' }}>{taskSummary}</strong>
+        </span>
+        <span className="font-mono-num text-[9.5px] shrink-0" style={{ color: 'var(--text-muted)' }}>
+          {taskWordHex}
+        </span>
+      </div>
+
+      {/* 本段绑定的 SCARA 动作组详情与航点步骤预览 */}
+      {scaraMatch && (
+        <div
+          className="px-2.5 py-2 rounded-lg border space-y-1.5 text-[10.5px]"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: scaraDwellShort ? 'var(--warning)' : 'var(--border-subtle)',
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowScaraSteps((v) => !v)}
+              className="inline-flex items-center gap-1 font-mono-num font-semibold"
+              style={{ color: 'var(--cyan)' }}
+            >
+              {showScaraSteps ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+              <Bot className="w-3.5 h-3.5" />
+              <span>
+                SCARA: {scaraMatch.action.name} · {scaraMatch.action.stepCount}点 ·{' '}
+                {(scaraMatch.action.estDurationMs / 1000).toFixed(2)}s
+              </span>
+              {scaraMatch.matchKind === 'fallback' && (
+                <span
+                  className="px-1 py-px rounded text-[9px] font-sans"
+                  style={{ backgroundColor: 'var(--cyan-soft)', color: 'var(--cyan)' }}
+                  title={`当前段未单独导出动作，同类型复用自 ${scaraMatch.matchedFrom}`}
+                >
+                  同型复用
+                </span>
+              )}
+            </button>
+
+            {segment.dwellMs !== scaraMatch.action.recommendedDwellMs && (
+              <button
+                type="button"
+                onClick={() => onUpdateParam({ dwellMs: scaraMatch.action.recommendedDwellMs })}
+                className="wb-btn wb-btn-cyan text-[9.5px] !py-0.5 !px-1.5 font-mono-num"
+              >
+                <Zap className="w-2.5 h-2.5" />
+                <span>填建议 {scaraMatch.action.recommendedDwellMs}ms</span>
+              </button>
+            )}
+          </div>
+
+          {scaraDwellShort && (
+            <div
+              className="flex items-center gap-1 px-2 py-1 rounded text-[10px] font-medium"
+              style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
+            >
+              <AlertTriangle className="w-3 h-3 shrink-0" />
+              <span>
+                dwell 偏短（当前 {segment.dwellMs}ms），动作预计 {scaraMatch.action.estDurationMs}ms，建议 ≥{' '}
+                {scaraMatch.action.recommendedDwellMs}ms
+              </span>
+            </div>
+          )}
+
+          {showScaraSteps && (
+            <div className="space-y-1 pt-0.5 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="flex items-center justify-between text-[9.5px] font-mono-num" style={{ color: 'var(--text-muted)' }}>
+                <span>
+                  {scaraMatch.action.branch} · Vmax {scaraMatch.action.vmaxMmps}mm/s · Amax{' '}
+                  {scaraMatch.action.amaxMmps2}
+                </span>
+                <span>槽位 #{scaraMatch.action.presetSlot}</span>
+              </div>
+              <div className="flex flex-wrap gap-1 font-mono-num text-[9.5px]">
+                {scaraMatch.action.waypoints.map((wp, wi) => {
+                  const op = formatGripperShort(wp.gripper);
+                  return (
+                    <span
+                      key={`${wp.step}-${wi}`}
+                      className="px-1.5 py-0.5 rounded border"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      #{wp.step} ({Math.round(wp.x_mm)},{Math.round(wp.y_mm)})
+                      {op && (
+                        <strong
+                          className="ml-0.5"
+                          style={{ color: op === '抓' ? 'var(--accent-text)' : 'var(--success)' }}
+                        >
+                          {op}
+                        </strong>
+                      )}
+                      {wp.dwell_s > 0 && <span style={{ color: 'var(--text-muted)' }}> {wp.dwell_s.toFixed(2)}s</span>}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 稀疏拐点坐标表 */}
       <div className="space-y-1.5">

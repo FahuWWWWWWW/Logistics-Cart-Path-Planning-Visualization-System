@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Activity,
+  ClipboardList,
   Cpu,
   Download,
   FileCode2,
@@ -57,6 +58,7 @@ interface TopBarProps {
   onOpenVideo: () => void;
   onOpenProtocol: () => void;
   onOpenPreflight: () => void;
+  onOpenPlaybook?: () => void;
   isRouteDirty?: boolean;
   onExportHeader: () => void;
   onExportJson: () => void;
@@ -96,6 +98,7 @@ const TopBar: React.FC<TopBarProps> = ({
   onOpenVideo,
   onOpenProtocol,
   onOpenPreflight,
+  onOpenPlaybook,
   isRouteDirty = false,
   onExportHeader,
   onExportJson,
@@ -469,6 +472,16 @@ const TopBar: React.FC<TopBarProps> = ({
               />
             )}
           </button>
+          {onOpenPlaybook && (
+            <button
+              onClick={onOpenPlaybook}
+              className="p-1.5 rounded-full transition-colors hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--cyan)' }}
+              title="赛程工作点剧本总表（初赛预设 / 决赛任意变题 / task_word / SCARA 联动）"
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+            </button>
+          )}
 
           {!foldSecondaryTools ? (
             <>
