@@ -48,6 +48,13 @@ export class SerialBridge {
     this.rxListeners = new Set();
     this.openListeners = new Set();
 
+    // 单线共享串口给外部脚本（如 Python 视觉）的增量 RX 环形缓冲与最新遥测快照
+    this.rxSeq = 0;
+    this.rxHistory = [];
+    this.maxRxHistory = 64;
+    this.lastTelemetry = null;
+    this.httpTxSeq = 90000;
+
     // 物理断线 2 秒无感自动重连状态机
     this.autoReconnectEnabled = false;
     this.reconnecting = false;
@@ -149,16 +156,41 @@ export class SerialBridge {
 
   async listPorts() {
     await this.init();
+    const appendLinuxAliases = (list) => {
+      if (process.platform !== 'linux') return list;
+      const aliases = [
+        { path: '/dev/gc_mcu', label: 'GC-2027 固定别名 (STM32H7)' },
+        { path: '/dev/gc_qr', label: 'GC-2027 固定别名 (二维码模块)' },
+      ];
+      const existing = new Set(list.map((p) => p.path));
+      const extras = [];
+      for (const a of aliases) {
+        if (!existing.has(a.path) && fs.existsSync(a.path)) {
+          extras.push({
+            path: a.path,
+            manufacturer: a.label,
+            friendlyName: a.path,
+            vendorId: '',
+            productId: '',
+            serialNumber: '',
+          });
+        }
+      }
+      return [...extras, ...list];
+    };
+
     if (this.driver === 'serialport' && serialportPkg) {
       const list = await serialportPkg.SerialPort.list();
-      return list.map((p) => ({
-        path: p.path,
-        manufacturer: p.manufacturer || '',
-        friendlyName: p.friendlyName || p.pnpId || '',
-        vendorId: p.vendorId || '',
-        productId: p.productId || '',
-        serialNumber: p.serialNumber || '',
-      }));
+      return appendLinuxAliases(
+        list.map((p) => ({
+          path: p.path,
+          manufacturer: p.manufacturer || '',
+          friendlyName: p.friendlyName || p.pnpId || '',
+          vendorId: p.vendorId || '',
+          productId: p.productId || '',
+          serialNumber: p.serialNumber || '',
+        }))
+      );
     }
 
     if (process.platform === 'linux') {
@@ -185,7 +217,7 @@ export class SerialBridge {
         const score = (p) => (p.path.includes('ttyACM') ? 0 : p.path.includes('ttyUSB') ? 1 : 2);
         return score(a) - score(b) || a.path.localeCompare(b.path);
       });
-      return candidates;
+      return appendLinuxAliases(candidates);
     }
 
     return [];
@@ -382,7 +414,25 @@ export class SerialBridge {
       const line = this.rxBuffer.slice(0, idx).replace(/\r$/, '').trim();
       this.rxBuffer = this.rxBuffer.slice(idx + 1);
       if (line.length > 0) {
-        this.broadcast({ kind: 'rx', line, ts: Date.now() });
+        const now = Date.now();
+        let parsedFrame = null;
+        if (line.startsWith('{')) {
+          try {
+            parsedFrame = JSON.parse(line);
+            if (parsedFrame && parsedFrame.type === 'TELEMETRY') {
+              this.lastTelemetry = { ts: now, data: parsedFrame.data ?? parsedFrame };
+            }
+          } catch {
+            parsedFrame = null;
+          }
+        }
+        this.rxSeq += 1;
+        this.rxHistory.push({ id: this.rxSeq, ts: now, line, frame: parsedFrame });
+        if (this.rxHistory.length > this.maxRxHistory) {
+          this.rxHistory.splice(0, this.rxHistory.length - this.maxRxHistory);
+        }
+
+        this.broadcast({ kind: 'rx', line, ts: now });
         for (const cb of this.rxListeners) {
           try {
             cb(line);
@@ -396,6 +446,32 @@ export class SerialBridge {
     if (this.rxBuffer.length > 16384) {
       this.rxBuffer = '';
     }
+  }
+
+  getRxSince(sinceId = 0) {
+    const cursor = Number.isFinite(Number(sinceId)) ? Number(sinceId) : 0;
+    const frames = cursor > 0 ? this.rxHistory.filter((item) => item.id > cursor) : this.rxHistory.slice(-20);
+    return {
+      latestId: this.rxSeq,
+      open: this.isOpen,
+      port: this.currentPortPath,
+      telemetry: this.lastTelemetry,
+      frames,
+    };
+  }
+
+  async sendJsonFrame(type, data = {}, priority = false) {
+    this.httpTxSeq += 1;
+    const frame = {
+      ver: '1.0',
+      type: String(type),
+      seq: this.httpTxSeq,
+      ts: Date.now(),
+      data: data && typeof data === 'object' ? data : {},
+    };
+    const line = JSON.stringify(frame);
+    await this.enqueueTx(line, Boolean(priority));
+    return frame;
   }
 
   enqueueTx(line, priority = false, senderWs = null) {

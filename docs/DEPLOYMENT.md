@@ -53,7 +53,32 @@ npm run dev:full
 
 > 适用环境：Raspberry Pi 4B / 5（Raspberry Pi OS Bookworm / Ubuntu 22.04+，ARM64 或 x86_64 Linux 通用）。
 
-### 第 1 步：准备基础环境与串口权限
+### 推荐方式：一条命令全自动装机（推荐新刷系统的树莓派）
+
+```bash
+git clone https://github.com/FahuWWWWWWW/Logistics-Cart-Path-Planning-Visualization-System.git ~/gc2027-workbench
+cd ~/gc2027-workbench
+chmod +x scripts/*.sh
+
+# 一键完成：Node 20 安装 + dialout/video 权限 + 防 OOM 编译 + 双串口 udev 绑定 + systemd 常驻 + 7寸屏全屏 Kiosk + 健康体检
+# 若 H7 走 USB-CDC 直连请将 --mcu-baud 921600 改为 --mcu-baud 115200
+./scripts/rpi-bootstrap.sh --kiosk --mcu-baud 921600 --qr-baud 9600
+```
+
+> 装完以后日常运维只需 3 条命令：
+> - **一键拉最新代码并重启**：`./scripts/deploy-rpi.sh update`
+> - **一键体检（服务 / H7 串口 / QR 串口 / 视觉 `:8080` / 局域网 IP）**：`./scripts/deploy-rpi.sh doctor`
+> - **实时查看后端日志**：`./scripts/deploy-rpi.sh logs`
+
+### 接入自研 Python OpenCV 视觉串流 & 单线共享 H7 串口
+
+仓库已内置零 Web 框架依赖的单文件 SDK（[integrations/vision/gc_vision_streamer.py](../integrations/vision/gc_vision_streamer.py)）与演示脚本，支持任意自研 OpenCV 视觉程序 3 行推流到 7 寸屏与远程 PC，并通过本机 `:8899` 串口桥与上位机无冲突共用同一根 STM32H7 串口线。
+
+- 详细接入教程、代码示例与 HTTP 协议规范请见：**[视觉程序串流与单线共享串口指南 (docs/VISION_STREAMING.md)](VISION_STREAMING.md)**。
+
+### 手动分步部署参考（需要自定义单步时使用）
+
+#### 第 1 步：准备基础环境与串口权限
 ```bash
 # 1. 安装 Node.js 20 LTS（如尚未安装）
 curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
@@ -110,7 +135,9 @@ cd ~/gc2027-workbench
 | Windows 点「连接扫码模块」报 `Unexpected token '<'` | 后台残留了旧版 `node server/index.mjs` 占用 `8899` 端口。执行 `netstat -ano \| findstr :8899` 找到旧 PID 并 `taskkill /PID <pid> /F` 后重开桌面端即可。 |
 | 树莓派提示 `Permission denied` 打不开串口 | 确认已执行 `sudo usermod -a -G dialout $USER` 并**重启树莓派**，或检查 `ls -l /dev/gc_mcu` 权限。 |
 | 树莓派重启后 `/dev/gc_mcu` 未出现 | 确认插在运行 `setup-rpi-udev.sh` 时的同一个物理 USB 口；也可重跑 `./scripts/setup-rpi-udev.sh` 刷新规则。 |
-| 树莓派视觉画面显示 `视觉流等待连接` | 启动树莓派上的 `Vision/` 视觉 HTTP 服务（默认端口 `:8080`），画面会自动重连并刷新 FPS / FSM / SCARA 物理偏差。 |
-| 查看树莓派后端实时运行日志 | `journalctl --user -u gc-path-workbench -f` |
-| 重启树莓派后端服务 | `systemctl --user restart gc-path-workbench` |
+| 树莓派视觉画面显示 `视觉流等待连接` | 启动树莓派上的视觉串流服务（默认端口 `:8080`，可用 `python3 integrations/vision/demo_opencv_streamer.py --mock` 10 秒验通），详见 [docs/VISION_STREAMING.md](VISION_STREAMING.md)。 |
+| 视觉 Python 与上位机同时连 H7 报串口冲突/残包 | 切勿双进程同时 `open("/dev/gc_mcu")`；让 Node 串口桥独占物理口，视觉脚本改用 `gc_vision_streamer.py` 内置的 `H7BridgeClient` 走 `:8899` 共享收发。 |
+| 查看树莓派后端实时运行日志 | `./scripts/deploy-rpi.sh logs`（或 `journalctl --user -u gc-path-workbench -f`） |
+| 一键体检全部链路状态 | `./scripts/deploy-rpi.sh doctor` |
+| 一键更新代码并重启服务 | `./scripts/deploy-rpi.sh update` |
 | 临时手动推送测试任务码（无扫码枪联调） | `curl -X POST http://127.0.0.1:8899/api/qr/push -H "Content-Type: application/json" -d '{"code":"134+341+256+652"}'` |

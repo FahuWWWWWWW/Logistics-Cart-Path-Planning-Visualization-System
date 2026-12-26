@@ -203,6 +203,39 @@ export async function startWorkbenchServer(options = {}) {
       return;
     }
 
+    // 供树莓派视觉 Python 等同机脚本零冲突共享同一根 H7 串口线（无需直接 open /dev/ttyACM0）
+    if (pathname === '/api/serial/send' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        if (typeof body.line === 'string' && body.line.trim()) {
+          await bridge.enqueueTx(body.line.trim(), Boolean(body.priority));
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, sent: 'raw' }));
+          return;
+        }
+        if (typeof body.type === 'string' && body.type.trim()) {
+          const frame = await bridge.sendJsonFrame(body.type.trim(), body.data ?? {}, Boolean(body.priority));
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, frame }));
+          return;
+        }
+        throw new Error('请提供 type (与可选 data) 或原始 JSON line');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const status = msg.includes('串口未打开') ? 503 : 400;
+        res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: msg }));
+      }
+      return;
+    }
+
+    if (pathname === '/api/serial/rx' && req.method === 'GET') {
+      const since = Number(reqUrl.searchParams.get('since') || '0');
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: true, ...bridge.getRxSince(since) }));
+      return;
+    }
+
     if (pathname === '/api/serial/stop-reconnect' && req.method === 'POST') {
       bridge.stopReconnect('客户端手动停止 H7 自动重连');
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
