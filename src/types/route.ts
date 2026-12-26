@@ -38,6 +38,14 @@ export interface StationOffsetMm {
 
 export type StationOffsetsMap = Partial<Record<TunableStationId, StationOffsetMm>>;
 
+/** 发车实际车体相对启停框理论中心的位姿偏置（直接同步至 start_x / start_y / start_yaw） */
+export interface StartPoseOffset {
+  dxMm: number;             // 相对启停框理论中心 X 偏移 (-100 ~ +100 mm, 1mm 步进)
+  dyMm: number;             // 相对启停框理论中心 Y 偏移 (-100 ~ +100 mm, 1mm 步进)
+  dYawDeg: number;          // 相对 180° 初始朝向偏移 (-30° ~ +30°, 0.5° 步进)
+  syncReturnPark?: boolean; // 末段「返航入库」终点是否同步跟随此偏置（默认 false：停回理论框正中）
+}
+
 export type TopoNodeId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I';
 
 export type TopoEdgeId =
@@ -183,7 +191,7 @@ export interface SegmentCollisionReport {
   collisionSamples: CollisionSampleInfo[];
 }
 
-export type CanvasToolMode = 'select' | 'obstacle' | 'erase' | 'topoToggle' | 'target';
+export type CanvasToolMode = 'select' | 'obstacle' | 'erase' | 'topoToggle' | 'target' | 'startPose';
 
 export interface CanvasLayerVisibility {
   showTopology: boolean;
@@ -254,6 +262,7 @@ export interface RouteGroup {
   qrBoardYGrid: number;
   materialYGrid?: number;
   stationOffsets?: StationOffsetsMap;
+  startPoseOffset?: StartPoseOffset;
   blockedEdges: TopoEdgeId[];
   obstacles: DynamicObstacle[];
   segments: RouteSegmentConfig[];
@@ -274,6 +283,7 @@ export interface RouteProjectFile {
   qrBoardYGrid: number;
   materialYGrid?: number;
   stationOffsets?: StationOffsetsMap;
+  startPoseOffset?: StartPoseOffset;
   blockedEdges: TopoEdgeId[];
   obstacles: DynamicObstacle[];
   segments: Omit<RouteSegmentConfig, 'rawAstarPath'>[];

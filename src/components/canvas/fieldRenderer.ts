@@ -14,10 +14,12 @@ import {
   CAR_HALF_M,
   CAR_SIZE_M,
   CELL_SIZE_M,
+  EffectiveStartPose,
   FIELD_SIZE_M,
   getStartYawDeg,
   GRID_COLS,
   GRID_ROWS,
+  PARKING_BOXES,
   STATION_META,
   TOPO_EDGES,
   TOPO_NODES,
@@ -28,6 +30,31 @@ import { isSafeRotationPoint, velocityToColor } from '../../core/trajectory';
 import { cteToHeatmapColor, RecordedCarPose, TelemetryAnalysisReport } from '../../core/telemetryAnalysis';
 import { PlaybackPose } from '../../hooks/usePlayback';
 
+export type StartPoseInteractionState = 'none' | 'hover-body' | 'hover-rot' | 'drag-body' | 'drag-rot';
+
+export interface StartPoseRotHandle {
+  point: WorldPoint;
+  isRear: boolean;
+}
+
+/** 发车车体旋转手柄的世界坐标（优先车头正前方 235mm；若紧贴场地外墙如 P2 朝左 180°，自动切换至车尾内侧避免探出画布） */
+export function getStartPoseRotHandle(pose: EffectiveStartPose): StartPoseRotHandle {
+  const distM = CAR_HALF_M + 0.085;
+  const margin = 0.08;
+  const fx = pose.x + Math.cos(pose.yawRad) * distM;
+  const fy = pose.y + Math.sin(pose.yawRad) * distM;
+  if (fx >= margin && fx <= FIELD_SIZE_M - margin && fy >= margin && fy <= FIELD_SIZE_M - margin) {
+    return { point: { x: fx, y: fy }, isRear: false };
+  }
+  return {
+    point: {
+      x: pose.x - Math.cos(pose.yawRad) * distM,
+      y: pose.y - Math.sin(pose.yawRad) * distM,
+    },
+    isRear: true,
+  };
+}
+
 export interface FieldRenderParams {
   ctx: CanvasRenderingContext2D;
   width: number;
@@ -35,6 +62,9 @@ export interface FieldRenderParams {
   dpr: number;
   theme: 'light' | 'dark';
   startParking: ParkingId;
+  effectiveStartPose?: EffectiveStartPose;
+  startPoseToolActive?: boolean;
+  startPoseInteraction?: StartPoseInteractionState;
   qrBoardYGrid: number;
   stations: Record<StationId, WorldPoint>;
   obstacles: DynamicObstacle[];
@@ -354,6 +384,9 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     dpr,
     theme,
     startParking,
+    effectiveStartPose,
+    startPoseToolActive = false,
+    startPoseInteraction = 'none',
     qrBoardYGrid,
     stations,
     obstacles,
@@ -1231,8 +1264,8 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     });
   }
 
-  // 14. 仿真小车模型
-  if (playbackPose) {
+  // 14. 仿真小车模型（开启摆车位姿工具且车体停在起点附近时暂停绘制仿真车标签，避免压住发车轮廓）
+  if (playbackPose && !startPoseToolActive) {
     const carLabel = playbackPose.isDwelling
       ? `作业停留 ${playbackPose.dwellRemainingS.toFixed(1)}s`
       : playbackPose.isPivoting
@@ -1245,6 +1278,122 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
       wheelRpm: playbackPose.wheelRpm,
       label: carLabel,
     });
+  }
+
+  // 14.5 发车实际车体相对地图位姿辅助层（仅在开启摆车工具或存在非零偏置时渲染）
+  if (effectiveStartPose && (startPoseToolActive || effectiveStartPose.isOffsetActive)) {
+    const box = PARKING_BOXES[startParking];
+    const pBase = worldToCanvas(box.center, w, h);
+    const pActual = worldToCanvas({ x: effectiveStartPose.x, y: effectiveStartPose.y }, w, h);
+    const pxPerM = w / FIELD_SIZE_M;
+    const carPx = CAR_SIZE_M * pxPerM;
+    const halfPx = carPx * 0.5;
+    const exceed = effectiveStartPose.boxExceed.maxMm;
+    const accentColor =
+      exceed > 0
+        ? '#f43f5e'
+        : startPoseToolActive
+          ? '#ffd01f'
+          : '#22d3ee';
+
+    ctx.save();
+    // 理论蓝框中心十字准星
+    ctx.strokeStyle = pal.parkingActiveStroke;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(pBase.px - 6, pBase.py);
+    ctx.lineTo(pBase.px + 6, pBase.py);
+    ctx.moveTo(pBase.px, pBase.py - 6);
+    ctx.lineTo(pBase.px, pBase.py + 6);
+    ctx.stroke();
+
+    // 理论中心 -> 实际发车中心的偏移向量虚线
+    if (effectiveStartPose.dxMm !== 0 || effectiveStartPose.dyMm !== 0) {
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([3, 2]);
+      ctx.beginPath();
+      ctx.moveTo(pBase.px, pBase.py);
+      ctx.lineTo(pActual.px, pActual.py);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 旋转后的实际 300×300mm 起跑车体幽灵外框 + 车头指向箭头
+    ctx.save();
+    ctx.translate(pActual.px, pActual.py);
+    ctx.rotate(-effectiveStartPose.yawRad);
+
+    const bodyActive = startPoseInteraction === 'hover-body' || startPoseInteraction === 'drag-body';
+    ctx.fillStyle =
+      exceed > 0
+        ? 'rgba(244, 63, 94, 0.14)'
+        : startPoseToolActive
+          ? bodyActive
+            ? 'rgba(255, 208, 31, 0.24)'
+            : 'rgba(255, 208, 31, 0.15)'
+          : 'rgba(34, 211, 238, 0.10)';
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = startPoseToolActive ? (bodyActive ? 2.4 : 1.9) : 1.4;
+    ctx.setLineDash(startPoseToolActive ? [] : [5, 3]);
+    ctx.beginPath();
+    ctx.roundRect(-halfPx, -halfPx, carPx, carPx, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 中心拖动靶点
+    ctx.fillStyle = accentColor;
+    ctx.beginPath();
+    ctx.arc(0, 0, startPoseToolActive ? 4 : 2.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 车头指向箭头 (+X 车体前向)
+    ctx.strokeStyle = accentColor;
+    ctx.fillStyle = accentColor;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(halfPx * 0.78, 0);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(halfPx * 0.88, 0);
+    ctx.lineTo(halfPx * 0.58, -4.5);
+    ctx.lineTo(halfPx * 0.58, 4.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // 开启摆车工具时绘制外部旋转手柄（贴墙时自动置于车尾内侧，确保 100% 在画布内可抓取）
+    if (startPoseToolActive) {
+      const rotHandle = getStartPoseRotHandle(effectiveStartPose);
+      const pRot = worldToCanvas(rotHandle.point, w, h);
+      const rotActive = startPoseInteraction === 'hover-rot' || startPoseInteraction === 'drag-rot';
+
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([3, 2]);
+      ctx.beginPath();
+      ctx.moveTo(pActual.px, pActual.py);
+      ctx.lineTo(pRot.px, pRot.py);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.beginPath();
+      ctx.arc(pRot.px, pRot.py, rotActive ? 8 : 6.5, 0, Math.PI * 2);
+      ctx.fillStyle = rotActive ? '#ffd01f' : theme === 'dark' ? '#0b0e14' : '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = accentColor;
+      ctx.stroke();
+
+      // 旋转小中心点
+      ctx.beginPath();
+      ctx.arc(pRot.px, pRot.py, 2.2, 0, Math.PI * 2);
+      ctx.fillStyle = rotActive ? '#0b0e14' : accentColor;
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   // 15. 物理坐标标尺（左下角原点 0,0 -> +X 向右, +Y 向上）

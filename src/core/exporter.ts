@@ -6,6 +6,7 @@ import {
   RouteGroupsProjectFile,
   RouteProjectFile,
   RouteSegmentConfig,
+  StartPoseOffset,
   StationOffsetsMap,
   TopoEdgeId,
 } from '../types';
@@ -13,9 +14,10 @@ import {
   CAR_SIZE_M,
   CELL_SIZE_M,
   FIELD_SIZE_M,
+  getEffectiveStartPose,
   getEffectiveTopoNodes,
-  getStartYawDeg,
   getStationPositions,
+  sanitizeStartPoseOffset,
   sanitizeStationOffsets,
   TOPO_EDGES,
   TUNABLE_STATIONS,
@@ -52,11 +54,13 @@ export function buildProjectJson(params: {
   qrBoardYGrid: number;
   materialYGrid?: number;
   stationOffsets?: StationOffsetsMap;
+  startPoseOffset?: StartPoseOffset;
   blockedEdges: TopoEdgeId[];
   obstacles: DynamicObstacle[];
   segments: RouteSegmentConfig[];
 }): RouteProjectFile {
   const cleanOffsets = sanitizeStationOffsets(params.stationOffsets);
+  const cleanStartPoseOffset = sanitizeStartPoseOffset(params.startPoseOffset);
   const materialYGrid =
     typeof params.materialYGrid === 'number'
       ? Math.max(22, Math.min(26, Math.round(params.materialYGrid)))
@@ -76,6 +80,7 @@ export function buildProjectJson(params: {
     qrBoardYGrid: params.qrBoardYGrid,
     materialYGrid,
     ...(Object.keys(cleanOffsets).length > 0 ? { stationOffsets: cleanOffsets } : {}),
+    ...(cleanStartPoseOffset ? { startPoseOffset: cleanStartPoseOffset } : {}),
     blockedEdges: [...params.blockedEdges],
     obstacles: params.obstacles.map((o) => ({ ...o })),
     segments: cleanSegmentsForJson(params.segments),
@@ -101,6 +106,7 @@ export function buildRouteGroupsJson(params: {
     activeGroupId: params.activeGroupId,
     groups: params.groups.map((g) => {
       const cleanOffsets = sanitizeStationOffsets(g.stationOffsets);
+      const cleanStartPoseOffset = sanitizeStartPoseOffset(g.startPoseOffset);
       return {
         id: g.id,
         name: g.name,
@@ -110,6 +116,7 @@ export function buildRouteGroupsJson(params: {
         qrBoardYGrid: g.qrBoardYGrid,
         materialYGrid: g.materialYGrid ?? 24,
         ...(Object.keys(cleanOffsets).length > 0 ? { stationOffsets: cleanOffsets } : {}),
+        ...(cleanStartPoseOffset ? { startPoseOffset: cleanStartPoseOffset } : {}),
         blockedEdges: [...g.blockedEdges],
         obstacles: g.obstacles.map((o) => ({ ...o })),
         segments: cleanSegmentsForJson(g.segments),
@@ -136,6 +143,7 @@ function normalizeImportedGroup(raw: any, fallbackIndex: number): RouteGroup {
       ? Math.max(22, Math.min(26, Math.round(raw.materialYGrid)))
       : 24;
   const stationOffsets = sanitizeStationOffsets(raw.stationOffsets);
+  const startPoseOffset = sanitizeStartPoseOffset(raw.startPoseOffset);
   const id =
     typeof raw.id === 'string' && raw.id.trim().length > 0
       ? raw.id.trim()
@@ -155,6 +163,7 @@ function normalizeImportedGroup(raw: any, fallbackIndex: number): RouteGroup {
     qrBoardYGrid,
     materialYGrid,
     ...(Object.keys(stationOffsets).length > 0 ? { stationOffsets } : {}),
+    ...(startPoseOffset ? { startPoseOffset } : {}),
     blockedEdges: Array.isArray(raw.blockedEdges) ? raw.blockedEdges : [],
     obstacles: Array.isArray(raw.obstacles) ? raw.obstacles : [],
     segments: (raw.segments as RouteSegmentConfig[]).map((s, idx) => ({
@@ -184,6 +193,7 @@ export function parseProjectJson(rawText: string): RouteProjectFile {
       ? Math.max(22, Math.min(26, Math.round(obj.materialYGrid)))
       : 24;
   const stationOffsets = sanitizeStationOffsets(obj.stationOffsets);
+  const startPoseOffset = sanitizeStartPoseOffset(obj.startPoseOffset);
 
   return {
     schemaVersion: '2.0.0',
@@ -201,6 +211,7 @@ export function parseProjectJson(rawText: string): RouteProjectFile {
     qrBoardYGrid,
     materialYGrid,
     ...(Object.keys(stationOffsets).length > 0 ? { stationOffsets } : {}),
+    ...(startPoseOffset ? { startPoseOffset } : {}),
     blockedEdges: Array.isArray(obj.blockedEdges) ? obj.blockedEdges : [],
     obstacles: Array.isArray(obj.obstacles) ? obj.obstacles : [],
     segments: obj.segments,
@@ -336,6 +347,7 @@ export function generatePresetRouteHeader(params: {
   qrBoardYGrid: number;
   materialYGrid?: number;
   stationOffsets?: StationOffsetsMap;
+  startPoseOffset?: StartPoseOffset;
   blockedEdges: TopoEdgeId[];
   narrowCorridorPenalty: number;
   segments: RouteSegmentConfig[];
@@ -346,6 +358,7 @@ export function generatePresetRouteHeader(params: {
     qrBoardYGrid,
     materialYGrid = 24,
     stationOffsets,
+    startPoseOffset,
     blockedEdges,
     narrowCorridorPenalty,
     segments,
@@ -353,9 +366,10 @@ export function generatePresetRouteHeader(params: {
   const cleanOffsets = sanitizeStationOffsets(stationOffsets);
   const stations = getStationPositions(qrBoardYGrid, cleanOffsets, materialYGrid);
   const effectiveNodes = getEffectiveTopoNodes(stations);
-  const startPos = stations[startParking];
-  const startYawDeg = getStartYawDeg(startParking);
-  const startYawRad = degToRad(startYawDeg);
+  const startPose = getEffectiveStartPose(startParking, startPoseOffset);
+  const startPos = { x: startPose.x, y: startPose.y };
+  const startYawDeg = startPose.yawDeg;
+  const startYawRad = startPose.yawRad;
   const parkingNum = startParking === 'parking1' ? 1 : 2;
   const nowStr = new Date().toISOString();
 
@@ -379,7 +393,7 @@ export function generatePresetRouteHeader(params: {
   if (routeName) {
     lines.push(` *          - 路线组名称: ${routeName} (${segments.length} 段)`);
   }
-  lines.push(` *          - 启停区 ${parkingNum} 初始位姿: (${startPos.x.toFixed(3)}m, ${startPos.y.toFixed(3)}m, ${startYawDeg}deg)`);
+  lines.push(` *          - 启停区 ${parkingNum} 初始位姿: (${startPos.x.toFixed(3)}m, ${startPos.y.toFixed(3)}m, ${startYawDeg}deg)${startPose.isOffsetActive ? ` [偏置 ΔX=${startPose.dxMm >= 0 ? '+' : ''}${startPose.dxMm}mm, ΔY=${startPose.dyMm >= 0 ? '+' : ''}${startPose.dyMm}mm, ΔYaw=${startPose.dYawDeg >= 0 ? '+' : ''}${startPose.dYawDeg}°${startPose.syncReturnPark ? ', 返航同步' : ''}]` : ''}`);
   lines.push(` *          - 底墙二维码板位置: X_grid=${qrBoardYGrid} -> world_x=${stations.qrcode.x.toFixed(3)}m`);
   lines.push(` *          - 右墙原料圆盘位置: Y_grid=${materialYGrid} -> world_y=${stations.material.y.toFixed(3)}m`);
   if (offsetSummary) {
@@ -555,17 +569,14 @@ export function generatePresetRouteHeaderBundle(params: {
   lines.push('');
   lines.push('static const PresetRoute_t g_preset_route_groups[PRESET_ROUTE_GROUP_COUNT] = {');
   validGroups.forEach((g, gi) => {
-    const cleanOff = sanitizeStationOffsets(g.stationOffsets);
-    const st = getStationPositions(g.qrBoardYGrid, cleanOff, g.materialYGrid ?? 24);
-    const sp = st[g.startParking];
-    const startYawRad = degToRad(getStartYawDeg(g.startParking));
+    const startPose = getEffectiveStartPose(g.startParking, g.startPoseOffset);
     const parkingNum = g.startParking === 'parking1' ? 1 : 2;
-    lines.push(`    /* [${gi}] ${g.name} */`);
+    lines.push(`    /* [${gi}] ${g.name}${startPose.isOffsetActive ? ` (Δ${startPose.dxMm},${startPose.dyMm}mm,${startPose.dYawDeg}°)` : ''} */`);
     lines.push('    {');
     lines.push(`        .start_parking = ${parkingNum}U,`);
-    lines.push(`        .start_x_m     = ${fmtF(sp.x)},`);
-    lines.push(`        .start_y_m     = ${fmtF(sp.y)},`);
-    lines.push(`        .start_yaw_rad = ${fmtF(startYawRad, 4)},`);
+    lines.push(`        .start_x_m     = ${fmtF(startPose.x)},`);
+    lines.push(`        .start_y_m     = ${fmtF(startPose.y)},`);
+    lines.push(`        .start_yaw_rad = ${fmtF(startPose.yawRad, 4)},`);
     lines.push(`        .segments      = s_grp${gi}_segments,`);
     lines.push(`        .segment_count = ${g.segments.length}U,`);
     lines.push('    },');

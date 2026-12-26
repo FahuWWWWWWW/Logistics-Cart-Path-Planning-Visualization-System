@@ -2,6 +2,7 @@ import {
   ParkingId,
   PresetAction,
   RouteSegmentConfig,
+  StartPoseOffset,
   StationId,
   StationOffsetsMap,
   TopoEdgeDef,
@@ -71,6 +72,20 @@ export const SPEED_PRESETS = [
 export const STATION_OFFSET_MIN_MM = -50;
 export const STATION_OFFSET_MAX_MM = 50;
 export const STATION_OFFSET_STEP_MM = 5;
+
+export const START_POSE_OFFSET_MIN_MM = -100;
+export const START_POSE_OFFSET_MAX_MM = 100;
+export const START_POSE_YAW_MIN_DEG = -30;
+export const START_POSE_YAW_MAX_DEG = 30;
+
+/** 2027 赛场两处 300×300mm 启停框精确世界坐标定义 */
+export const PARKING_BOXES: Record<
+  ParkingId,
+  { xMin: number; xMax: number; yMin: number; yMax: number; center: WorldPoint }
+> = {
+  parking1: { xMin: 2.10, xMax: 2.40, yMin: 0.00, yMax: 0.30, center: { x: 2.250, y: 0.150 } },
+  parking2: { xMin: 0.00, xMax: 0.30, yMin: 0.00, yMax: 0.30, center: { x: 0.150, y: 0.150 } },
+};
 
 export const TUNABLE_STATIONS: { id: TunableStationId; label: string; short: string }[] = [
   { id: 'qrcode', label: '二维码区', short: 'QR' },
@@ -237,6 +252,104 @@ export function getEffectiveTopoNodes(stations: Record<StationId, WorldPoint>): 
 export function getStartYawDeg(_parking: ParkingId): number {
   // 启停区 1（右下）与启停区 2（左下）统一朝左 180°（保持发车摆放与底墙二维码单侧扫码朝向 100% 一致）
   return 180;
+}
+
+function clampStartPoseMm(v: unknown): number {
+  const n = typeof v === 'number' && Number.isFinite(v) ? v : 0;
+  return Math.max(START_POSE_OFFSET_MIN_MM, Math.min(START_POSE_OFFSET_MAX_MM, Math.round(n)));
+}
+
+function clampStartPoseYawDeg(v: unknown): number {
+  const n = typeof v === 'number' && Number.isFinite(v) ? v : 0;
+  const snapped = Math.round(n * 2) / 2; // 0.5° 步进
+  return Math.max(START_POSE_YAW_MIN_DEG, Math.min(START_POSE_YAW_MAX_DEG, snapped));
+}
+
+function wrapYawDegDisplay(deg: number): number {
+  let d = ((deg % 360) + 360) % 360;
+  if (d > 180) d -= 360;
+  if (Math.abs(d + 180) < 1e-6) d = 180;
+  return Number(d.toFixed(1));
+}
+
+/** 清洗并规范化发车位姿偏置（全零且未启用返航同步时返回 undefined） */
+export function sanitizeStartPoseOffset(raw?: StartPoseOffset | null): StartPoseOffset | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const dxMm = clampStartPoseMm(raw.dxMm);
+  const dyMm = clampStartPoseMm(raw.dyMm);
+  const dYawDeg = clampStartPoseYawDeg(raw.dYawDeg);
+  const syncReturnPark = Boolean(raw.syncReturnPark);
+  if (dxMm === 0 && dyMm === 0 && dYawDeg === 0 && !syncReturnPark) {
+    return undefined;
+  }
+  return {
+    dxMm,
+    dyMm,
+    dYawDeg,
+    ...(syncReturnPark ? { syncReturnPark: true } : {}),
+  };
+}
+
+export interface EffectiveStartPose {
+  x: number;
+  y: number;
+  yawDeg: number;
+  yawRad: number;
+  dxMm: number;
+  dyMm: number;
+  dYawDeg: number;
+  syncReturnPark: boolean;
+  isOffsetActive: boolean;
+  /** 旋转后的 300×300mm 车体四角相对 300×300mm 启停蓝框的各方向越界量 (mm) */
+  boxExceed: {
+    leftMm: number;
+    rightMm: number;
+    bottomMm: number;
+    topMm: number;
+    maxMm: number;
+  };
+}
+
+/** 根据启停区与实车摆放偏置计算实际发车世界位姿及 300×300 蓝框越界量 */
+export function getEffectiveStartPose(
+  parking: ParkingId,
+  offset?: StartPoseOffset | null
+): EffectiveStartPose {
+  const box = PARKING_BOXES[parking];
+  const baseYawDeg = getStartYawDeg(parking);
+  const clean = sanitizeStartPoseOffset(offset);
+  const dxMm = clean?.dxMm ?? 0;
+  const dyMm = clean?.dyMm ?? 0;
+  const dYawDeg = clean?.dYawDeg ?? 0;
+  const syncReturnPark = Boolean(clean?.syncReturnPark);
+
+  const x = Number(Math.max(0.05, Math.min(FIELD_SIZE_M - 0.05, box.center.x + dxMm / 1000)).toFixed(3));
+  const y = Number(Math.max(0.05, Math.min(FIELD_SIZE_M - 0.05, box.center.y + dyMm / 1000)).toFixed(3));
+  const yawDeg = dYawDeg === 0 ? baseYawDeg : wrapYawDegDisplay(baseYawDeg + dYawDeg);
+  const yawRad = (yawDeg * Math.PI) / 180;
+
+  // 计算旋转 300×300mm 车体 4 个角点相对启停蓝框的精确外探量
+  const c = Math.cos(yawRad);
+  const s = Math.sin(yawRad);
+  const extentHalf = CAR_HALF_M * (Math.abs(c) + Math.abs(s));
+  const leftMm = Math.max(0, Math.round((box.xMin - (x - extentHalf)) * 1000));
+  const rightMm = Math.max(0, Math.round((x + extentHalf - box.xMax) * 1000));
+  const bottomMm = Math.max(0, Math.round((box.yMin - (y - extentHalf)) * 1000));
+  const topMm = Math.max(0, Math.round((y + extentHalf - box.yMax) * 1000));
+  const maxMm = Math.max(leftMm, rightMm, bottomMm, topMm);
+
+  return {
+    x,
+    y,
+    yawDeg,
+    yawRad,
+    dxMm,
+    dyMm,
+    dYawDeg,
+    syncReturnPark,
+    isOffsetActive: dxMm !== 0 || dyMm !== 0 || dYawDeg !== 0,
+    boxExceed: { leftMm, rightMm, bottomMm, topMm, maxMm },
+  };
 }
 
 export const STATION_META: Record<StationId, { short: string; name: string; color: string }> = {

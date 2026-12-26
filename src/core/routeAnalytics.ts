@@ -5,7 +5,7 @@ import {
   RouteGroupMetrics,
   SegmentCollisionReport,
 } from '../types';
-import { getStartYawDeg } from './constants';
+import { getEffectiveStartPose, sanitizeStartPoseOffset } from './constants';
 import { buildSegmentTrajectory } from './trajectory';
 import { checkSegmentCollision } from './collision';
 import { isTopologyFullyConnected } from './topology';
@@ -22,6 +22,7 @@ export function computeGroupFingerprint(g: RouteGroup): string {
     qr: g.qrBoardYGrid,
     my: g.materialYGrid ?? 24,
     off: g.stationOffsets ?? {},
+    sp: sanitizeStartPoseOffset(g.startPoseOffset) ?? null,
     be: [...g.blockedEdges].sort(),
     obs: g.obstacles.map((o) => [
       Number(o.x.toFixed(3)),
@@ -58,7 +59,7 @@ export function evaluateRouteGroup(g: RouteGroup): RouteGroupMetrics {
   const trajectories: BuiltSegmentTrajectory[] = [];
   const collisionReports: SegmentCollisionReport[] = [];
 
-  let curYaw = getStartYawDeg(g.startParking);
+  let curYaw = getEffectiveStartPose(g.startParking, g.startPoseOffset).yawDeg;
   let totalLengthM = 0;
   let totalTravelTimeS = 0;
   let totalDwellTimeS = 0;

@@ -10,6 +10,7 @@ import {
   Grid2x2,
   Layers,
   MousePointer2,
+  Move,
   RefreshCw,
   Shield,
   Sparkles,
@@ -73,6 +74,7 @@ export const LeftToolDock: React.FC<
       keyHint: '5',
       disabled: !isSerialConnected,
     },
+    { id: 'startPose', icon: Move, label: '拖摆发车实际车体相对地图位姿 (dX/dY/dYaw)', keyHint: '6' },
   ];
 
   return (

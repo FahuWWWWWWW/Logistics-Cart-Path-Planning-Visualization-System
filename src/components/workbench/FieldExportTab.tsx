@@ -5,6 +5,8 @@ import {
   Cpu,
   FolderOpen,
   Hammer,
+  Move,
+  RotateCcw,
   Save,
   SlidersHorizontal,
   Square,
@@ -20,6 +22,7 @@ import {
   PlannerEngine,
   RouteGroup,
   RouteSegmentConfig,
+  StartPoseOffset,
   StationId,
   StationOffsetMm,
   StationOffsetsMap,
@@ -29,6 +32,12 @@ import {
 } from '../../types';
 import {
   CELL_SIZE_M,
+  EffectiveStartPose,
+  PARKING_BOXES,
+  START_POSE_OFFSET_MAX_MM,
+  START_POSE_OFFSET_MIN_MM,
+  START_POSE_YAW_MAX_DEG,
+  START_POSE_YAW_MIN_DEG,
   STATION_OFFSET_MAX_MM,
   STATION_OFFSET_MIN_MM,
   STATION_OFFSET_STEP_MM,
@@ -55,6 +64,12 @@ interface FieldExportTabProps {
   stations: Record<StationId, WorldPoint>;
   stationOffsets: StationOffsetsMap;
   onStationOffsetChange: (station: TunableStationId, patch: Partial<StationOffsetMm>) => void;
+  startPoseOffset?: StartPoseOffset;
+  effectiveStartPose: EffectiveStartPose;
+  onStartPoseOffsetChange: (patch: Partial<StartPoseOffset>) => void;
+  onResetStartPoseOffset: () => void;
+  isStartPoseToolActive: boolean;
+  onToggleStartPoseTool: () => void;
   onApplyTrainingFieldPreset: () => void;
   onApplyNationalStandardPreset: () => void;
   onSyncLatestBaseline: () => void;
@@ -99,6 +114,12 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
   stations,
   stationOffsets,
   onStationOffsetChange,
+  startPoseOffset,
+  effectiveStartPose,
+  onStartPoseOffsetChange,
+  onResetStartPoseOffset,
+  isStartPoseToolActive,
+  onToggleStartPoseTool,
   onApplyTrainingFieldPreset,
   onApplyNationalStandardPreset,
   onSyncLatestBaseline,
@@ -123,6 +144,7 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
   onRunFirmwareTask,
   onCancelFirmwareTask,
 }) => {
+  const [showStartPosePanel, setShowStartPosePanel] = useState(true);
   const [showOffsetPanel, setShowOffsetPanel] = useState(false);
   const [customFlashCmd, setCustomFlashCmd] = useState('');
   const isDesktop = isElectronDesktop();
@@ -160,7 +182,9 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
       routeName: activeGroupName,
       startParking,
       qrBoardYGrid,
+      materialYGrid,
       stationOffsets,
+      startPoseOffset,
       blockedEdges,
       narrowCorridorPenalty,
       segments,
@@ -173,7 +197,9 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
     activeGroupName,
     startParking,
     qrBoardYGrid,
+    materialYGrid,
     stationOffsets,
+    startPoseOffset,
     blockedEdges,
     narrowCorridorPenalty,
     segments,
@@ -261,6 +287,208 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
             />
             <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
               数值越大越优先绕行外侧 550mm 宽走廊，降低窄道擦碰风险
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 1.25 发车实际车体相对地图位姿校准（双启停区 P1/P2 对称支持，直写 start_x/y/yaw 到 Flash 与 .h） */}
+      <div className="wb-card overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowStartPosePanel((v) => !v)}
+          className="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--bg-hover)] transition-colors"
+        >
+          <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: 'var(--text-primary)' }}>
+            {showStartPosePanel ? (
+              <ChevronDown className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
+            )}
+            <Move className="w-3.5 h-3.5" style={{ color: 'var(--accent-text)' }} />
+            <span>发车车体相对位姿 ({startParking === 'parking1' ? 'P1' : 'P2'})</span>
+          </span>
+          <span
+            className={`wb-badge text-[10px] font-mono-num ${
+              effectiveStartPose.boxExceed.maxMm > 0
+                ? 'wb-badge-danger'
+                : effectiveStartPose.isOffsetActive || effectiveStartPose.syncReturnPark
+                  ? 'wb-badge-cyan'
+                  : ''
+            }`}
+          >
+            {effectiveStartPose.isOffsetActive
+              ? `${effectiveStartPose.dxMm >= 0 ? '+' : ''}${effectiveStartPose.dxMm},${effectiveStartPose.dyMm >= 0 ? '+' : ''}${effectiveStartPose.dyMm}mm · ${effectiveStartPose.dYawDeg >= 0 ? '+' : ''}${effectiveStartPose.dYawDeg}°`
+              : '理论中心'}
+          </span>
+        </button>
+
+        {showStartPosePanel && (
+          <div className="px-3 pb-3 pt-1.5 space-y-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num">
+              <span style={{ color: 'var(--text-muted)' }}>
+                理论 ({PARKING_BOXES[startParking].center.x.toFixed(2)},{PARKING_BOXES[startParking].center.y.toFixed(2)}) →{' '}
+                <strong style={{ color: 'var(--text-primary)' }}>
+                  ({effectiveStartPose.x.toFixed(3)},{effectiveStartPose.y.toFixed(3)})m · {effectiveStartPose.yawDeg.toFixed(1)}°
+                </strong>
+              </span>
+              <span
+                className="font-semibold shrink-0"
+                style={{ color: effectiveStartPose.boxExceed.maxMm > 0 ? 'var(--danger)' : 'var(--success)' }}
+              >
+                {effectiveStartPose.boxExceed.maxMm > 0
+                  ? `越框 +${effectiveStartPose.boxExceed.maxMm}mm`
+                  : '框内贴合 ✓'}
+              </span>
+            </div>
+
+            <div className="space-y-1.5 font-mono-num">
+              {(
+                [
+                  {
+                    key: 'dxMm' as const,
+                    label: 'ΔX (mm)',
+                    val: effectiveStartPose.dxMm,
+                    min: START_POSE_OFFSET_MIN_MM,
+                    max: START_POSE_OFFSET_MAX_MM,
+                    fine: 1,
+                    coarse: 5,
+                    fmt: (v: number) => `${v > 0 ? '+' : ''}${v}`,
+                  },
+                  {
+                    key: 'dyMm' as const,
+                    label: 'ΔY (mm)',
+                    val: effectiveStartPose.dyMm,
+                    min: START_POSE_OFFSET_MIN_MM,
+                    max: START_POSE_OFFSET_MAX_MM,
+                    fine: 1,
+                    coarse: 5,
+                    fmt: (v: number) => `${v > 0 ? '+' : ''}${v}`,
+                  },
+                  {
+                    key: 'dYawDeg' as const,
+                    label: 'ΔYaw (°)',
+                    val: effectiveStartPose.dYawDeg,
+                    min: START_POSE_YAW_MIN_DEG,
+                    max: START_POSE_YAW_MAX_DEG,
+                    fine: 0.5,
+                    coarse: 1,
+                    fmt: (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`,
+                  },
+                ] as const
+              ).map((row) => (
+                <div
+                  key={row.key}
+                  className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg border"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <span className="text-[10px] w-14 shrink-0" style={{ color: 'var(--text-secondary)' }}>
+                    {row.label}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={row.val <= row.min}
+                      onClick={() => onStartPoseOffsetChange({ [row.key]: row.val - row.coarse })}
+                      className="px-1.5 h-5 rounded text-[10px] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+                      style={{ color: 'var(--text-muted)' }}
+                      title={`${row.label} -${row.coarse}`}
+                    >
+                      -{row.coarse}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={row.val <= row.min}
+                      onClick={() => onStartPoseOffsetChange({ [row.key]: row.val - row.fine })}
+                      className="w-5 h-5 rounded flex items-center justify-center text-xs hover:bg-[var(--bg-hover)] disabled:opacity-35"
+                      style={{ color: 'var(--text-primary)' }}
+                      title={`${row.label} -${row.fine}`}
+                    >
+                      −
+                    </button>
+                    <input
+                      type="number"
+                      min={row.min}
+                      max={row.max}
+                      step={row.fine}
+                      value={row.val}
+                      onChange={(e) => {
+                        const n = parseFloat(e.target.value);
+                        if (Number.isFinite(n)) {
+                          onStartPoseOffsetChange({ [row.key]: n });
+                        }
+                      }}
+                      className="w-14 h-5 px-1 rounded text-center text-[11px] font-semibold bg-transparent border focus:outline-none"
+                      style={{
+                        borderColor: row.val !== 0 ? 'var(--accent)' : 'var(--border-subtle)',
+                        color: row.val !== 0 ? 'var(--accent-text)' : 'var(--text-primary)',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={row.val >= row.max}
+                      onClick={() => onStartPoseOffsetChange({ [row.key]: row.val + row.fine })}
+                      className="w-5 h-5 rounded flex items-center justify-center text-xs hover:bg-[var(--bg-hover)] disabled:opacity-35"
+                      style={{ color: 'var(--text-primary)' }}
+                      title={`${row.label} +${row.fine}`}
+                    >
+                      +
+                    </button>
+                    <button
+                      type="button"
+                      disabled={row.val >= row.max}
+                      onClick={() => onStartPoseOffsetChange({ [row.key]: row.val + row.coarse })}
+                      className="px-1.5 h-5 rounded text-[10px] hover:bg-[var(--bg-hover)] disabled:opacity-35"
+                      style={{ color: 'var(--text-muted)' }}
+                      title={`${row.label} +${row.coarse}`}
+                    >
+                      +{row.coarse}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <label
+              className="flex items-center gap-2 px-2 py-1.5 rounded-lg border cursor-pointer select-none"
+              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+            >
+              <input
+                type="checkbox"
+                checked={effectiveStartPose.syncReturnPark}
+                onChange={(e) => onStartPoseOffsetChange({ syncReturnPark: e.target.checked })}
+                className="accent-[var(--accent)]"
+              />
+              <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                末段「返航入库」终点同步跟随此偏置
+              </span>
+            </label>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={onToggleStartPoseTool}
+                className={`text-[11px] py-1.5 flex items-center justify-center gap-1 ${
+                  isStartPoseToolActive ? 'wb-btn-primary' : 'wb-btn'
+                }`}
+                title="在画布上直接拖拽起跑车体与车头旋转手柄 (快捷键 6)"
+              >
+                <Move className="w-3.5 h-3.5" />
+                <span>{isStartPoseToolActive ? '退出画布拖摆' : '画布拖摆车体'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={!effectiveStartPose.isOffsetActive && !effectiveStartPose.syncReturnPark}
+                onClick={onResetStartPoseOffset}
+                className="wb-btn text-[11px] py-1.5 flex items-center justify-center gap-1 disabled:opacity-40"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>恢复归零</span>
+              </button>
+            </div>
+
+            <div className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              直接写入 <span className="font-mono-num">start_x / start_y / start_yaw</span>（同步 Flash 与 .h），下位机发车即对齐实车位姿；未勾选同步时返航默认停回蓝框理论中心。
             </div>
           </div>
         )}

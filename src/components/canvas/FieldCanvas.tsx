@@ -8,16 +8,32 @@ import {
   PlannerEngine,
   RouteSegmentConfig,
   SegmentCollisionReport,
+  StartPoseOffset,
   StationId,
   TelemetryState,
   TopoEdgeId,
   WorldPoint,
 } from '../../types';
-import { CAR_HALF_M, FIELD_SIZE_M, TOPO_EDGES } from '../../core/constants';
-import { canvasToWorld, clamp, dist2d, worldToCanvas, worldToGrid } from '../../core/coords';
+import {
+  CAR_HALF_M,
+  EffectiveStartPose,
+  FIELD_SIZE_M,
+  getStartYawDeg,
+  PARKING_BOXES,
+  START_POSE_OFFSET_MAX_MM,
+  START_POSE_OFFSET_MIN_MM,
+  START_POSE_YAW_MAX_DEG,
+  START_POSE_YAW_MIN_DEG,
+  TOPO_EDGES,
+} from '../../core/constants';
+import { canvasToWorld, clamp, dist2d, radToDeg, worldToCanvas, worldToGrid } from '../../core/coords';
 import { PlaybackPose } from '../../hooks/usePlayback';
 import { RecordedCarPose, TelemetryAnalysisReport } from '../../core/telemetryAnalysis';
-import { renderFieldCanvas } from './fieldRenderer';
+import {
+  getStartPoseRotHandle,
+  renderFieldCanvas,
+  StartPoseInteractionState,
+} from './fieldRenderer';
 import { LeftToolDock, TopHudPill } from './CanvasToolbar';
 
 interface FieldCanvasProps {
@@ -33,6 +49,9 @@ interface FieldCanvasProps {
   currentGlobalVmax: number | null;
   onApplySpeedPreset: (vMax: number) => void;
   startParking: ParkingId;
+  effectiveStartPose?: EffectiveStartPose;
+  onUpdateStartPoseOffset?: (patch: Partial<StartPoseOffset>, opts?: { coalesceDragKey?: string }) => void;
+  onResetStartPoseOffset?: () => void;
   qrBoardYGrid: number;
   stations: Record<StationId, WorldPoint>;
   obstacles: DynamicObstacle[];
@@ -95,6 +114,9 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     currentGlobalVmax,
     onApplySpeedPreset,
     startParking,
+    effectiveStartPose,
+    onUpdateStartPoseOffset,
+    onResetStartPoseOffset,
     qrBoardYGrid,
     stations,
     obstacles,
@@ -137,6 +159,22 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
   const [hoveredEdgeId, setHoveredEdgeId] = useState<TopoEdgeId | null>(null);
   const [hoveredWaypoint, setHoveredWaypoint] = useState<{ segIdx: number; wpIdx: number } | null>(null);
   const [draggingWaypoint, setDraggingWaypoint] = useState<{ segIdx: number; wpIdx: number } | null>(null);
+  const [startPoseHover, setStartPoseHover] = useState<'none' | 'body' | 'rot'>('none');
+  const [draggingStartPose, setDraggingStartPose] = useState<
+    | { mode: 'body'; grabOffsetX: number; grabOffsetY: number }
+    | { mode: 'rot'; isRear: boolean }
+    | null
+  >(null);
+
+  const startPoseInteraction: StartPoseInteractionState = draggingStartPose
+    ? draggingStartPose.mode === 'rot'
+      ? 'drag-rot'
+      : 'drag-body'
+    : startPoseHover === 'rot'
+      ? 'hover-rot'
+      : startPoseHover === 'body'
+        ? 'hover-body'
+        : 'none';
 
   // ResizeObserver 自适应正方形高分屏尺寸（监控模式独立纯净舞台，普通模式为顶栏浮岛与外置图例留出安全边距）
   useEffect(() => {
@@ -194,6 +232,9 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
       dpr,
       theme,
       startParking,
+      effectiveStartPose,
+      startPoseToolActive: !monitorMode && toolMode === 'startPose',
+      startPoseInteraction,
       qrBoardYGrid,
       stations,
       obstacles,
@@ -220,6 +261,10 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     dpr,
     theme,
     startParking,
+    effectiveStartPose,
+    monitorMode,
+    toolMode,
+    startPoseInteraction,
     qrBoardYGrid,
     stations,
     obstacles,
@@ -278,11 +323,62 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     return null;
   }, []);
 
+  const hitTestStartPose = useCallback(
+    (px: number, py: number, wPt: WorldPoint): 'none' | 'body' | 'rot' => {
+      if (!effectiveStartPose) return 'none';
+      const rotHandle = getStartPoseRotHandle(effectiveStartPose);
+      const rotPx = worldToCanvas(rotHandle.point, size, size);
+      if (Math.hypot(px - rotPx.px, py - rotPx.py) <= 15) {
+        return 'rot';
+      }
+      // 将鼠标世界坐标转到起跑车体局部坐标系判定是否命中 300×300mm 车体
+      const dx = wPt.x - effectiveStartPose.x;
+      const dy = wPt.y - effectiveStartPose.y;
+      const c = Math.cos(-effectiveStartPose.yawRad);
+      const s = Math.sin(-effectiveStartPose.yawRad);
+      const lx = dx * c - dy * s;
+      const ly = dx * s + dy * c;
+      if (Math.abs(lx) <= CAR_HALF_M + 0.025 && Math.abs(ly) <= CAR_HALF_M + 0.025) {
+        return 'body';
+      }
+      return 'none';
+    },
+    [effectiveStartPose, size]
+  );
+
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const { px, py, world } = getPointerCoords(e);
     setCursorWorld(world);
 
     if (monitorMode) return;
+
+    if (draggingStartPose && effectiveStartPose && onUpdateStartPoseOffset) {
+      if (draggingStartPose.mode === 'body') {
+        const base = PARKING_BOXES[startParking].center;
+        const targetX = world.x - draggingStartPose.grabOffsetX;
+        const targetY = world.y - draggingStartPose.grabOffsetY;
+        let dxMm = (targetX - base.x) * 1000;
+        let dyMm = (targetY - base.y) * 1000;
+        if (e.shiftKey) {
+          dxMm = Math.round(dxMm / 5) * 5;
+          dyMm = Math.round(dyMm / 5) * 5;
+        } else {
+          dxMm = Math.round(dxMm);
+          dyMm = Math.round(dyMm);
+        }
+        dxMm = clamp(dxMm, START_POSE_OFFSET_MIN_MM, START_POSE_OFFSET_MAX_MM);
+        dyMm = clamp(dyMm, START_POSE_OFFSET_MIN_MM, START_POSE_OFFSET_MAX_MM);
+        onUpdateStartPoseOffset({ dxMm, dyMm }, { coalesceDragKey: 'startPose-body' });
+      } else {
+        const rawAngDeg = radToDeg(Math.atan2(world.y - effectiveStartPose.y, world.x - effectiveStartPose.x));
+        const angDeg = draggingStartPose.isRear ? rawAngDeg + 180 : rawAngDeg;
+        let delta = ((angDeg - getStartYawDeg(startParking) + 180) % 360 + 360) % 360 - 180;
+        delta = e.shiftKey ? Math.round(delta) : Math.round(delta * 2) / 2;
+        delta = clamp(delta, START_POSE_YAW_MIN_DEG, START_POSE_YAW_MAX_DEG);
+        onUpdateStartPoseOffset({ dYawDeg: delta }, { coalesceDragKey: 'startPose-rot' });
+      }
+      return;
+    }
 
     if (draggingWaypoint) {
       let tx = clamp(world.x, CAR_HALF_M, FIELD_SIZE_M - CAR_HALF_M);
@@ -293,6 +389,15 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
       }
       onMoveWaypoint(draggingWaypoint.segIdx, draggingWaypoint.wpIdx, { x: tx, y: ty });
       return;
+    }
+
+    if (toolMode === 'startPose') {
+      setStartPoseHover(hitTestStartPose(px, py, world));
+      setHoveredWaypoint(null);
+      setHoveredEdgeId(null);
+      return;
+    } else if (startPoseHover !== 'none') {
+      setStartPoseHover('none');
     }
 
     if (toolMode === 'select') {
@@ -312,6 +417,19 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     if (monitorMode || e.button !== 0) return;
     const { px, py, world } = getPointerCoords(e);
 
+    if (toolMode === 'startPose' && effectiveStartPose) {
+      const hit = hitTestStartPose(px, py, world);
+      if (hit === 'rot') {
+        setDraggingStartPose({ mode: 'rot', isRear: getStartPoseRotHandle(effectiveStartPose).isRear });
+      } else if (hit === 'body') {
+        setDraggingStartPose({
+          mode: 'body',
+          grabOffsetX: world.x - effectiveStartPose.x,
+          grabOffsetY: world.y - effectiveStartPose.y,
+        });
+      }
+      return;
+    }
     if (toolMode === 'select') {
       const hit = hitTestWaypoint(px, py);
       if (hit) setDraggingWaypoint(hit);
@@ -336,6 +454,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
   };
 
   const handleMouseUp = () => {
+    if (draggingStartPose) setDraggingStartPose(null);
     if (draggingWaypoint) setDraggingWaypoint(null);
   };
 
@@ -344,6 +463,8 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     setHoveredEdgeId(null);
     setHoveredWaypoint(null);
     setDraggingWaypoint(null);
+    setStartPoseHover('none');
+    setDraggingStartPose(null);
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -382,6 +503,12 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     e.preventDefault();
     if (monitorMode) return;
     const { px, py, world } = getPointerCoords(e);
+    if (toolMode === 'startPose' && onResetStartPoseOffset) {
+      if (hitTestStartPose(px, py, world) !== 'none') {
+        onResetStartPoseOffset();
+        return;
+      }
+    }
     if (toolMode === 'select') {
       const hit = hitTestWaypoint(px, py);
       if (hit) {
@@ -394,9 +521,9 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
 
   const cursorClass = monitorMode
     ? 'cursor-default'
-    : draggingWaypoint
+    : draggingStartPose || draggingWaypoint
       ? 'cursor-grabbing'
-      : hoveredWaypoint
+      : startPoseHover !== 'none' || hoveredWaypoint
         ? 'cursor-grab'
         : toolMode === 'topoToggle' && hoveredEdgeId
           ? 'cursor-pointer'
@@ -505,7 +632,28 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
             className="hud-pill pointer-events-none mt-1.5 px-3 py-1 text-[11px] font-mono-num flex items-center gap-2.5 whitespace-nowrap overflow-hidden"
             style={{ color: 'var(--text-secondary)', maxWidth: size }}
           >
-            {cursorWorld && cursorGrid ? (
+            {toolMode === 'startPose' && effectiveStartPose ? (
+              <>
+                <span style={{ color: 'var(--accent-text)' }}>
+                  发车 Δ({effectiveStartPose.dxMm >= 0 ? '+' : ''}{effectiveStartPose.dxMm},
+                  {effectiveStartPose.dyMm >= 0 ? '+' : ''}{effectiveStartPose.dyMm})mm ·{' '}
+                  {effectiveStartPose.dYawDeg >= 0 ? '+' : ''}{effectiveStartPose.dYawDeg.toFixed(1)}°
+                </span>
+                <span
+                  className="font-semibold"
+                  style={{
+                    color: effectiveStartPose.boxExceed.maxMm > 0 ? 'var(--danger)' : 'var(--success)',
+                  }}
+                >
+                  {effectiveStartPose.boxExceed.maxMm > 0
+                    ? `越框 +${effectiveStartPose.boxExceed.maxMm}mm`
+                    : '蓝框内贴合 ✓'}
+                </span>
+                <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+                  拖车平移 · 拖柄调角 · 右键归零
+                </span>
+              </>
+            ) : cursorWorld && cursorGrid ? (
               <>
                 <span>
                   X <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.x.toFixed(3)}m</strong>
@@ -526,13 +674,15 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
               <span className="truncate" style={{ color: 'var(--text-muted)' }}>
                 {toolMode === 'select'
                   ? '拖拐点 (Shift吸附 50mm) · 双击插点 · 右键删点'
-                  : toolMode === 'topoToggle'
-                    ? '点击 A~I 走廊切换通畅 / 封锁'
-                    : toolMode === 'obstacle'
-                      ? '点击场地放 φ50mm 障碍 · 右键擦除'
-                      : toolMode === 'erase'
-                        ? '点击擦除动态障碍'
-                        : '点击发送米制 SET_TARGET'}
+                  : toolMode === 'startPose'
+                    ? '拖起跑车体平移 (Shift 5mm) · 拖车头圆柄调偏角 (Shift 1°) · 右键归零'
+                    : toolMode === 'topoToggle'
+                      ? '点击 A~I 走廊切换通畅 / 封锁'
+                      : toolMode === 'obstacle'
+                        ? '点击场地放 φ50mm 障碍 · 右键擦除'
+                        : toolMode === 'erase'
+                          ? '点击擦除动态障碍'
+                          : '点击发送米制 SET_TARGET'}
               </span>
             )}
           </div>

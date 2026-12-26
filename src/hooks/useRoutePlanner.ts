@@ -12,6 +12,7 @@ import {
   RouteProjectFile,
   RouteSegmentConfig,
   SegmentCollisionReport,
+  StartPoseOffset,
   StationId,
   StationOffsetMm,
   StationOffsetsMap,
@@ -24,9 +25,11 @@ import {
   createDefaultSegmentsTemplate,
   DEFAULT_OBSTACLE_DIAMETER_M,
   FW_CFG,
+  getEffectiveStartPose,
   getEffectiveTopoNodes,
   getStartYawDeg,
   getStationPositions,
+  sanitizeStartPoseOffset,
   sanitizeStationOffsets,
   SEGMENT_COLORS,
   STATION_META,
@@ -53,6 +56,7 @@ function cloneGroup(g: RouteGroup): RouteGroup {
   return {
     ...g,
     stationOffsets: g.stationOffsets ? sanitizeStationOffsets(g.stationOffsets) : undefined,
+    startPoseOffset: sanitizeStartPoseOffset(g.startPoseOffset),
     blockedEdges: [...g.blockedEdges],
     obstacles: g.obstacles.map((o) => ({ ...o })),
     segments: g.segments.map((s) => ({
@@ -545,6 +549,9 @@ function loadSavedGroupsStore(): PersistedGroupsStore | null {
         qrBoardYGrid: typeof g.qrBoardYGrid === 'number' ? Math.max(22, Math.min(26, Math.round(g.qrBoardYGrid))) : 24,
         materialYGrid: typeof g.materialYGrid === 'number' ? Math.max(22, Math.min(26, Math.round(g.materialYGrid))) : 24,
         stationOffsets: sanitizeStationOffsets(g.stationOffsets),
+        ...(sanitizeStartPoseOffset(g.startPoseOffset)
+          ? { startPoseOffset: sanitizeStartPoseOffset(g.startPoseOffset) }
+          : {}),
         blockedEdges: Array.isArray(g.blockedEdges) ? g.blockedEdges : [],
         obstacles: Array.isArray(g.obstacles) ? g.obstacles : [],
         segments: g.segments.map((s: RouteSegmentConfig, idx: number) => ({ ...s, index: idx })),
@@ -568,12 +575,14 @@ function replanGroupSegments(
     forceUnlock?: boolean;
     onlySegmentIndex?: number;
     parkingChanged?: boolean;
+    startPoseChanged?: boolean;
   }
 ): RouteGroup {
   const nextStations = getStationPositions(g.qrBoardYGrid, g.stationOffsets, g.materialYGrid ?? 24);
   const nextEdgeSet = new Set(g.blockedEdges);
   const grid = g.plannerEngine === 'astar' ? buildDilatedOccupancyGrid(g.obstacles) : undefined;
   const initYaw = getStartYawDeg(g.startParking);
+  const effectiveStart = getEffectiveStartPose(g.startParking, g.startPoseOffset);
 
   const nextSegments = g.segments.map((seg, idx) => {
     if (opts?.onlySegmentIndex !== undefined && opts.onlySegmentIndex !== idx) {
@@ -581,24 +590,38 @@ function replanGroupSegments(
     }
     const isStartSeg = idx === 0 && (seg.fromStation === 'parking1' || seg.fromStation === 'parking2');
     const isReturnSeg =
-      idx === g.segments.length - 1 && (seg.toStation === 'parking1' || seg.toStation === 'parking2');
+      (idx === g.segments.length - 1 || seg.action === 'PRESET_ACT_RETURN_PARK') &&
+      (seg.toStation === 'parking1' || seg.toStation === 'parking2');
+
+    const returnYaw = effectiveStart.syncReturnPark ? effectiveStart.yawDeg : initYaw;
+    const nextGoalYawDeg =
+      opts?.parkingChanged && isStartSeg
+        ? initYaw
+        : (opts?.parkingChanged || opts?.startPoseChanged) && isReturnSeg
+          ? returnYaw
+          : seg.goalYawDeg;
 
     const updatedMeta: RouteSegmentConfig = {
       ...seg,
       index: idx,
       fromStation: opts?.parkingChanged && isStartSeg ? g.startParking : seg.fromStation,
       toStation: opts?.parkingChanged && isReturnSeg ? g.startParking : seg.toStation,
-      goalYawDeg:
-        opts?.parkingChanged && (isStartSeg || isReturnSeg)
-          ? initYaw
-          : seg.goalYawDeg,
+      goalYawDeg: nextGoalYawDeg,
     };
+
+    const segStations: Record<StationId, WorldPoint> = { ...nextStations };
+    if (isStartSeg) {
+      segStations[updatedMeta.fromStation] = { x: effectiveStart.x, y: effectiveStart.y };
+    }
+    if (isReturnSeg && effectiveStart.syncReturnPark) {
+      segStations[updatedMeta.toStation] = { x: effectiveStart.x, y: effectiveStart.y };
+    }
 
     if (updatedMeta.isManualLocked && !opts?.forceUnlock && opts?.onlySegmentIndex === undefined) {
       const wps = [...updatedMeta.waypoints];
       if (wps.length >= 2) {
-        wps[0] = { ...nextStations[updatedMeta.fromStation] };
-        wps[wps.length - 1] = { ...nextStations[updatedMeta.toStation] };
+        wps[0] = { ...segStations[updatedMeta.fromStation] };
+        wps[wps.length - 1] = { ...segStations[updatedMeta.toStation] };
       }
       return { ...updatedMeta, waypoints: wps };
     }
@@ -607,7 +630,7 @@ function replanGroupSegments(
       ...computeSegmentWaypoints(
         { ...updatedMeta, isManualLocked: false },
         g.plannerEngine,
-        nextStations,
+        segStations,
         nextEdgeSet,
         g.obstacles,
         g.narrowCorridorPenalty,
@@ -740,6 +763,14 @@ export function useRoutePlanner() {
     () => sanitizeStationOffsets(activeGroup.stationOffsets),
     [activeGroup.stationOffsets]
   );
+  const startPoseOffset = useMemo(
+    () => sanitizeStartPoseOffset(activeGroup.startPoseOffset),
+    [activeGroup.startPoseOffset]
+  );
+  const effectiveStartPose = useMemo(
+    () => getEffectiveStartPose(startParking, startPoseOffset),
+    [startParking, startPoseOffset]
+  );
   const blockedEdges = activeGroup.blockedEdges;
   const obstacles = activeGroup.obstacles;
   const segments = activeGroup.segments;
@@ -757,15 +788,15 @@ export function useRoutePlanner() {
     [blockedEdgeSet, narrowCorridorPenalty, effectiveTopoNodes]
   );
 
-  // 串行构建当前路线组所有段的真实物理轨迹
+  // 串行构建当前路线组所有段的真实物理轨迹（首段起点航向严格对齐发车偏置）
   const trajectories = useMemo<BuiltSegmentTrajectory[]>(() => {
-    let curYawDeg = getStartYawDeg(startParking);
+    let curYawDeg = effectiveStartPose.yawDeg;
     return segments.map((seg) => {
       const traj = buildSegmentTrajectory(seg, curYawDeg, obstacles);
       curYawDeg = seg.goalYawDeg;
       return traj;
     });
-  }, [segments, startParking, obstacles]);
+  }, [segments, effectiveStartPose.yawDeg, obstacles]);
 
   // 300×300mm 旋转车体包络逐段碰撞扫描
   const collisionReports = useMemo<SegmentCollisionReport[]>(() => {
@@ -948,6 +979,48 @@ export function useRoutePlanner() {
         },
       })
     );
+  }, [mutateActiveGroup]);
+
+  /** 更新当前路线组的发车相对位姿偏置（支持拖拽合并撤销栈） */
+  const setStartPoseOffset = useCallback(
+    (patch: Partial<StartPoseOffset>, opts?: { coalesceDragKey?: string }) => {
+      mutateActiveGroup(
+        (cur) => {
+          const prev = sanitizeStartPoseOffset(cur.startPoseOffset) ?? {
+            dxMm: 0,
+            dyMm: 0,
+            dYawDeg: 0,
+            syncReturnPark: false,
+          };
+          const merged: StartPoseOffset = {
+            dxMm: patch.dxMm !== undefined ? patch.dxMm : prev.dxMm,
+            dyMm: patch.dyMm !== undefined ? patch.dyMm : prev.dyMm,
+            dYawDeg: patch.dYawDeg !== undefined ? patch.dYawDeg : prev.dYawDeg,
+            syncReturnPark:
+              patch.syncReturnPark !== undefined ? patch.syncReturnPark : Boolean(prev.syncReturnPark),
+          };
+          const clean = sanitizeStartPoseOffset(merged);
+          const nextGroup: RouteGroup = { ...cur };
+          if (clean) {
+            nextGroup.startPoseOffset = clean;
+          } else {
+            delete nextGroup.startPoseOffset;
+          }
+          return replanGroupSegments(nextGroup, { startPoseChanged: true });
+        },
+        opts?.coalesceDragKey ? { coalesceDragKey: opts.coalesceDragKey } : undefined
+      );
+    },
+    [mutateActiveGroup]
+  );
+
+  const resetStartPoseOffset = useCallback(() => {
+    mutateActiveGroup((cur) => {
+      if (!cur.startPoseOffset) return cur;
+      const nextGroup: RouteGroup = { ...cur };
+      delete nextGroup.startPoseOffset;
+      return replanGroupSegments(nextGroup, { startPoseChanged: true });
+    });
   }, [mutateActiveGroup]);
 
   const toggleTopoEdge = useCallback(
@@ -1291,12 +1364,15 @@ export function useRoutePlanner() {
         cur.stationOffsets,
         cur.materialYGrid ?? 24
       );
-      return {
-        ...cur,
-        blockedEdges: [],
-        obstacles: [],
-        segments,
-      };
+      return replanGroupSegments(
+        {
+          ...cur,
+          blockedEdges: [],
+          obstacles: [],
+          segments,
+        },
+        { startPoseChanged: true }
+      );
     });
     setSelectedSegmentIndex(0);
   }, [mutateActiveGroup]);
@@ -1336,7 +1412,11 @@ export function useRoutePlanner() {
         narrowCorridorPenalty: project.narrowCorridorPenalty,
         startParking: project.startParking,
         qrBoardYGrid: project.qrBoardYGrid,
+        materialYGrid: project.materialYGrid ?? 24,
         stationOffsets: sanitizeStationOffsets(project.stationOffsets),
+        ...(sanitizeStartPoseOffset(project.startPoseOffset)
+          ? { startPoseOffset: sanitizeStartPoseOffset(project.startPoseOffset) }
+          : { startPoseOffset: undefined }),
         blockedEdges: project.blockedEdges,
         obstacles: project.obstacles,
         segments: (project.segments as RouteSegmentConfig[]).map((s, idx) => ({ ...s, index: idx })),
@@ -1406,6 +1486,10 @@ export function useRoutePlanner() {
     setMaterialYGrid,
     stationOffsets,
     setStationOffset,
+    startPoseOffset,
+    effectiveStartPose,
+    setStartPoseOffset,
+    resetStartPoseOffset,
     applyTrainingFieldPreset,
     applyNationalStandardPreset,
     stations,

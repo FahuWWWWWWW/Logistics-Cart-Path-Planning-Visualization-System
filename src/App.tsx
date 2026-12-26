@@ -11,7 +11,7 @@ import {
   TopoEdgeId,
   WorkbenchRole,
 } from './types';
-import { getStartYawDeg, SPEED_PRESETS } from './core/constants';
+import { SPEED_PRESETS } from './core/constants';
 import {
   buildProjectJson,
   buildRouteGroupsJson,
@@ -214,14 +214,14 @@ const App: React.FC = () => {
     if (!pendingFlashAfterCalibRef.current) return;
     pendingFlashAfterCalibRef.current = false;
     if (!serial.isConnected) return;
-    const startPt = planner.stations[planner.startParking];
+    const sp = planner.effectiveStartPose;
     serial
       .saveRouteToFlash({
         name: planner.activeGroup.name,
         parking: planner.startParking === 'parking1' ? 1 : 2,
-        startX: startPt.x,
-        startY: startPt.y,
-        startYawRad: (getStartYawDeg(planner.startParking) * Math.PI) / 180,
+        startX: sp.x,
+        startY: sp.y,
+        startYawRad: sp.yawRad,
         segments: planner.segments,
       })
       .then((ok) => {
@@ -245,7 +245,7 @@ const App: React.FC = () => {
           });
         }
       });
-  }, [planner.stationOffsets, planner.segments, planner.stations, planner.startParking, planner.activeGroup, planner.activeGroupId, serial]);
+  }, [planner.stationOffsets, planner.effectiveStartPose, planner.segments, planner.stations, planner.startParking, planner.activeGroup, planner.activeGroupId, serial]);
   const [perfLite, setPerfLite] = useState<boolean>(() => localStorage.getItem(PERF_LITE_KEY) === '1');
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<any>(null);
   const [desktopMeta, setDesktopMeta] = useState<DesktopAppMeta | null>(null);
@@ -443,6 +443,7 @@ const App: React.FC = () => {
       qrBoardYGrid: planner.qrBoardYGrid,
       materialYGrid: planner.materialYGrid,
       stationOffsets: planner.stationOffsets,
+      startPoseOffset: planner.startPoseOffset,
       blockedEdges: planner.blockedEdges,
       narrowCorridorPenalty: planner.narrowCorridorPenalty,
       segments: planner.segments,
@@ -552,6 +553,7 @@ const App: React.FC = () => {
       qrBoardYGrid: planner.qrBoardYGrid,
       materialYGrid: planner.materialYGrid,
       stationOffsets: planner.stationOffsets,
+      startPoseOffset: planner.startPoseOffset,
       blockedEdges: planner.blockedEdges,
       obstacles: planner.obstacles,
       segments: planner.segments,
@@ -774,6 +776,9 @@ const App: React.FC = () => {
           break;
         case '5':
           if (serial.isConnected) setToolMode('target');
+          break;
+        case '6':
+          setToolMode('startPose');
           break;
         case 'r':
         case 'R':
@@ -1201,6 +1206,7 @@ const App: React.FC = () => {
                 currentGlobalVmax={currentGlobalVmax}
                 onApplySpeedPreset={() => {}}
                 startParking={planner.startParking}
+                effectiveStartPose={planner.effectiveStartPose}
                 qrBoardYGrid={planner.qrBoardYGrid}
                 stations={planner.stations}
                 obstacles={planner.obstacles}
@@ -1279,6 +1285,12 @@ const App: React.FC = () => {
               pushToast(`当前路线组全 ${planner.segments.length} 段速度档位已切换为 ${vMax.toFixed(2)} m/s`, 'info');
             }}
             startParking={planner.startParking}
+            effectiveStartPose={planner.effectiveStartPose}
+            onUpdateStartPoseOffset={planner.setStartPoseOffset}
+            onResetStartPoseOffset={() => {
+              planner.resetStartPoseOffset();
+              pushToast('已重置发车相对位姿至启停框理论中心', 'info');
+            }}
             qrBoardYGrid={planner.qrBoardYGrid}
             stations={planner.stations}
             obstacles={planner.obstacles}
@@ -1527,13 +1539,13 @@ const App: React.FC = () => {
                 flashSyncing={serial.flashSyncing}
                 isFlashDirty={!isFlashSynced}
                 onSaveRouteToFlash={async () => {
-                  const startPt = planner.stations[planner.startParking];
+                  const sp = planner.effectiveStartPose;
                   const ok = await serial.saveRouteToFlash({
                     name: planner.activeGroup.name,
                     parking: planner.startParking === 'parking1' ? 1 : 2,
-                    startX: startPt.x,
-                    startY: startPt.y,
-                    startYawRad: (getStartYawDeg(planner.startParking) * Math.PI) / 180,
+                    startX: sp.x,
+                    startY: sp.y,
+                    startYawRad: sp.yawRad,
                     segments: planner.segments,
                   });
                   if (ok) {
@@ -1610,6 +1622,17 @@ const App: React.FC = () => {
                 stations={planner.stations}
                 stationOffsets={planner.stationOffsets}
                 onStationOffsetChange={planner.setStationOffset}
+                startPoseOffset={planner.startPoseOffset}
+                effectiveStartPose={planner.effectiveStartPose}
+                onStartPoseOffsetChange={(patch) => planner.setStartPoseOffset(patch)}
+                onResetStartPoseOffset={() => {
+                  planner.resetStartPoseOffset();
+                  pushToast('已重置发车相对位姿至启停框理论中心', 'info');
+                }}
+                isStartPoseToolActive={toolMode === 'startPose'}
+                onToggleStartPoseTool={() =>
+                  setToolMode((cur) => (cur === 'startPose' ? 'select' : 'startPose'))
+                }
                 onApplyTrainingFieldPreset={() => {
                   planner.applyTrainingFieldPreset();
                   pushToast('已恢复 2027 国赛默认工位基准（原料 X=2.050 Y=1.200 / 粗加工 Y=1.185 / 暂存 X=1.235）', 'info');
