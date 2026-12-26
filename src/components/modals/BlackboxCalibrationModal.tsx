@@ -94,13 +94,13 @@ const BlackboxCalibrationModal: React.FC<BlackboxCalibrationModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm select-none"
+      className="lucian-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 select-none"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className="w-full max-w-2xl max-h-[88vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden"
+        className="lucian-modal-panel hud-corners w-full max-w-2xl max-h-[88vh] rounded-[6px] border flex flex-col overflow-hidden"
         style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
       >
         {/* 弹窗头部 */}

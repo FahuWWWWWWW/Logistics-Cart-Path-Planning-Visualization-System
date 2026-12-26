@@ -54,7 +54,7 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
   return (
     <div
       className="px-3 py-2 border-b space-y-1.5 shrink-0 select-none"
-      style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+      style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
     >
       {/* 第一行：路线组选择器 + 撤销按钮 */}
       <div className="flex items-center gap-1.5">
@@ -107,12 +107,7 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
           <select
             value={activeGroup.id}
             onChange={(e) => onSelectGroup(e.target.value)}
-            className="flex-1 min-w-0 px-2 py-1 rounded-lg border text-xs font-semibold cursor-pointer truncate"
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-primary)',
-            }}
+            className="wb-input !w-auto flex-1 min-w-0 !py-1 !px-2 !rounded-lg text-xs font-semibold cursor-pointer truncate"
             title="切换路线组方案（每组独立保存启停区、段序列、工位微调与障碍）"
           >
             {groups.map((g, idx) => (

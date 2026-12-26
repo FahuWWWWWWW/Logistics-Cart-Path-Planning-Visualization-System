@@ -283,12 +283,11 @@ const PreflightCompareModal: React.FC<PreflightCompareModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3"
-      style={{ backgroundColor: 'rgba(0, 0, 0, 0.58)', backdropFilter: 'blur(3px)' }}
+      className="lucian-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3"
       onClick={onClose}
     >
       <div
-        className="hud-dock hud-corners w-full max-w-4xl max-h-[88vh] rounded-2xl flex flex-col overflow-hidden"
+        className="lucian-modal-panel hud-dock hud-corners w-full max-w-4xl max-h-[88vh] rounded-[6px] flex flex-col overflow-hidden"
         style={{ borderColor: 'var(--border-strong)' }}
         onClick={(e) => e.stopPropagation()}
       >

@@ -1,5 +1,5 @@
 import React from 'react';
-import { QrCode, Radio, RotateCcw, Trophy, X } from 'lucide-react';
+import { QrCode, Radio, RotateCcw, Target, X } from 'lucide-react';
 import { COLOR_CODE, COLOR_MAP, ParsedTaskCode, RING_SCORE_DESC } from '../../utils/taskCode';
 import { RaceStats } from '../../hooks/useRaceStats';
 
@@ -29,12 +29,11 @@ const TaskScoreModal: React.FC<TaskScoreModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ backgroundColor: 'rgba(5, 7, 11, 0.62)', backdropFilter: 'blur(6px)' }}
+      className="lucian-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="hud-dock hud-corners w-full max-w-lg max-h-[85vh] rounded-2xl flex flex-col overflow-hidden"
+        className="lucian-modal-panel hud-dock hud-corners w-full max-w-lg max-h-[85vh] rounded-[6px] flex flex-col overflow-hidden"
         style={{ borderColor: 'var(--border-strong)' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -177,7 +176,7 @@ const TaskScoreModal: React.FC<TaskScoreModalProps> = ({
           <div className="wb-card p-3.5 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                <Trophy className="w-3.5 h-3.5" style={{ color: 'var(--accent-text)' }} />
+                <Target className="w-3.5 h-3.5" style={{ color: 'var(--accent-text)' }} />
                 <span>实车计分 (TELEMETRY + GRABBED/PLACED)</span>
               </div>
               <button onClick={onResetStats} className="wb-btn text-[10px] py-0.5 px-2">

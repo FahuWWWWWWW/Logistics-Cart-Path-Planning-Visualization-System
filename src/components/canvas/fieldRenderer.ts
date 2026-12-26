@@ -135,89 +135,89 @@ interface CanvasPalette {
 }
 
 const LIGHT_PALETTE: CanvasPalette = {
-  bg: '#f8fafc',
+  bg: '#f4f6f9',
   fieldSurface: '#ffffff',
-  border: '#94a3b8',
-  minorGrid: 'rgba(15, 23, 42, 0.055)',
-  majorGrid: 'rgba(15, 23, 42, 0.14)',
+  border: 'rgba(15, 23, 42, 0.24)',
+  minorGrid: 'rgba(15, 23, 42, 0.045)',
+  majorGrid: 'rgba(15, 23, 42, 0.11)',
   axisText: '#64748b',
-  tableFill: '#fef3c7',
-  tableStroke: '#d97706',
-  tableHatch: 'rgba(217, 119, 6, 0.18)',
-  tableText: '#92400e',
-  nogoFill: 'rgba(239, 68, 68, 0.10)',
-  nogoStroke: 'rgba(220, 38, 38, 0.65)',
-  qrFill: 'rgba(99, 102, 241, 0.07)',
-  qrStroke: 'rgba(79, 70, 229, 0.55)',
-  parkingActiveFill: 'rgba(37, 99, 235, 0.16)',
-  parkingActiveStroke: '#2563eb',
-  parkingIdleFill: 'rgba(148, 163, 184, 0.14)',
-  parkingIdleStroke: '#94a3b8',
-  dilationFill: 'rgba(245, 158, 11, 0.12)',
-  safeRotZoneFill: 'rgba(16, 185, 129, 0.13)',
-  rotArcHalo: 'rgba(6, 182, 212, 0.34)',
-  rotArcAccent: '#0891b2',
-  topoOpenFill: 'rgba(14, 165, 233, 0.06)',
-  topoOpenHover: 'rgba(14, 165, 233, 0.18)',
-  topoBlockedFill: 'rgba(239, 68, 68, 0.22)',
+  tableFill: 'rgba(15, 23, 42, 0.035)',
+  tableStroke: 'rgba(15, 23, 42, 0.28)',
+  tableHatch: 'rgba(15, 23, 42, 0.065)',
+  tableText: '#0f172a',
+  nogoFill: 'rgba(220, 38, 38, 0.07)',
+  nogoStroke: 'rgba(220, 38, 38, 0.56)',
+  qrFill: 'rgba(2, 132, 199, 0.065)',
+  qrStroke: 'rgba(2, 132, 199, 0.54)',
+  parkingActiveFill: 'rgba(2, 132, 199, 0.12)',
+  parkingActiveStroke: '#0284c7',
+  parkingIdleFill: 'rgba(15, 23, 42, 0.035)',
+  parkingIdleStroke: 'rgba(15, 23, 42, 0.22)',
+  dilationFill: 'rgba(217, 119, 6, 0.10)',
+  safeRotZoneFill: 'rgba(5, 150, 105, 0.10)',
+  rotArcHalo: 'rgba(2, 132, 199, 0.28)',
+  rotArcAccent: '#0284c7',
+  topoOpenFill: 'rgba(2, 132, 199, 0.04)',
+  topoOpenHover: 'rgba(2, 132, 199, 0.14)',
+  topoBlockedFill: 'rgba(220, 38, 38, 0.16)',
   topoBlockedStroke: '#dc2626',
-  topoNodeBg: 'rgba(255, 255, 255, 0.92)',
+  topoNodeBg: 'rgba(255, 255, 255, 0.96)',
   topoNodeStroke: '#0284c7',
   topoNodeText: '#0369a1',
-  envelopeFill: 'rgba(37, 99, 235, 0.08)',
-  collisionFill: 'rgba(239, 68, 68, 0.26)',
+  envelopeFill: 'rgba(2, 132, 199, 0.07)',
+  collisionFill: 'rgba(220, 38, 38, 0.22)',
   collisionStroke: '#dc2626',
-  carBody: 'rgba(37, 99, 235, 0.22)',
-  carStroke: '#1d4ed8',
-  carHeading: '#dc2626',
+  carBody: 'rgba(2, 132, 199, 0.12)',
+  carStroke: '#0a0c10',
+  carHeading: '#0284c7',
   wheelNeutral: '#475569',
-  realCarBody: 'rgba(16, 185, 129, 0.22)',
+  realCarBody: 'rgba(5, 150, 105, 0.18)',
   realCarStroke: '#059669',
-  labelOutline: 'rgba(255, 255, 255, 0.90)',
-  textPrimary: '#0f172a',
+  labelOutline: 'rgba(255, 255, 255, 0.94)',
+  textPrimary: '#0a0c10',
 };
 
 const DARK_PALETTE: CanvasPalette = {
-  bg: '#08090c',
-  fieldSurface: '#0b0e14',
-  border: 'rgba(255, 208, 31, 0.34)',
-  minorGrid: 'rgba(255, 255, 255, 0.045)',
-  majorGrid: 'rgba(255, 255, 255, 0.12)',
-  axisText: '#7f8a9f',
-  tableFill: 'rgba(255, 208, 31, 0.10)',
-  tableStroke: 'rgba(255, 208, 31, 0.52)',
-  tableHatch: 'rgba(255, 208, 31, 0.12)',
-  tableText: '#ffd01f',
-  nogoFill: 'rgba(244, 63, 94, 0.11)',
-  nogoStroke: 'rgba(244, 63, 94, 0.68)',
-  qrFill: 'rgba(34, 211, 238, 0.08)',
-  qrStroke: 'rgba(34, 211, 238, 0.72)',
-  parkingActiveFill: 'rgba(255, 208, 31, 0.16)',
-  parkingActiveStroke: '#ffd01f',
-  parkingIdleFill: 'rgba(100, 116, 139, 0.10)',
-  parkingIdleStroke: 'rgba(148, 163, 184, 0.38)',
-  dilationFill: 'rgba(245, 158, 11, 0.11)',
-  safeRotZoneFill: 'rgba(16, 185, 129, 0.14)',
-  rotArcHalo: 'rgba(34, 211, 238, 0.34)',
-  rotArcAccent: '#22d3ee',
-  topoOpenFill: 'rgba(34, 211, 238, 0.04)',
-  topoOpenHover: 'rgba(255, 208, 31, 0.16)',
-  topoBlockedFill: 'rgba(244, 63, 94, 0.24)',
-  topoBlockedStroke: '#fb7185',
-  topoNodeBg: 'rgba(12, 15, 22, 0.92)',
-  topoNodeStroke: 'rgba(34, 211, 238, 0.72)',
-  topoNodeText: '#67e8f9',
-  envelopeFill: 'rgba(34, 211, 238, 0.08)',
-  collisionFill: 'rgba(244, 63, 94, 0.28)',
-  collisionStroke: '#f43f5e',
-  carBody: 'rgba(34, 211, 238, 0.20)',
-  carStroke: '#22d3ee',
-  carHeading: '#ffd01f',
-  wheelNeutral: '#94a3b8',
-  realCarBody: 'rgba(16, 185, 129, 0.24)',
-  realCarStroke: '#10b981',
-  labelOutline: 'rgba(8, 9, 12, 0.92)',
-  textPrimary: '#f3f5f8',
+  bg: '#000000',
+  fieldSurface: '#000000',
+  border: '#3a3a3f',
+  minorGrid: 'rgba(255, 255, 255, 0.032)',
+  majorGrid: 'rgba(255, 255, 255, 0.095)',
+  axisText: '#6e6e78',
+  tableFill: 'rgba(240, 240, 250, 0.035)',
+  tableStroke: 'rgba(240, 240, 250, 0.26)',
+  tableHatch: 'rgba(240, 240, 250, 0.065)',
+  tableText: '#d4d4dc',
+  nogoFill: 'rgba(255, 59, 48, 0.08)',
+  nogoStroke: 'rgba(255, 59, 48, 0.62)',
+  qrFill: 'rgba(56, 189, 248, 0.07)',
+  qrStroke: 'rgba(56, 189, 248, 0.62)',
+  parkingActiveFill: 'rgba(56, 189, 248, 0.12)',
+  parkingActiveStroke: '#38bdf8',
+  parkingIdleFill: 'rgba(255, 255, 255, 0.025)',
+  parkingIdleStroke: 'rgba(255, 255, 255, 0.20)',
+  dilationFill: 'rgba(245, 158, 11, 0.10)',
+  safeRotZoneFill: 'rgba(52, 211, 153, 0.10)',
+  rotArcHalo: 'rgba(56, 189, 248, 0.30)',
+  rotArcAccent: '#38bdf8',
+  topoOpenFill: 'rgba(255, 255, 255, 0.022)',
+  topoOpenHover: 'rgba(56, 189, 248, 0.16)',
+  topoBlockedFill: 'rgba(255, 59, 48, 0.18)',
+  topoBlockedStroke: '#ff5247',
+  topoNodeBg: 'rgba(0, 0, 0, 0.94)',
+  topoNodeStroke: 'rgba(255, 255, 255, 0.36)',
+  topoNodeText: '#f0f0fa',
+  envelopeFill: 'rgba(56, 189, 248, 0.08)',
+  collisionFill: 'rgba(255, 59, 48, 0.26)',
+  collisionStroke: '#ff3b30',
+  carBody: 'rgba(56, 189, 248, 0.14)',
+  carStroke: '#ffffff',
+  carHeading: '#38bdf8',
+  wheelNeutral: '#8b8b94',
+  realCarBody: 'rgba(52, 211, 153, 0.20)',
+  realCarStroke: '#34d399',
+  labelOutline: 'rgba(0, 0, 0, 0.95)',
+  textPrimary: '#f0f0fa',
 };
 
 function drawOutlinedText(
@@ -234,12 +234,33 @@ function drawOutlinedText(
   ctx.font = font;
   ctx.textAlign = align;
   ctx.textBaseline = baseline;
+
+  // 底层统一画布安全边界夹紧：任何标签靠左右/上下边缘自动内收，彻底杜绝文字被画布边缘裁断
+  const tr = ctx.getTransform();
+  const scaleX = Math.abs(tr.a) > 0.01 ? Math.abs(tr.a) : 1;
+  const scaleY = Math.abs(tr.d) > 0.01 ? Math.abs(tr.d) : 1;
+  const canvasW = ctx.canvas.width / scaleX;
+  const canvasH = ctx.canvas.height / scaleY;
+  const marginX = 8;
+  const marginY = 10;
+  const textW = ctx.measureText(text).width;
+
+  let drawX = x;
+  if (align === 'center') {
+    drawX = Math.max(marginX + textW / 2, Math.min(canvasW - marginX - textW / 2, x));
+  } else if (align === 'left' || align === 'start') {
+    drawX = Math.max(marginX, Math.min(canvasW - marginX - textW, x));
+  } else if (align === 'right' || align === 'end') {
+    drawX = Math.max(marginX + textW, Math.min(canvasW - marginX, x));
+  }
+  const drawY = Math.max(marginY, Math.min(canvasH - marginY, y));
+
   ctx.strokeStyle = outline;
   ctx.lineWidth = 3;
   ctx.lineJoin = 'round';
-  ctx.strokeText(text, x, y);
+  ctx.strokeText(text, drawX, drawY);
   ctx.fillStyle = fill;
-  ctx.fillText(text, x, y);
+  ctx.fillText(text, drawX, drawY);
 }
 
 function drawRotatedCar(
@@ -482,6 +503,21 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     ctx.lineTo(p.px, h);
     ctx.moveTo(0, p.py);
     ctx.lineTo(w, p.py);
+  }
+  ctx.stroke();
+
+  // 0.40m 精密 CAD 交点微十字准星
+  ctx.strokeStyle = theme === 'dark' ? 'rgba(255, 255, 255, 0.24)' : 'rgba(15, 23, 42, 0.20)';
+  ctx.lineWidth = 0.85;
+  ctx.beginPath();
+  for (let mx = 0.4; mx < FIELD_SIZE_M - 0.01; mx += 0.4) {
+    for (let my = 0.4; my < FIELD_SIZE_M - 0.01; my += 0.4) {
+      const cp = worldToCanvas({ x: mx, y: my }, w, h);
+      ctx.moveTo(cp.px - 3, cp.py);
+      ctx.lineTo(cp.px + 3, cp.py);
+      ctx.moveTo(cp.px, cp.py - 3);
+      ctx.lineTo(cp.px, cp.py + 3);
+    }
   }
   ctx.stroke();
 
@@ -854,17 +890,39 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
       }
       ctx.globalAlpha = 1;
     } else {
-      ctx.globalAlpha = isSelected ? 1 : 0.28;
-      ctx.strokeStyle = seg.color;
-      ctx.lineWidth = isSelected ? 3.6 : 2.0;
-      ctx.beginPath();
-      traj.samples.forEach((pt, pi) => {
-        const p = worldToCanvas(pt, w, h);
-        if (pi === 0) ctx.moveTo(p.px, p.py);
-        else ctx.lineTo(p.px, p.py);
-      });
-      ctx.stroke();
+      // Crew Dragon 轨道聚焦绘制：未选中段压暗为冷银轨道线，选中段冰青外晕 + 高对比冷白核心主轨
       ctx.globalAlpha = 1;
+      if (!isSelected) {
+        ctx.strokeStyle = theme === 'dark' ? 'rgba(180, 198, 220, 0.24)' : 'rgba(15, 23, 42, 0.22)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        traj.samples.forEach((pt, pi) => {
+          const p = worldToCanvas(pt, w, h);
+          if (pi === 0) ctx.moveTo(p.px, p.py);
+          else ctx.lineTo(p.px, p.py);
+        });
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = theme === 'dark' ? 'rgba(56, 189, 248, 0.28)' : 'rgba(2, 132, 199, 0.20)';
+        ctx.lineWidth = 7.5;
+        ctx.beginPath();
+        traj.samples.forEach((pt, pi) => {
+          const p = worldToCanvas(pt, w, h);
+          if (pi === 0) ctx.moveTo(p.px, p.py);
+          else ctx.lineTo(p.px, p.py);
+        });
+        ctx.stroke();
+
+        ctx.strokeStyle = theme === 'dark' ? '#f0f0fa' : '#0284c7';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        traj.samples.forEach((pt, pi) => {
+          const p = worldToCanvas(pt, w, h);
+          if (pi === 0) ctx.moveTo(p.px, p.py);
+          else ctx.lineTo(p.px, p.py);
+        });
+        ctx.stroke();
+      }
     }
 
     // 选中段旋转区起止锚点与转角标注（↻ / ↺ Δθ°）
@@ -1013,12 +1071,12 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
           const pp = worldToCanvas(pt, w, h);
           ctx.save();
           ctx.beginPath();
-          ctx.arc(pp.px, pp.py, 5.2, 0, Math.PI * 2);
-          ctx.fillStyle = theme === 'dark' ? 'rgba(255, 208, 31, 0.28)' : 'rgba(8, 145, 178, 0.24)';
+          ctx.arc(pp.px, pp.py, 5.4, 0, Math.PI * 2);
+          ctx.fillStyle = theme === 'dark' ? 'rgba(56, 189, 248, 0.34)' : 'rgba(2, 132, 199, 0.24)';
           ctx.fill();
           ctx.beginPath();
-          ctx.arc(pp.px, pp.py, 2.4, 0, Math.PI * 2);
-          ctx.fillStyle = theme === 'dark' ? '#ffd01f' : '#0891b2';
+          ctx.arc(pp.px, pp.py, 2.2, 0, Math.PI * 2);
+          ctx.fillStyle = theme === 'dark' ? '#ffffff' : '#0284c7';
           ctx.fill();
           ctx.restore();
         }
@@ -1146,10 +1204,10 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
         return;
       }
 
-      const durStr = `${(match.action.estDurationMs / 1000).toFixed(2)}s`;
+      const durStr = `${(match.action.estDurationMs / 1000).toFixed(1)}s`;
       badgeByStation.set(key, {
         pt: endPt,
-        text: `SCARA ${match.action.name} · ${durStr}`,
+        text: `${match.action.name} · ${durStr}`,
         highlight: isSel,
       });
     });
@@ -1157,7 +1215,13 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     ctx.save();
     ctx.font = "700 9.5px 'JetBrains Mono', monospace";
     ctx.textBaseline = 'middle';
+    const activeDwellPt =
+      playbackPose?.isDwelling ? { x: playbackPose.x, y: playbackPose.y } : null;
     badgeByStation.forEach(({ pt, text, highlight }) => {
+      // 车体正在该工作点停顿作业时，隐藏静态重叠标签（由底部 SpaceX 播报胶囊与车顶极简倒计时接管）
+      if (activeDwellPt && Math.hypot(activeDwellPt.x - pt.x, activeDwellPt.y - pt.y) < 0.25) {
+        return;
+      }
       const p = worldToCanvas(pt, w, h);
       const padX = 6;
       const boxH = 16;
@@ -1166,9 +1230,9 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
 
       let bx = p.px - boxW / 2;
       let by = p.py - 28;
-      if (by < 6) by = p.py + 14;
-      if (bx < 6) bx = 6;
-      if (bx + boxW > w - 6) bx = w - 6 - boxW;
+      if (by < 8) by = p.py + 14;
+      if (bx < 8) bx = 8;
+      if (bx + boxW > w - 8) bx = w - 8 - boxW;
 
       ctx.fillStyle =
         theme === 'dark'
@@ -1348,19 +1412,12 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
 
   // 14. 仿真小车模型（开启摆车位姿工具且车体停在起点附近时暂停绘制仿真车标签，避免压住发车轮廓）
   if (playbackPose && !startPoseToolActive) {
-    const dwellSeg = segments[playbackPose.segmentIndex];
-    const dwellScara =
-      playbackPose.isDwelling && dwellSeg
-        ? resolveSegmentScaraAction(dwellSeg, scaraManifest, scaraAllowFallback)
-        : null;
     const carLabel = playbackPose.isDwelling
-      ? dwellScara
-        ? `SCARA ${dwellScara.action.name} (${dwellScara.action.stepCount}点) · ${playbackPose.dwellRemainingS.toFixed(1)}s`
-        : `作业停留 ${playbackPose.dwellRemainingS.toFixed(1)}s`
+      ? `作业 T-${playbackPose.dwellRemainingS.toFixed(1)}s`
       : playbackPose.isPivoting
-        ? `原地S曲线转身 ${playbackPose.yawDeg.toFixed(0)}°`
+        ? `原地转身 ${playbackPose.yawDeg.toFixed(0)}°`
         : playbackPose.isMovingRotate
-          ? `边走边转 ${playbackPose.vRef.toFixed(2)}m/s · ${playbackPose.yawDeg.toFixed(0)}°`
+          ? `边走边转 ${playbackPose.vRef.toFixed(2)}m/s`
           : `${playbackPose.vRef.toFixed(2)}m/s · ${playbackPose.yawDeg.toFixed(0)}°`;
     drawRotatedCar(ctx, playbackPose.x, playbackPose.y, playbackPose.yawRad, w, h, pal, {
       isReal: false,
@@ -1380,10 +1437,10 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     const exceed = effectiveStartPose.boxExceed.maxMm;
     const accentColor =
       exceed > 0
-        ? '#f43f5e'
+        ? '#ff3b30'
         : startPoseToolActive
-          ? '#ffd01f'
-          : '#22d3ee';
+          ? '#38bdf8'
+          : '#ffffff';
 
     ctx.save();
     // 理论蓝框中心十字准星
@@ -1416,12 +1473,12 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     const bodyActive = startPoseInteraction === 'hover-body' || startPoseInteraction === 'drag-body';
     ctx.fillStyle =
       exceed > 0
-        ? 'rgba(244, 63, 94, 0.14)'
+        ? 'rgba(255, 59, 48, 0.14)'
         : startPoseToolActive
           ? bodyActive
-            ? 'rgba(255, 208, 31, 0.24)'
-            : 'rgba(255, 208, 31, 0.15)'
-          : 'rgba(34, 211, 238, 0.10)';
+            ? 'rgba(255, 255, 255, 0.18)'
+            : 'rgba(255, 255, 255, 0.10)'
+          : 'rgba(56, 189, 248, 0.10)';
     ctx.strokeStyle = accentColor;
     ctx.lineWidth = startPoseToolActive ? (bodyActive ? 2.4 : 1.9) : 1.4;
     ctx.setLineDash(startPoseToolActive ? [] : [5, 3]);
@@ -1470,7 +1527,7 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
 
       ctx.beginPath();
       ctx.arc(pRot.px, pRot.py, rotActive ? 8 : 6.5, 0, Math.PI * 2);
-      ctx.fillStyle = rotActive ? '#ffd01f' : theme === 'dark' ? '#0b0e14' : '#ffffff';
+      ctx.fillStyle = rotActive ? '#f4f4f6' : theme === 'dark' ? '#08080b' : '#ffffff';
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = accentColor;
@@ -1479,7 +1536,7 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
       // 旋转小中心点
       ctx.beginPath();
       ctx.arc(pRot.px, pRot.py, 2.2, 0, Math.PI * 2);
-      ctx.fillStyle = rotActive ? '#0b0e14' : accentColor;
+      ctx.fillStyle = rotActive ? '#08080b' : accentColor;
       ctx.fill();
     }
     ctx.restore();
@@ -1522,20 +1579,20 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
 
   // 外框与四角精密准星刻度
   ctx.strokeStyle = pal.border;
-  ctx.lineWidth = 1.4;
-  ctx.strokeRect(0.75, 0.75, w - 1.5, h - 1.5);
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
 
-  const cornerLen = 14;
-  ctx.strokeStyle = theme === 'dark' ? '#ffd01f' : '#0b0e14';
-  ctx.lineWidth = 2;
+  const cornerLen = 12;
+  ctx.strokeStyle = theme === 'dark' ? 'rgba(255, 255, 255, 0.78)' : '#0a0c10';
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
   // 左上
-  ctx.moveTo(1, cornerLen); ctx.lineTo(1, 1); ctx.lineTo(cornerLen, 1);
+  ctx.moveTo(0.75, cornerLen); ctx.lineTo(0.75, 0.75); ctx.lineTo(cornerLen, 0.75);
   // 右上
-  ctx.moveTo(w - cornerLen, 1); ctx.lineTo(w - 1, 1); ctx.lineTo(w - 1, cornerLen);
+  ctx.moveTo(w - cornerLen, 0.75); ctx.lineTo(w - 0.75, 0.75); ctx.lineTo(w - 0.75, cornerLen);
   // 左下
-  ctx.moveTo(1, h - cornerLen); ctx.lineTo(1, h - 1); ctx.lineTo(cornerLen, h - 1);
+  ctx.moveTo(0.75, h - cornerLen); ctx.lineTo(0.75, h - 0.75); ctx.lineTo(cornerLen, h - 0.75);
   // 右下
-  ctx.moveTo(w - cornerLen, h - 1); ctx.lineTo(w - 1, h - 1); ctx.lineTo(w - 1, h - cornerLen);
+  ctx.moveTo(w - cornerLen, h - 0.75); ctx.lineTo(w - 0.75, h - 0.75); ctx.lineTo(w - 0.75, h - cornerLen);
   ctx.stroke();
 }

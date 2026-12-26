@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Cpu, Flame, Radio, RefreshCw, RotateCcw, Wrench, Zap } from 'lucide-react';
+import { Cpu, Thermometer, Radio, RefreshCw, RotateCcw, Wrench, Zap } from 'lucide-react';
 import { useComm } from '../contexts/CommContext';
 import { useAppToast } from '../contexts/AppToastContext';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
@@ -83,7 +83,7 @@ const FsmHardwareWorkspace: React.FC = () => {
             )}
 
             <label
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs cursor-pointer select-none"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[4px] border text-xs cursor-pointer select-none"
               style={{
                 backgroundColor: autoPoll && serial.isConnected ? 'var(--accent-soft)' : 'var(--bg-surface)',
                 borderColor: autoPoll && serial.isConnected ? 'var(--accent)' : 'var(--border-subtle)',
@@ -114,7 +114,7 @@ const FsmHardwareWorkspace: React.FC = () => {
         {/* 虚拟下位机专属硬件故障注入验测条（一键验出红警波形与自检阻断） */}
         {serial.isMockSession && (
           <div
-            className="px-3 py-2 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs"
+            className="px-3 py-2 rounded-[4px] border flex flex-wrap items-center justify-between gap-2 text-xs"
             style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--cyan)' }}
           >
             <span className="font-semibold flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--cyan)' }}>
@@ -135,7 +135,7 @@ const FsmHardwareWorkspace: React.FC = () => {
                 onClick={() => serial.updateMockFaults({ overTemp: !serial.mockFaults.overTemp })}
                 className={`wb-btn !py-1 !px-2 text-[11px] ${serial.mockFaults.overTemp ? 'wb-btn-danger' : ''}`}
               >
-                <Flame className="w-3 h-3" />
+                <Thermometer className="w-3 h-3" />
                 <span>{serial.mockFaults.overTemp ? '过温告警中' : '注入过温 78°C'}</span>
               </button>
               <button

@@ -85,13 +85,21 @@ const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
             type="button"
             onClick={() => onSelectWorkspace(item.id)}
             title={item.title}
-            className="relative w-10 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer"
+            className={`relative w-10 py-1.5 rounded-[4px] flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer ${
+              active ? '' : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            }`}
             style={{
               backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-              color: active ? 'var(--accent-text)' : 'var(--text-muted)',
-              border: active ? '1px solid var(--accent)' : '1px solid transparent',
+              color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+              border: active ? '1px solid var(--border-strong)' : '1px solid transparent',
             }}
           >
+            {active && (
+              <span
+                className="absolute -left-1 top-1.5 bottom-1.5 w-[2px]"
+                style={{ backgroundColor: 'var(--accent)' }}
+              />
+            )}
             <Icon className="w-4 h-4 shrink-0" />
             <span className="text-[9px] font-semibold leading-none">{item.short}</span>
             {item.dotColor && (
@@ -109,7 +117,7 @@ const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
           type="button"
           onClick={onEnterPiMode}
           title="切换至树莓派 7 寸零触控赛场独立轻壳（不加载 PC 调试模块）"
-          className="w-10 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+          className="w-10 py-1.5 rounded-[4px] flex flex-col items-center justify-center gap-0.5 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
           style={{ color: 'var(--text-muted)' }}
         >
           <MonitorSmartphone className="w-4 h-4 shrink-0" />

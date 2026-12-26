@@ -6,7 +6,6 @@ import {
   Crosshair,
   Send,
   ShieldCheck,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { SCARA_21_CFG, solveScara21IK } from '../../core/scaraKinematics';
@@ -307,7 +306,7 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
               className="wb-btn !py-0.5 !px-1.5 text-[10px]"
               style={{ color: 'var(--cyan)' }}
             >
-              <Sparkles className="w-3 h-3" />
+              <Crosshair className="w-3 h-3" />
               <span>填入视觉实测</span>
             </button>
           )}

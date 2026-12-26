@@ -1,14 +1,16 @@
 import React, { useMemo, useRef } from 'react';
 import {
   AlertTriangle,
-  Bot,
   ClipboardList,
+  Copy,
+  Download,
   RotateCcw,
-  Sparkles,
+  Shuffle,
   Upload,
   X,
   Zap,
 } from 'lucide-react';
+import ScaraArmIcon from '../icons/ScaraArmIcon';
 import {
   GrabTimingMode,
   MissionProfileMode,
@@ -33,6 +35,11 @@ import {
   VISION_CALIB_LABELS,
 } from '../../core/missionPlaybook';
 import { computeDwellBackfillPlan, isSegmentDwellTooShort } from '../../core/scaraManifest';
+import {
+  buildScaraMissionBrief,
+  formatScaraMissionBriefMarkdown,
+} from '../../core/scaraMissionBrief';
+import { downloadTextFile } from '../../core/exporter';
 import { usePlannerContext } from '../../contexts/PlannerContext';
 import { useAppToast } from '../../contexts/AppToastContext';
 
@@ -129,14 +136,42 @@ const MissionPlaybookModal: React.FC<MissionPlaybookModalProps> = ({ isOpen, onC
     );
   };
 
+  const handleExportScaraBriefJson = () => {
+    const brief = buildScaraMissionBrief({
+      routeName: planner.activeGroup.name,
+      segments,
+      missionConfig,
+    });
+    downloadTextFile('scara_mission_brief.json', JSON.stringify(brief, null, 2));
+    pushToast(
+      `已导出 scara_mission_brief.json（自动去重 ${brief.actionTemplates.length} 套 SCARA 参考动作组，可直接导入 scara_visualizer.html 一键合成仿真）`,
+      'success'
+    );
+  };
+
+  const handleCopyScaraBriefMd = async () => {
+    const brief = buildScaraMissionBrief({
+      routeName: planner.activeGroup.name,
+      segments,
+      missionConfig,
+    });
+    const md = formatScaraMissionBriefMarkdown(brief);
+    try {
+      await navigator.clipboard.writeText(md);
+      pushToast(`已复制 SCARA 动作流程规格书（含 ${brief.actionTemplates.length} 组动作索引、储物盘 90° 舵机与升降舵机角）`, 'success');
+    } catch {
+      downloadTextFile('scara_mission_brief.md', md);
+      pushToast('剪贴板不可用，已改为下载 scara_mission_brief.md', 'info');
+    }
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ backgroundColor: 'rgba(2, 6, 23, 0.72)', backdropFilter: 'blur(6px)' }}
+      className="lucian-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="wb-card hud-corners w-full max-w-[1260px] max-h-[88vh] flex flex-col overflow-hidden shadow-2xl"
+        className="lucian-modal-panel wb-card hud-corners w-full max-w-[1260px] max-h-[88vh] rounded-[6px] flex flex-col overflow-hidden"
         style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -216,16 +251,34 @@ const MissionPlaybookModal: React.FC<MissionPlaybookModalProps> = ({ isOpen, onC
                 className="wb-btn wb-btn-cyan text-[11px] !py-1 !px-2.5"
                 title="决赛变题快捷示范：粗加工抓地面 → 暂存放并抓回 → 原料放转盘（零改代码验证）"
               >
-                <Sparkles className="w-3 h-3" />
+                <Shuffle className="w-3 h-3" />
                 <span>决赛反转工艺链</span>
               </button>
             </div>
 
-            {/* SCARA 动作组快捷导入与一键回填 */}
+            {/* SCARA 动作组双向联动：导出需求给 SCARA / 复制规格书 / 导入 manifest 回填 */}
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 text-[11px] font-mono-num" style={{ color: 'var(--text-secondary)' }}>
-                <Bot className="w-3.5 h-3.5" style={{ color: scaraManifest ? 'var(--cyan)' : 'var(--text-muted)' }} />
-                {scaraManifest ? `已载 ${scaraManifest.actions.length} 组` : '未导入 SCARA 清单'}
+              <button
+                type="button"
+                onClick={handleExportScaraBriefJson}
+                className="wb-btn wb-btn-cyan text-[11px] !py-1 !px-2"
+                title="打包当前工作点正交剧本（含动作索引、单点旋转储物盘90°舵机与升降舵机角）导出 scara_mission_brief.json 给 SCARA 仿真端一键合成动作组"
+              >
+                <Download className="w-3 h-3" />
+                <span>导出给 SCARA (.json)</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyScaraBriefMd}
+                className="wb-btn text-[11px] !py-1 !px-2"
+                title="一键复制 Markdown 动作流程规格书，发给 SCARA 仿真端或队友参考"
+              >
+                <Copy className="w-3 h-3" />
+                <span>复制流程说明</span>
+              </button>
+              <span className="inline-flex items-center gap-1 text-[11px] font-mono-num pl-1" style={{ color: 'var(--text-secondary)' }}>
+                <ScaraArmIcon className="w-3.5 h-3.5" style={{ color: scaraManifest ? 'var(--cyan)' : 'var(--text-muted)' }} />
+                {scaraManifest ? `已载 ${scaraManifest.actions.length} 组` : '未导入 manifest'}
               </span>
               <button
                 type="button"
@@ -233,7 +286,7 @@ const MissionPlaybookModal: React.FC<MissionPlaybookModalProps> = ({ isOpen, onC
                 className="wb-btn text-[11px] !py-1 !px-2"
               >
                 <Upload className="w-3 h-3" />
-                <span>{scaraManifest ? '重导 JSON' : '导入 SCARA (.json)'}</span>
+                <span>{scaraManifest ? '重导 manifest' : '导入 SCARA (.json)'}</span>
               </button>
               {scaraManifest && (
                 <>

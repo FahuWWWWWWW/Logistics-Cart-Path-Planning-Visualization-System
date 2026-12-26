@@ -36,6 +36,8 @@ import {
   StartPoseInteractionState,
 } from './fieldRenderer';
 import { LeftToolDock, TopHudPill } from './CanvasToolbar';
+import { ActiveScaraTaskBanner } from './HudOverlays';
+import ScaraArmIcon from '../icons/ScaraArmIcon';
 
 interface FieldCanvasProps {
   theme: 'light' | 'dark';
@@ -85,6 +87,7 @@ interface FieldCanvasProps {
   onSendTarget?: (pt: WorldPoint) => void;
   scaraManifest?: ScaraActionsManifest | null;
   scaraAllowFallback?: boolean;
+  activeScaraTask?: ActiveScaraTaskBanner | null;
 }
 
 function pointToSegmentDistPx(
@@ -152,6 +155,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     onSendTarget,
     scaraManifest = null,
     scaraAllowFallback = true,
+    activeScaraTask = null,
   } = props;
 
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -181,16 +185,16 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
         ? 'hover-body'
         : 'none';
 
-  // ResizeObserver 自适应正方形高分屏尺寸（监控模式独立纯净舞台，普通模式为顶栏浮岛与外置图例留出安全边距）
+  // ResizeObserver 自适应正方形高分屏尺寸（顶栏与底槽均已纳入文档流，为画布释放最大纯净可视面积）
   useEffect(() => {
     const el = wrapperRef.current;
     if (!el) return;
     const update = () => {
       const rect = el.getBoundingClientRect();
-      const padH = monitorMode ? (compactMonitor ? 14 : 28) : 134;
-      const padW = monitorMode ? (compactMonitor ? 14 : 28) : 164;
+      const padH = monitorMode ? (compactMonitor ? 14 : 28) : 56;
+      const padW = monitorMode ? (compactMonitor ? 14 : 28) : 116;
       const maxCap = monitorMode ? 760 : 960;
-      const side = Math.max(200, Math.min(maxCap, Math.floor(Math.min(rect.width - padW, rect.height - padH))));
+      const side = Math.max(180, Math.min(maxCap, Math.floor(Math.min(rect.width - padW, rect.height - padH))));
       setSize(side);
       setDpr(Math.min(window.devicePixelRatio || 1, perfLite ? 1.5 : 2));
     };
@@ -541,16 +545,43 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
             : 'cursor-default';
 
   const cursorGrid = cursorWorld ? worldToGrid(cursorWorld) : null;
+  const scaraProgressPct =
+    activeScaraTask &&
+    activeScaraTask.totalS !== undefined &&
+    activeScaraTask.totalS > 0.01 &&
+    activeScaraTask.remainS !== undefined
+      ? Math.max(0, Math.min(100, (1 - activeScaraTask.remainS / activeScaraTask.totalS) * 100))
+      : 100;
+  const hasCteOverlay = Boolean(
+    layers.showTelemetryTrail && telemetryAnalysis && telemetryAnalysis.points.length > 1
+  );
 
   return (
-    <div
-      ref={wrapperRef}
-      className="relative flex-1 min-h-0 w-full flex items-center justify-center select-none overflow-hidden"
-      style={{ background: 'var(--bg-stage)' }}
-    >
-      {/* 非监控模式下展示悬浮工具坞与顶部速度/图层胶囊 */}
+    <div className="flex-1 min-h-0 w-full flex flex-col select-none overflow-hidden">
+      {/* 区域 1：舞台专属 2 合 1 自适应工具带（完全脱离画布覆盖，右侧栏如何拖动都绝不碰撞） */}
       {!monitorMode && (
-        <>
+        <TopHudPill
+          currentGlobalVmax={currentGlobalVmax}
+          onApplySpeedPreset={onApplySpeedPreset}
+          layers={layers}
+          onToggleLayer={onToggleLayer}
+          obstacleCount={obstacles.length}
+          onRandomObstacles={onRandomObstacles}
+          onClearObstacles={onClearObstacles}
+          perfLite={perfLite}
+          onTogglePerfLite={onTogglePerfLite}
+          hasCteOverlay={hasCteOverlay}
+          ghostGroupName={ghostGroupName}
+          onClearGhost={onClearGhost}
+        />
+      )}
+
+      {/* 区域 2：2.40×2.40m 主画布与正下方唯一固定状态/SCARA播报槽 */}
+      <div
+        ref={wrapperRef}
+        className="lucian-stage-bg relative flex-1 min-h-0 w-full flex flex-col items-center justify-center overflow-hidden px-3 py-2"
+      >
+        {!monitorMode && (
           <LeftToolDock
             toolMode={toolMode}
             onToolModeChange={onToolModeChange}
@@ -559,198 +590,188 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
             isSerialConnected={isSerialConnected}
             onReplanAll={onReplanAll}
           />
-          <TopHudPill
-            currentGlobalVmax={currentGlobalVmax}
-            onApplySpeedPreset={onApplySpeedPreset}
-            layers={layers}
-            onToggleLayer={onToggleLayer}
-            obstacleCount={obstacles.length}
-            onRandomObstacles={onRandomObstacles}
-            onClearObstacles={onClearObstacles}
-            perfLite={perfLite}
-            onTogglePerfLite={onTogglePerfLite}
-          />
-        </>
-      )}
-
-      {/* 2.40×2.40m 主画布舞台（图例置于画布外部正上方，绝不遮挡右上角 P1 启停区） */}
-      <div
-        className="flex flex-col items-center"
-        style={{ marginTop: monitorMode ? 0 : 40 }}
-      >
-        {!monitorMode && (
-          <div
-            className="hud-pill pointer-events-none mb-1.5 px-2.5 py-0.5 text-[10px] font-mono-num flex items-center gap-2.5"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            {layers.colorMode === 'velocity' && (
-              <span className="inline-flex items-center gap-1">
-                <span>0.08</span>
-                <span
-                  className="inline-block w-12 h-1.5 rounded-full"
-                  style={{ background: 'linear-gradient(90deg, #f59e0b 0%, #22d3ee 50%, #10b981 100%)' }}
-                />
-                <span>Vmax</span>
-              </span>
-            )}
-            <span className="inline-flex items-center gap-1">
-              <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--cyan)' }} />
-              <span>边走边转</span>
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--warning)' }} />
-              <span>原地转身</span>
-            </span>
-            {layers.showTelemetryTrail && telemetryAnalysis && telemetryAnalysis.points.length > 1 && (
-              <span className="inline-flex items-center gap-1.5 pl-1 border-l" style={{ borderColor: 'var(--border-strong)' }}>
-                <span>CTE</span>
-                <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full inline-block bg-[#10b981]" />&lt;15</span>
-                <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full inline-block bg-[#f59e0b]" />35</span>
-                <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full inline-block bg-[#f43f5e]" />&gt;35mm</span>
-              </span>
-            )}
-          </div>
         )}
 
-        <div
-          className="relative rounded-xl overflow-hidden"
-          style={{
-            width: size,
-            height: size,
-            boxShadow: 'var(--shadow-lg)',
-          }}
-        >
-          <canvas
-            ref={canvasRef}
-            width={Math.round(size * dpr)}
-            height={Math.round(size * dpr)}
-            style={{ width: size, height: size, display: 'block' }}
-            className={cursorClass}
-            onMouseMove={handleMouseMove}
-            onMouseDown={handleMouseDown}
-            onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseLeave}
-            onDoubleClick={handleDoubleClick}
-            onContextMenu={handleContextMenu}
-          />
-        </div>
-
-        {/* 地图正下方状态行：常驻操作提示 / 鼠标悬停时切换为世界坐标（完全在地图方块之外，绝不压住启停区） */}
-        {!monitorMode && (
+        <div className="flex flex-col items-center max-w-full">
           <div
-            className="hud-pill pointer-events-none mt-1.5 px-3 py-1 text-[11px] font-mono-num flex items-center gap-2.5 whitespace-nowrap overflow-hidden"
-            style={{ color: 'var(--text-secondary)', maxWidth: size }}
+            className="relative rounded-[4px] overflow-hidden"
+            style={{
+              width: size,
+              height: size,
+              boxShadow: 'var(--shadow-lg)',
+            }}
           >
-            {toolMode === 'startPose' && effectiveStartPose ? (
-              <>
-                <span style={{ color: 'var(--accent-text)' }}>
-                  发车 Δ({effectiveStartPose.dxMm >= 0 ? '+' : ''}{effectiveStartPose.dxMm},
-                  {effectiveStartPose.dyMm >= 0 ? '+' : ''}{effectiveStartPose.dyMm})mm ·{' '}
-                  {effectiveStartPose.dYawDeg >= 0 ? '+' : ''}{effectiveStartPose.dYawDeg.toFixed(1)}°
-                </span>
-                <span
-                  className="font-semibold"
+            <canvas
+              ref={canvasRef}
+              width={Math.round(size * dpr)}
+              height={Math.round(size * dpr)}
+              style={{ width: size, height: size, display: 'block' }}
+              className={cursorClass}
+              onMouseMove={handleMouseMove}
+              onMouseDown={handleMouseDown}
+              onMouseUp={handleMouseUp}
+              onMouseLeave={handleMouseLeave}
+              onDoubleClick={handleDoubleClick}
+              onContextMenu={handleContextMenu}
+            />
+          </div>
+
+          {/* 地图正下方唯一固定高度 h-7 通道：平时显操作提示/世界坐标，作业停顿时原地变身 SpaceX 任务播报胶囊（0叠层、0抖动、永不被右侧栏遮挡） */}
+          {!monitorMode && (
+            <div className="mt-2 h-7 flex items-center justify-center w-full max-w-[calc(100%-88px)]">
+              {activeScaraTask ? (
+                <div
+                  className="lucian-fade-in hud-pill pointer-events-none relative h-7 max-w-full px-3.5 flex items-center gap-2.5 text-[11px] overflow-hidden"
                   style={{
-                    color: effectiveStartPose.boxExceed.maxMm > 0 ? 'var(--danger)' : 'var(--success)',
+                    borderColor: 'var(--cyan-border)',
+                    color: 'var(--text-primary)',
+                    boxShadow: '0 4px 18px rgba(0, 0, 0, 0.55), 0 0 12px rgba(56, 189, 248, 0.14)',
                   }}
                 >
-                  {effectiveStartPose.boxExceed.maxMm > 0
-                    ? `越框 +${effectiveStartPose.boxExceed.maxMm}mm`
-                    : '蓝框内贴合 ✓'}
-                </span>
-                <span className="truncate" style={{ color: 'var(--text-muted)' }}>
-                  拖车平移 · 拖柄调角 · 右键归零
-                </span>
-              </>
-            ) : cursorWorld && cursorGrid ? (
-              <>
-                <span>
-                  X <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.x.toFixed(3)}m</strong>
-                </span>
-                <span>
-                  Y <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.y.toFixed(3)}m</strong>
-                </span>
-                <span style={{ color: 'var(--text-muted)' }}>
-                  ({cursorGrid.x},{cursorGrid.y})
-                </span>
-                {hoveredEdgeId && (
-                  <span className="font-bold" style={{ color: 'var(--accent-text)' }}>
-                    {hoveredEdgeId}
-                  </span>
-                )}
-              </>
-            ) : (
-              <span className="truncate" style={{ color: 'var(--text-muted)' }}>
-                {toolMode === 'select'
-                  ? '拖拐点 (Shift吸附 50mm) · 双击插点 · 右键删点'
-                  : toolMode === 'startPose'
-                    ? '拖起跑车体平移 (Shift 5mm) · 拖车头圆柄调偏角 (Shift 1°) · 右键归零'
-                    : toolMode === 'topoToggle'
-                      ? '点击 A~I 走廊切换通畅 / 封锁'
-                      : toolMode === 'obstacle'
-                        ? '点击场地放 φ50mm 障碍 · 右键擦除'
-                        : toolMode === 'erase'
-                          ? '点击擦除动态障碍'
-                          : '点击发送米制 SET_TARGET'}
+                  <div className="flex flex-1 items-center gap-1.5 font-semibold min-w-0 overflow-hidden">
+                    <span
+                      className="w-2 h-2 rounded-full hud-pulse-dot shrink-0"
+                      style={{ backgroundColor: 'var(--cyan)' }}
+                    />
+                    <ScaraArmIcon className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--cyan)' }} />
+                    <span
+                      className="stage-hide-xs font-display tracking-[0.08em] uppercase text-[10px] shrink-0 whitespace-nowrap"
+                      style={{ color: 'var(--cyan)' }}
+                    >
+                      {activeScaraTask.source === 'live' ? 'LIVE EXEC' : 'SCARA EXEC'}
+                    </span>
+                    <span className="min-w-0 truncate">
+                      {activeScaraTask.stepCount > 0 ? (
+                        <>
+                          <strong className="font-mono-num" style={{ color: 'var(--text-primary)' }}>
+                            {activeScaraTask.name}
+                          </strong>
+                          <span className="ml-1 font-mono-num text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                            ({activeScaraTask.stepCount}点)
+                          </span>
+                        </>
+                      ) : (
+                        <strong style={{ color: 'var(--text-primary)' }}>{activeScaraTask.name}</strong>
+                      )}
+                      {activeScaraTask.taskSummary && (
+                        <span className="stage-hide-sm ml-1.5 font-normal text-[10.5px]" style={{ color: 'var(--text-secondary)' }}>
+                          · {activeScaraTask.taskSummary}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+
+                  {activeScaraTask.remainS !== undefined && (
+                    <span
+                      className="font-mono-num text-[11px] font-bold shrink-0 whitespace-nowrap pl-2 border-l"
+                      style={{ borderColor: 'var(--border-strong)', color: 'var(--cyan)' }}
+                    >
+                      T-{activeScaraTask.remainS.toFixed(1)}s
+                    </span>
+                  )}
+
+                  {/* 底部 1.5px 冰青实时微光倒计时进度条 */}
+                  <div
+                    className="absolute left-3 right-3 bottom-0 h-[1.5px] rounded-full overflow-hidden"
+                    style={{ backgroundColor: 'rgba(56, 189, 248, 0.16)' }}
+                  >
+                    <div
+                      className="h-full transition-[width] duration-75 ease-linear"
+                      style={{
+                        width: `${scaraProgressPct}%`,
+                        backgroundColor: 'var(--cyan)',
+                        boxShadow: '0 0 8px var(--cyan)',
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className="hud-pill pointer-events-none h-7 px-3 text-[11px] font-mono-num flex items-center gap-2.5 whitespace-nowrap overflow-hidden max-w-full"
+                  style={{ color: 'var(--text-secondary)', maxWidth: Math.max(size, 320) }}
+                >
+                  {toolMode === 'startPose' && effectiveStartPose ? (
+                    <>
+                      <span style={{ color: 'var(--accent-text)' }}>
+                        发车 Δ({effectiveStartPose.dxMm >= 0 ? '+' : ''}{effectiveStartPose.dxMm},
+                        {effectiveStartPose.dyMm >= 0 ? '+' : ''}{effectiveStartPose.dyMm})mm ·{' '}
+                        {effectiveStartPose.dYawDeg >= 0 ? '+' : ''}{effectiveStartPose.dYawDeg.toFixed(1)}°
+                      </span>
+                      <span
+                        className="font-semibold shrink-0"
+                        style={{
+                          color: effectiveStartPose.boxExceed.maxMm > 0 ? 'var(--danger)' : 'var(--success)',
+                        }}
+                      >
+                        {effectiveStartPose.boxExceed.maxMm > 0
+                          ? `越框 +${effectiveStartPose.boxExceed.maxMm}mm`
+                          : '蓝框内贴合 ✓'}
+                      </span>
+                      <span className="truncate stage-hide-sm" style={{ color: 'var(--text-muted)' }}>
+                        拖车平移 · 拖柄调角 · 右键归零
+                      </span>
+                    </>
+                  ) : cursorWorld && cursorGrid ? (
+                    <>
+                      <span>
+                        X <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.x.toFixed(3)}m</strong>
+                      </span>
+                      <span>
+                        Y <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.y.toFixed(3)}m</strong>
+                      </span>
+                      <span style={{ color: 'var(--text-muted)' }}>
+                        ({cursorGrid.x},{cursorGrid.y})
+                      </span>
+                      {hoveredEdgeId && (
+                        <span className="font-bold" style={{ color: 'var(--accent-text)' }}>
+                          {hoveredEdgeId}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+                      {toolMode === 'select'
+                        ? '拖拐点 (Shift吸附 50mm) · 双击插点 · 右键删点'
+                        : toolMode === 'startPose'
+                          ? '拖起跑车体平移 (Shift 5mm) · 拖车头圆柄调偏角 (Shift 1°) · 右键归零'
+                          : toolMode === 'topoToggle'
+                            ? '点击 A~I 走廊切换通畅 / 封锁'
+                            : toolMode === 'obstacle'
+                              ? '点击场地放 φ50mm 障碍 · 右键擦除'
+                              : toolMode === 'erase'
+                                ? '点击擦除动态障碍'
+                                : '点击发送米制 SET_TARGET'}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 监控模式专用：仅鼠标悬停地图时按需浮现的世界坐标胶囊（普通模式已并入地图下方状态行） */}
+        {monitorMode && cursorWorld && cursorGrid && (
+          <div
+            className="hud-pill pointer-events-none absolute bottom-3 left-3 z-20 px-3 py-1 text-[11px] font-mono-num flex items-center gap-2.5"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <span>
+              X <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.x.toFixed(3)}m</strong>
+            </span>
+            <span>
+              Y <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.y.toFixed(3)}m</strong>
+            </span>
+            <span style={{ color: 'var(--text-muted)' }}>
+              ({cursorGrid.x},{cursorGrid.y})
+            </span>
+            {hoveredEdgeId && (
+              <span className="font-bold" style={{ color: 'var(--accent-text)' }}>
+                {hoveredEdgeId}
               </span>
             )}
           </div>
         )}
       </div>
-
-      {/* 舞台右上角 Ghost 叠画参照胶囊（避开顶部工具栏，窄屏不重叠） */}
-      {!monitorMode && ghostGroupName && (
-        <div
-          className="hud-pill absolute top-14 right-3 z-20 px-2.5 py-1 text-[11px] flex items-center gap-2"
-          style={{
-            borderColor: 'rgba(192, 132, 252, 0.5)',
-            color: 'var(--text-primary)',
-          }}
-        >
-          <span
-            className="w-4 h-0.5 border-t-2 border-dashed inline-block"
-            style={{ borderColor: '#c084fc' }}
-          />
-          <span className="truncate max-w-[180px]" title={`画布虚线叠加对比：${ghostGroupName}`}>
-            Ghost: <strong>{ghostGroupName}</strong>
-          </span>
-          {onClearGhost && (
-            <button
-              type="button"
-              onClick={onClearGhost}
-              className="text-[10px] px-1 rounded hover:bg-[var(--bg-hover)]"
-              style={{ color: 'var(--text-muted)' }}
-              title="关闭 Ghost 轨迹叠画"
-            >
-              ✕
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* 监控模式专用：仅鼠标悬停地图时按需浮现的世界坐标胶囊（普通模式已并入地图下方状态行） */}
-      {monitorMode && cursorWorld && cursorGrid && (
-        <div
-          className="hud-pill pointer-events-none absolute bottom-3 left-3 z-20 px-3 py-1 text-[11px] font-mono-num flex items-center gap-2.5"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          <span>
-            X <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.x.toFixed(3)}m</strong>
-          </span>
-          <span>
-            Y <strong style={{ color: 'var(--text-primary)' }}>{cursorWorld.y.toFixed(3)}m</strong>
-          </span>
-          <span style={{ color: 'var(--text-muted)' }}>
-            ({cursorGrid.x},{cursorGrid.y})
-          </span>
-          {hoveredEdgeId && (
-            <span className="font-bold" style={{ color: 'var(--accent-text)' }}>
-              {hoveredEdgeId}
-            </span>
-          )}
-        </div>
-      )}
-
     </div>
   );
 };

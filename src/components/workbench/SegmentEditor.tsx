@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Bot, ChevronDown, ChevronRight, Zap } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, Zap } from 'lucide-react';
+import ScaraArmIcon from '../icons/ScaraArmIcon';
 import {
   BuiltSegmentTrajectory,
   PresetAction,
@@ -71,23 +72,26 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
     encodeSegmentTaskWord(segment, scaraManifest, scaraAllowFallback)
   );
   return (
-    <div className="wb-card p-3 space-y-3">
-      {/* 标题与快捷操作 */}
+    <div className="pt-3 mt-1 border-t space-y-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
+      {/* 标题与快捷操作（去盒套盒：直接平铺于检查器中，用清晰标题层级确立主次） */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: segment.color }} />
-          <h4 className="text-xs font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
-            段 {segment.index + 1}: {segment.name}
-          </h4>
+        <div className="min-w-0">
+          <div className="wb-section-title">SEGMENT INSPECTOR · #{String(segment.index + 1).padStart(2, '0')}</div>
+          <div className="flex items-center gap-1.5 mt-0.5">
+            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: segment.color }} />
+            <h4 className="text-[13px] font-semibold tracking-tight truncate" style={{ color: 'var(--text-primary)' }}>
+              {segment.name}
+            </h4>
+          </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          <button onClick={onPlaySegment} className="wb-btn text-[11px] py-1">
+          <button onClick={onPlaySegment} className="wb-btn text-[11px] !py-1">
             单段仿真
           </button>
           <button
             onClick={onSendSegment}
             disabled={!isSerialConnected}
-            className="wb-btn wb-btn-primary text-[11px] py-1"
+            className="wb-btn wb-btn-primary text-[11px] !py-1"
             title="向下位机下发本段米制 SET_PATH"
           >
             单段下发
@@ -112,8 +116,8 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
         </div>
       )}
 
-      {/* 核心运动参数网格 */}
-      <div className="grid grid-cols-2 gap-2.5">
+      {/* 核心运动参数（独立整行防窄侧栏挤爆，滑块更长更好微调） */}
+      <div className="space-y-3">
         <div>
           <label className="wb-label flex justify-between">
             <span>贝塞尔圆角半径 R</span>
@@ -148,52 +152,64 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
             onChange={(e) => onUpdateParam({ maxVelMps: parseFloat(e.target.value) })}
             className="wb-range w-full"
           />
-          <div className="grid grid-cols-3 gap-1 mt-1">
+          <div className="grid grid-cols-3 gap-1.5 mt-1.5">
             {SPEED_PRESETS.map((p) => (
               <button
                 key={p.id}
                 onClick={() => onUpdateParam({ maxVelMps: p.vMax })}
-                className={`wb-btn text-[10px] py-0.5 px-1 font-mono-num ${
-                  Math.abs(segment.maxVelMps - p.vMax) < 0.005 ? 'wb-btn-active' : ''
+                className={`wb-chip-btn ${
+                  Math.abs(segment.maxVelMps - p.vMax) < 0.005 ? 'active' : ''
                 }`}
               >
-                {p.label}{p.vMax.toFixed(2)}
+                {p.label} {p.vMax.toFixed(2)}
               </button>
             ))}
           </div>
         </div>
       </div>
 
-      {/* 本段运动耗时与定点原地转身摘要 */}
+      {/* 本段运动耗时与定点原地转身摘要（大号等宽关键数字抬头，确立视觉锚点） */}
       {trajectory && trajectory.valid && (
         <div
-          className="px-2.5 py-1.5 rounded-md text-[11px] font-mono-num flex flex-wrap items-center justify-between gap-1.5 border"
-          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+          className="py-2.5 border-y space-y-2 font-mono-num"
+          style={{ borderColor: 'var(--border-subtle)' }}
         >
-          <span>
-            纯运动 <strong style={{ color: 'var(--accent-text)' }}>{trajectory.travelTimeS.toFixed(2)}s</strong>
-          </span>
-          <span>
-            总计 <strong>{trajectory.totalTimeS.toFixed(2)}s</strong>
-          </span>
-          <span>
-            净空{' '}
-            <strong style={{ color: collision?.isSafe ? 'var(--success)' : 'var(--danger)' }}>
-              {collision ? `${collision.minClearanceMm.toFixed(1)}mm` : '--'}
-            </strong>
-          </span>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <div className="wb-section-title">TRAVEL</div>
+              <div className="text-[16px] font-bold leading-tight mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                {trajectory.travelTimeS.toFixed(2)}<span className="text-[10px] font-normal ml-0.5" style={{ color: 'var(--text-muted)' }}>s</span>
+              </div>
+            </div>
+            <div>
+              <div className="wb-section-title">TOTAL</div>
+              <div className="text-[16px] font-bold leading-tight mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                {trajectory.totalTimeS.toFixed(2)}<span className="text-[10px] font-normal ml-0.5" style={{ color: 'var(--text-muted)' }}>s</span>
+              </div>
+            </div>
+            <div>
+              <div className="wb-section-title">CLEARANCE</div>
+              <div
+                className="text-[16px] font-bold leading-tight mt-0.5"
+                style={{ color: collision?.isSafe ? 'var(--success)' : 'var(--danger)' }}
+              >
+                {collision ? `${collision.minClearanceMm.toFixed(1)}` : '--'}
+                <span className="text-[10px] font-normal ml-0.5" style={{ color: 'var(--text-muted)' }}>mm</span>
+              </div>
+            </div>
+          </div>
           <div
-            className="w-full text-[10px] pt-1 border-t flex flex-wrap items-center justify-between gap-1"
-            style={{ borderColor: 'var(--border-subtle)', color: effKin.isBoosted ? 'var(--accent-text)' : 'var(--text-muted)' }}
+            className="text-[10px] flex flex-wrap items-center justify-between gap-1"
+            style={{ color: effKin.isBoosted ? 'var(--text-secondary)' : 'var(--text-muted)' }}
           >
             <span>
-              {effKin.isBoosted ? '⚡MAX 自适应包络' : 'STD 稳态包络'}: a+{effKin.accelMps2.toFixed(2)} / a-{effKin.decelMps2.toFixed(2)} / a⊥{effKin.latAccelMps2.toFixed(2)} / ω{effKin.yawRateRadps.toFixed(2)}
+              {effKin.isBoosted ? '⚡MAX' : 'STD'} a+{effKin.accelMps2.toFixed(2)} / a-{effKin.decelMps2.toFixed(2)} / a⊥{effKin.latAccelMps2.toFixed(2)} / ω{effKin.yawRateRadps.toFixed(2)}
             </span>
             <span style={{ color: 'var(--cyan)' }}>宽区提前8cm稳角</span>
           </div>
           {trajectory.pivot && (
-            <div className="w-full text-[10px] pt-1 border-t" style={{ borderColor: 'var(--border-subtle)', color: 'var(--warning)' }}>
-              旋转允许点原地 S 曲线转身: ({trajectory.pivot.x.toFixed(2)}, {trajectory.pivot.y.toFixed(2)})m ·{' '}
+            <div className="text-[10px]" style={{ color: 'var(--warning)' }}>
+              原地转身: ({trajectory.pivot.x.toFixed(2)}, {trajectory.pivot.y.toFixed(2)})m ·{' '}
               {Math.round(radToDeg(trajectory.pivot.deltaYawRad))}° · T={trajectory.pivot.effectiveTimeS.toFixed(2)}s
             </div>
           )}
@@ -208,7 +224,7 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
             {segment.goalYawDeg}°
           </span>
         </label>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 min-w-0">
           <input
             type="number"
             min={-180}
@@ -216,16 +232,14 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
             step={5}
             value={segment.goalYawDeg}
             onChange={(e) => onUpdateParam({ goalYawDeg: Number(e.target.value) || 0 })}
-            className="wb-input font-mono-num w-20"
+            className="wb-input font-mono-num w-[68px] shrink-0"
           />
-          <div className="flex-1 grid grid-cols-4 gap-1">
+          <div className="flex-1 min-w-0 grid grid-cols-4 gap-1">
             {QUICK_YAWS.map((q) => (
               <button
                 key={q.deg}
                 onClick={() => onUpdateParam({ goalYawDeg: q.deg })}
-                className={`wb-btn text-[10px] py-1 px-1 font-mono-num ${
-                  segment.goalYawDeg === q.deg ? 'wb-btn-active' : ''
-                }`}
+                className={`wb-chip-btn ${segment.goalYawDeg === q.deg ? 'active' : ''}`}
               >
                 {q.label}
               </button>
@@ -281,7 +295,7 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
       {/* 本段绑定的 SCARA 动作组详情与航点步骤预览 */}
       {scaraMatch && (
         <div
-          className="px-2.5 py-2 rounded-lg border space-y-1.5 text-[10.5px]"
+          className="px-2.5 py-2 rounded-[4px] border space-y-1.5 text-[10.5px]"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: scaraDwellShort ? 'var(--warning)' : 'var(--border-subtle)',
@@ -295,7 +309,7 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
               style={{ color: 'var(--cyan)' }}
             >
               {showScaraSteps ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-              <Bot className="w-3.5 h-3.5" />
+              <ScaraArmIcon className="w-3.5 h-3.5" />
               <span>
                 SCARA: {scaraMatch.action.name} · {scaraMatch.action.stepCount}点 ·{' '}
                 {(scaraMatch.action.estDurationMs / 1000).toFixed(2)}s
@@ -400,7 +414,7 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
             return (
               <div
                 key={wi}
-                className="flex items-center gap-1.5 text-[11px] font-mono-num px-2 py-1 rounded"
+                className="flex items-center gap-1.5 text-[11px] font-mono-num px-2 py-1 rounded-[4px]"
                 style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}
               >
                 <span className="w-8 font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>

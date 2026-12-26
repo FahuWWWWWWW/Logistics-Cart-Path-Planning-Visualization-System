@@ -71,12 +71,11 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, commands, onClo
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4"
-      style={{ backgroundColor: 'rgba(5, 7, 11, 0.62)', backdropFilter: 'blur(6px)' }}
+      className="lucian-modal-backdrop fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4"
       onClick={onClose}
     >
       <div
-        className="hud-dock hud-corners w-full max-w-xl rounded-2xl overflow-hidden"
+        className="lucian-modal-panel hud-dock hud-corners w-full max-w-xl rounded-[6px] overflow-hidden"
         style={{ borderColor: 'var(--border-strong)' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -123,7 +122,7 @@ const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, commands, onClo
                   }}
                   className="w-full text-left px-3 py-2 rounded-xl flex items-center justify-between gap-3 transition-colors"
                   style={{
-                    backgroundColor: isAct ? 'var(--accent-soft)' : 'transparent',
+                    backgroundColor: isAct ? 'var(--bg-subtle)' : 'transparent',
                     color: item.danger ? 'var(--danger)' : 'var(--text-primary)',
                   }}
                 >

@@ -15,6 +15,18 @@ interface RightWorkbenchProps {
 }
 
 const WIDTH_KEY = 'gc2027_inspector_width_v1';
+const MIN_INSPECTOR_W = 300;
+const DEFAULT_INSPECTOR_W = 400;
+const MIN_STAGE_RESERVE_W = 520; // 为左侧 Rail + 中间 2.4m 舞台留足保底可视空间
+
+function computeMaxInspectorWidth(): number {
+  if (typeof window === 'undefined') return 560;
+  return Math.max(MIN_INSPECTOR_W, Math.min(560, window.innerWidth - MIN_STAGE_RESERVE_W));
+}
+
+function clampInspectorWidth(w: number): number {
+  return Math.max(MIN_INSPECTOR_W, Math.min(computeMaxInspectorWidth(), w));
+}
 
 const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   activeTab,
@@ -28,7 +40,8 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
 }) => {
   const [width, setWidth] = useState<number>(() => {
     const saved = Number(localStorage.getItem(WIDTH_KEY));
-    return Number.isFinite(saved) && saved >= 330 && saved <= 560 ? saved : 400;
+    const base = Number.isFinite(saved) && saved >= MIN_INSPECTOR_W ? saved : DEFAULT_INSPECTOR_W;
+    return clampInspectorWidth(base);
   });
   const [collapsed, setCollapsed] = useState(false);
   const draggingRef = useRef(false);
@@ -36,8 +49,7 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (!draggingRef.current) return;
-      const next = Math.max(330, Math.min(560, window.innerWidth - e.clientX));
-      setWidth(next);
+      setWidth(clampInspectorWidth(window.innerWidth - e.clientX));
     };
     const onUp = () => {
       if (draggingRef.current) {
@@ -46,11 +58,16 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
         document.body.style.userSelect = '';
       }
     };
+    const onResize = () => {
+      setWidth((prev) => clampInspectorWidth(prev));
+    };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('resize', onResize);
     };
   }, []);
 
@@ -138,23 +155,24 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
         borderColor: 'var(--border-subtle)',
       }}
     >
-      {/* 可拖拽左边缘分隔条 */}
+      {/* 可拖拽左边缘分隔条（支持双击一键恢复 400px 默认宽） */}
       <div
         onMouseDown={() => {
           draggingRef.current = true;
           document.body.style.cursor = 'col-resize';
           document.body.style.userSelect = 'none';
         }}
-        title="左右拖拽调整属性检查器宽度"
-        className="absolute left-0 top-0 bottom-0 w-1.5 z-20 cursor-col-resize hover:bg-[var(--accent-soft)] transition-colors"
+        onDoubleClick={() => setWidth(clampInspectorWidth(DEFAULT_INSPECTOR_W))}
+        title="左右拖拽调整属性检查器宽度 · 双击恢复默认 400px"
+        className="absolute left-0 top-0 bottom-0 w-1.5 z-20 cursor-col-resize hover:bg-[var(--cyan-border)] transition-colors"
       />
 
-      {/* 胶囊三页签 + 收起按钮 */}
+      {/* Linear / Foxglove 极简下划线三页签 + 收起按钮（彻底去掉厚重胶囊框） */}
       <div
-        className="px-3 pt-2.5 pb-2 border-b flex items-center gap-1.5 shrink-0 select-none"
+        className="px-3 h-10 border-b flex items-center justify-between gap-2 shrink-0 select-none"
         style={{ borderColor: 'var(--border-subtle)' }}
       >
-        <div className="wb-segmented flex-1 grid grid-cols-3">
+        <div className="flex-1 flex items-center gap-1 h-full">
           {tabs.map((t) => {
             const Icon = t.icon;
             const isActive = activeTab === t.id;
@@ -162,14 +180,24 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
               <button
                 key={t.id}
                 onClick={() => onTabChange(t.id)}
-                className={`wb-seg-btn !py-1.5 ${isActive ? 'active' : ''}`}
+                className="relative flex-1 h-full inline-flex items-center justify-center gap-1.5 text-[11.5px] transition-colors cursor-pointer"
+                style={{
+                  color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
+                  fontWeight: isActive ? 600 : 500,
+                }}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">{t.label}</span>
                 {t.dot && (
                   <span
                     className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: isActive ? 'var(--accent-fg)' : t.dot }}
+                    style={{ backgroundColor: t.dot }}
+                  />
+                )}
+                {isActive && (
+                  <span
+                    className="absolute bottom-0 left-2 right-2 h-[2px] rounded-t-full"
+                    style={{ backgroundColor: 'var(--accent)' }}
                   />
                 )}
               </button>
@@ -179,8 +207,7 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
 
         <button
           onClick={() => setCollapsed(true)}
-          className="p-1.5 rounded-full transition-colors hover:bg-[var(--bg-hover)] shrink-0"
-          style={{ color: 'var(--text-muted)' }}
+          className="wb-icon-btn shrink-0"
           title="收起属性检查器，最大化画布视野"
         >
           <ChevronRight className="w-4 h-4" />
@@ -192,9 +219,11 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
 
       {/* 内容区 */}
       <div className="flex-1 min-h-0 overflow-y-auto p-3">
-        {activeTab === 'segments' && segmentsContent}
-        {activeTab === 'serial' && serialContent}
-        {activeTab === 'field' && fieldContent}
+        <div key={activeTab} className="lucian-fade-in">
+          {activeTab === 'segments' && segmentsContent}
+          {activeTab === 'serial' && serialContent}
+          {activeTab === 'field' && fieldContent}
+        </div>
       </div>
     </aside>
   );

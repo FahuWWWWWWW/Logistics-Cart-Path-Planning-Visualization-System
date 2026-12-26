@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bot,
   ChevronDown,
   ChevronRight,
   Cpu,
+  Download,
   FolderOpen,
   Hammer,
   Move,
@@ -15,6 +15,7 @@ import {
   Upload,
   Zap,
 } from 'lucide-react';
+import ScaraArmIcon from '../icons/ScaraArmIcon';
 import {
   DynamicObstacle,
   FirmwareDirInfo,
@@ -47,8 +48,9 @@ import {
   TOPO_EDGES,
   TUNABLE_STATIONS,
 } from '../../core/constants';
-import { generatePresetRouteHeader, generatePresetRouteHeaderBundle } from '../../core/exporter';
+import { downloadTextFile, generatePresetRouteHeader, generatePresetRouteHeaderBundle } from '../../core/exporter';
 import { computeDwellBackfillPlan } from '../../core/scaraManifest';
+import { buildScaraMissionBrief } from '../../core/scaraMissionBrief';
 import { usePlannerContext } from '../../contexts/PlannerContext';
 import { useAppToast } from '../../contexts/AppToastContext';
 
@@ -156,6 +158,7 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
   const scaraFileInputRef = useRef<HTMLInputElement>(null);
   const isDesktop = isElectronDesktop();
   const {
+    planner,
     scaraManifest,
     scaraAllowFallback,
     setScaraAllowFallback,
@@ -784,12 +787,32 @@ const FieldExportTab: React.FC<FieldExportTabProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             <span className="ef-tag">SCARA</span>
-            <Bot className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--cyan)' }} />
+            <ScaraArmIcon className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--cyan)' }} />
             <span className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
               SCARA 动作组联动
             </span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const brief = buildScaraMissionBrief({
+                  routeName: activeGroupName || 'Route',
+                  segments,
+                  missionConfig: planner.missionConfig,
+                });
+                downloadTextFile('scara_mission_brief.json', JSON.stringify(brief, null, 2));
+                pushToast(
+                  `已导出 scara_mission_brief.json（${brief.actionTemplates.length} 组参考动作需求，可导入 scara_visualizer.html 一键合成）`,
+                  'success'
+                );
+              }}
+              className="wb-btn text-[10px] !py-0.5 !px-2"
+              title="打包导出当前路线的 SCARA 动作需求包 (scara_mission_brief.json) 给 SCARA 仿真端生成参考动作组"
+            >
+              <Download className="w-3 h-3" />
+              <span>导出需求</span>
+            </button>
             <button
               type="button"
               onClick={() => scaraFileInputRef.current?.click()}

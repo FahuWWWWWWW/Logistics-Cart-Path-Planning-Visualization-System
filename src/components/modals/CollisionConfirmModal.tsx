@@ -26,12 +26,11 @@ const CollisionConfirmModal: React.FC<CollisionConfirmModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ backgroundColor: 'rgba(0, 0, 0, 0.55)', backdropFilter: 'blur(3px)' }}
+      className="lucian-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={onCancel}
     >
       <div
-        className="wb-panel w-full max-w-md overflow-hidden"
+        className="lucian-modal-panel wb-panel w-full max-w-md rounded-[6px] overflow-hidden"
         style={{ borderColor: 'var(--danger)' }}
         onClick={(e) => e.stopPropagation()}
       >

@@ -46,13 +46,13 @@ export const AppToastProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             return (
               <div
                 key={t.id}
-                className="hud-pill px-3.5 py-2 text-xs font-medium flex items-center gap-2"
+                className="lucian-toast-in hud-pill px-3.5 py-2 text-xs font-medium flex items-center gap-2"
                 style={{
-                  borderColor: color,
+                  borderColor: t.level === 'info' ? 'var(--border-strong)' : color,
                   color: 'var(--text-primary)',
                 }}
               >
-                <span className="inline-block w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                <span className="inline-block w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: t.level === 'info' ? 'var(--cyan)' : color }} />
                 <span>{t.message}</span>
               </div>
             );

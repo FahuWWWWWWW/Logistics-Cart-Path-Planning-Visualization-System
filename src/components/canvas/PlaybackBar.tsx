@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
-import { Activity, Bot, ChevronDown, ChevronUp, GitCompareArrows, Pause, Play, RotateCcw } from 'lucide-react';
+import { Activity, ChevronDown, ChevronUp, GitCompareArrows, Pause, Play, RotateCcw } from 'lucide-react';
 import { BuiltSegmentTrajectory, RouteSegmentConfig, SegmentCollisionReport } from '../../types';
 import { DualCarSyncDelta } from '../../core/telemetryAnalysis';
 import { PlaybackPose, PlaybackScope, PlaybackSpeed } from '../../hooks/usePlayback';
-import { ActiveScaraTaskBanner } from './HudOverlays';
 import TelemetryProfileChart from './TelemetryProfileChart';
 
 interface PlaybackBarProps {
@@ -29,7 +28,6 @@ interface PlaybackBarProps {
   dualReplayOffsetS?: number;
   onChangeDualReplayOffset?: (offsetS: number) => void;
   dualSyncDelta?: DualCarSyncDelta | null;
-  activeScaraTask?: ActiveScaraTaskBanner | null;
 }
 
 export const PlaybackBar: React.FC<PlaybackBarProps> = ({
@@ -55,13 +53,12 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
   dualReplayOffsetS = 0,
   onChangeDualReplayOffset,
   dualSyncDelta = null,
-  activeScaraTask = null,
 }) => {
   const [showChart, setShowChart] = useState(true);
 
   return (
     <div
-      className="px-3 py-2 border-t space-y-2 shrink-0 select-none z-20"
+      className="relative px-3 py-2 border-t flex flex-col gap-2 shrink-0 select-none z-20"
       style={{
         borderColor: 'var(--border-subtle)',
         backgroundColor: 'var(--bg-panel)',
@@ -230,87 +227,53 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
         </button>
       </div>
 
-      {/* 仿真/实车到达终点进入停顿窗口时的 SCARA 作业任务 HUD 提示条 */}
-      {activeScaraTask && (
-        <div
-          className="px-2.5 py-1 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-[11px]"
-          style={{
-            backgroundColor: 'var(--cyan-soft)',
-            borderColor: 'var(--cyan)',
-            color: 'var(--cyan)',
-          }}
-        >
-          <div className="inline-flex items-center gap-1.5 font-semibold">
-            <span className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: 'var(--cyan)' }} />
-            <Bot className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              正在执行对应工作任务：
-              {activeScaraTask.stepCount > 0 ? (
-                <>
-                  <strong className="font-mono-num">{activeScaraTask.name}</strong>（
-                  <span className="font-mono-num">{activeScaraTask.stepCount}</span> 点）
-                </>
-              ) : (
-                <strong>{activeScaraTask.name}</strong>
-              )}
-              {activeScaraTask.taskSummary && (
-                <span className="ml-1.5 font-normal opacity-90">· {activeScaraTask.taskSummary}</span>
-              )}
-            </span>
+      {/* 固定单行高度的四轮麦轮动力学与姿态状态行（容器级自适应，严禁换行与裁切） */}
+      <div
+        className="h-7 flex items-center justify-between gap-2 flex-nowrap overflow-hidden text-[11px] font-mono-num pt-1 border-t"
+        style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+      >
+        {pose ? (
+          <>
+            <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+              <span className="ef-tag shrink-0">SEG {String(pose.segmentIndex + 1).padStart(2, '0')}</span>
+              <span className="font-sans font-semibold text-xs truncate" style={{ color: 'var(--text-primary)' }}>
+                {pose.segmentName}
+              </span>
+              <span className="stage-hide-md shrink-0" style={{ color: 'var(--text-muted)' }}>
+                ({pose.x.toFixed(2)}, {pose.y.toFixed(2)})m
+              </span>
+            </div>
+
+            {attitudeSlot}
+
+            <div className="stage-hide-md flex items-center gap-1 text-[10px] shrink-0 whitespace-nowrap">
+              <span style={{ color: 'var(--text-muted)' }}>RPM</span>
+              {(['FL', 'FR', 'RL', 'RR'] as const).map((label, i) => {
+                const rpm = pose.wheelRpm[i];
+                const color = rpm > 5 ? 'var(--success)' : rpm < -5 ? 'var(--danger)' : 'var(--text-muted)';
+                return (
+                  <span
+                    key={label}
+                    className="px-1.5 py-0.5 rounded-[3px] border"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <span style={{ color: 'var(--text-muted)' }}>{label} </span>
+                    <span style={{ color }}>{rpm > 0 ? `+${rpm}` : rpm}</span>
+                  </span>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <div className="flex items-center justify-between w-full gap-2 min-w-0">
+            <span className="wb-section-title truncate">STANDBY · READY FOR SIMULATION</span>
+            {attitudeSlot}
           </div>
-          <span className="font-mono-num text-[10px]">
-            {activeScaraTask.source === 'live' ? 'LIVE 实车停顿窗口' : 'SIM 仿真停顿窗口'}
-            {activeScaraTask.remainS !== undefined ? ` · 剩余 ${activeScaraTask.remainS.toFixed(1)}s` : ''}
-          </span>
-        </div>
-      )}
-
-      {/* 精简四轮麦轮动力学状态行 */}
-      {pose && (
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num pt-1 border-t"
-          style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="ef-tag">SEG {String(pose.segmentIndex + 1).padStart(2, '0')}</span>
-            <span className="font-sans font-semibold text-xs" style={{ color: 'var(--text-primary)' }}>
-              {pose.segmentName}
-            </span>
-            <span style={{ color: 'var(--text-muted)' }}>
-              ({pose.x.toFixed(2)}, {pose.y.toFixed(2)})m
-            </span>
-          </div>
-
-          {attitudeSlot}
-
-          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-            <span style={{ color: 'var(--text-muted)' }}>MECANUM RPM</span>
-            {(['FL', 'FR', 'RL', 'RR'] as const).map((label, i) => {
-              const rpm = pose.wheelRpm[i];
-              const color = rpm > 5 ? 'var(--success)' : rpm < -5 ? 'var(--danger)' : 'var(--text-muted)';
-              return (
-                <span
-                  key={label}
-                  className="px-1.5 py-0.5 rounded-md border"
-                  style={{
-                    backgroundColor: 'var(--bg-elevated)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
-                >
-                  <span style={{ color: 'var(--text-muted)' }}>{label} </span>
-                  <span style={{ color }}>{rpm > 0 ? `+${rpm}` : rpm}</span>
-                </span>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {!pose && attitudeSlot && (
-        <div className="pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-          {attitudeSlot}
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 };

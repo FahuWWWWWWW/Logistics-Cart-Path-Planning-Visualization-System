@@ -9,7 +9,6 @@ import {
   Plus,
   RotateCcw,
   ShieldAlert,
-  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -167,12 +166,11 @@ const CreateRouteGroupModal: React.FC<CreateRouteGroupModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3"
-      style={{ backgroundColor: 'rgba(0, 0, 0, 0.58)', backdropFilter: 'blur(3px)' }}
+      className="lucian-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-3"
       onClick={onClose}
     >
       <div
-        className="hud-dock hud-corners w-full max-w-2xl max-h-[90vh] rounded-2xl flex flex-col overflow-hidden"
+        className="lucian-modal-panel hud-dock hud-corners w-full max-w-2xl max-h-[90vh] rounded-[6px] flex flex-col overflow-hidden"
         style={{ borderColor: 'var(--border-strong)' }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -210,7 +208,7 @@ const CreateRouteGroupModal: React.FC<CreateRouteGroupModalProps> = ({
                     className="text-[10px] inline-flex items-center gap-0.5 hover:underline"
                     style={{ color: 'var(--accent-text)' }}
                   >
-                    <Sparkles className="w-2.5 h-2.5" />
+                    <RotateCcw className="w-2.5 h-2.5" />
                     恢复自动命名
                   </button>
                 )}

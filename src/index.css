@@ -2,102 +2,125 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ==================== 浅色模式 · Endfield Technical White HUD ==================== */
+/* ==================== 浅色模式 · SpaceX Aerospace Blueprint ==================== */
 :root {
   color-scheme: light;
 
-  --bg-app: #f0f2f6;
-  --bg-stage: radial-gradient(circle at 50% 45%, #ffffff 0%, #e5e9f0 85%);
+  --bg-app: #f4f6f9;
+  --bg-stage: radial-gradient(circle at 50% 42%, #ffffff 0%, #e9eef5 85%);
   --bg-surface: #ffffff;
-  --bg-panel: rgba(255, 255, 255, 0.84);
-  --bg-elevated: #f5f7fa;
-  --bg-subtle: #e2e6ee;
-  --bg-hover: #eaedf4;
+  --bg-panel: rgba(255, 255, 255, 0.90);
+  --bg-elevated: #f1f5f9;
+  --bg-subtle: #e2e8f0;
+  --bg-hover: #e5ebf3;
 
-  --border-subtle: rgba(15, 23, 42, 0.10);
-  --border-strong: rgba(15, 23, 42, 0.22);
-  --border-accent: rgba(217, 160, 0, 0.55);
+  --border-subtle: rgba(15, 23, 42, 0.12);
+  --border-strong: rgba(15, 23, 42, 0.26);
+  --border-accent: rgba(2, 132, 199, 0.45);
 
-  --text-primary: #0b0e14;
+  --text-primary: #0a0c10;
   --text-secondary: #334155;
   --text-muted: #64748b;
 
-  /* Endfield 战术黄（浅色高对比） */
-  --accent: #e5b200;
-  --accent-hover: #cfa000;
-  --accent-fg: #0b0e14;
-  --accent-text: #8a6200;
-  --accent-soft: rgba(255, 208, 31, 0.26);
-  --accent-border: rgba(202, 138, 4, 0.45);
+  /* SpaceX 高对比主激活（浅色炭黑反转） */
+  --accent: #0a0c10;
+  --accent-hover: #1e293b;
+  --accent-fg: #ffffff;
+  --accent-text: #0a0c10;
+  --accent-soft: rgba(15, 23, 42, 0.08);
+  --accent-border: rgba(15, 23, 42, 0.28);
 
-  /* SpaceX 遥测语义辅色 */
-  --cyan: #0891b2;
-  --cyan-soft: rgba(8, 145, 178, 0.13);
+  /* Crew Dragon 航天蓝辅色与配给制遥测语义色 */
+  --cyan: #0284c7;
+  --cyan-soft: rgba(2, 132, 199, 0.11);
+  --cyan-border: rgba(2, 132, 199, 0.38);
+  --brass: #0284c7;
+  --brass-soft: rgba(2, 132, 199, 0.10);
   --success: #059669;
-  --success-soft: rgba(5, 150, 105, 0.13);
+  --success-soft: rgba(5, 150, 105, 0.12);
   --warning: #d97706;
-  --warning-soft: rgba(217, 119, 6, 0.14);
-  --danger: #e11d48;
-  --danger-soft: rgba(225, 29, 72, 0.12);
+  --warning-soft: rgba(217, 119, 6, 0.13);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.12);
 
-  --dock-blur: blur(16px) saturate(145%);
-  --dock-inner-glow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
-  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06);
-  --shadow-md: 0 10px 28px rgba(15, 23, 42, 0.10);
-  --shadow-lg: 0 20px 50px rgba(15, 23, 42, 0.16);
+  --stage-dot: rgba(15, 23, 42, 0.05);
+  --surface-sheen: linear-gradient(90deg, transparent 0%, rgba(2, 132, 199, 0.28) 50%, transparent 100%);
+  --spotlight-border: rgba(15, 23, 42, 0.32);
 
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --dock-blur: blur(14px) saturate(125%);
+  --dock-inner-glow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.10);
+  --shadow-lg: 0 22px 54px rgba(15, 23, 42, 0.16);
+
+  --ease-lucian: cubic-bezier(0.22, 1, 0.36, 1);
+  --font-display: 'Bahnschrift Condensed', 'Bahnschrift', 'Space Grotesk', 'DIN Condensed', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  --font-sans: 'Bahnschrift', 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-/* ==================== 深色模式（默认）· Endfield × SpaceX Obsidian HUD ==================== */
+/* ==================== 深色模式（默认）· SpaceX Mission Telemetry × Crew Dragon ==================== */
 .dark {
   color-scheme: dark;
 
-  --bg-app: #08090c;
-  --bg-stage: radial-gradient(circle at 50% 48%, #121620 0%, #08090c 78%);
-  --bg-surface: #0f1219;
-  --bg-panel: rgba(15, 18, 25, 0.78);
-  --bg-elevated: #161a24;
-  --bg-subtle: #1f2533;
-  --bg-hover: #252d3e;
+  --bg-app: #000000;
+  --bg-stage: radial-gradient(circle at 50% 44%, #080b10 0%, #000000 72%);
+  --bg-surface: #050507;
+  --bg-panel: rgba(4, 4, 6, 0.90);
+  --bg-elevated: #0b0b0e;
+  --bg-subtle: #121216;
+  --bg-hover: #1a1a20;
 
-  --border-subtle: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.18);
-  --border-accent: rgba(255, 208, 31, 0.42);
+  --border-subtle: rgba(58, 58, 63, 0.68);
+  --border-strong: #3a3a3f;
+  --border-accent: rgba(255, 255, 255, 0.55);
 
-  --text-primary: #f3f5f8;
-  --text-secondary: #c2cad8;
-  --text-muted: #7f8a9f;
+  --text-primary: #f0f0fa;
+  --text-secondary: #a1a1aa;
+  --text-muted: #6e6e78;
 
-  /* 终末地标志性工业战术黄 hsl(47 100% 56%) */
-  --accent: #ffd01f;
-  --accent-hover: #ffdb4d;
-  --accent-fg: #090b0f;
-  --accent-text: #ffd01f;
-  --accent-soft: rgba(255, 208, 31, 0.15);
-  --accent-border: rgba(255, 208, 31, 0.48);
+  /* SpaceX 纯白反黑主激活 */
+  --accent: #ffffff;
+  --accent-hover: #f0f0fa;
+  --accent-fg: #000000;
+  --accent-text: #ffffff;
+  --accent-soft: rgba(255, 255, 255, 0.10);
+  --accent-border: rgba(255, 255, 255, 0.42);
 
-  /* SpaceX 遥测高对比辅色 */
-  --cyan: #22d3ee;
-  --cyan-soft: rgba(34, 211, 238, 0.14);
-  --success: #10b981;
-  --success-soft: rgba(16, 185, 129, 0.15);
+  /* Crew Dragon 航天冰青与配给制功能遥测色 */
+  --cyan: #38bdf8;
+  --cyan-soft: rgba(56, 189, 248, 0.12);
+  --cyan-border: rgba(56, 189, 248, 0.44);
+  --brass: #38bdf8;
+  --brass-soft: rgba(56, 189, 248, 0.12);
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, 0.13);
   --warning: #f59e0b;
-  --warning-soft: rgba(245, 158, 11, 0.16);
-  --danger: #f43f5e;
-  --danger-soft: rgba(244, 63, 94, 0.16);
+  --warning-soft: rgba(245, 158, 11, 0.14);
+  --danger: #ff3b30;
+  --danger-soft: rgba(255, 59, 48, 0.16);
 
-  --dock-blur: blur(16px) saturate(145%);
-  --dock-inner-glow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.40);
-  --shadow-md: 0 12px 34px rgba(0, 0, 0, 0.56);
-  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.72);
+  --stage-dot: rgba(240, 240, 250, 0.032);
+  --surface-sheen: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.28) 50%, transparent 100%);
+  --spotlight-border: rgba(255, 255, 255, 0.34);
+
+  --dock-blur: blur(12px) saturate(120%);
+  --dock-inner-glow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.65);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.78);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.90), 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
-/* 树莓派低功耗省电模式可关闭模糊 */
+/* 树莓派低功耗省电模式：关闭高斯模糊、点阵纹理与入场动画 */
 .perf-lite {
   --dock-blur: none;
+  --stage-dot: transparent;
+}
+.perf-lite .lucian-fade-in,
+.perf-lite .lucian-modal-backdrop,
+.perf-lite .lucian-modal-panel,
+.perf-lite .lucian-toast-in {
+  animation: none !important;
 }
 
 /* Electron 无边框深色 HUD 原生窗口拖动区 */
@@ -116,7 +139,7 @@
   box-sizing: border-box;
 }
 
-/* 消除鼠标点击后的浏览器原生蓝色焦点轮廓，键盘导航保留 Endfield 战术黄焦点环 */
+/* 消除鼠标点击后的浏览器原生蓝色焦点轮廓，键盘导航保留高对比柔光焦点环 */
 button:focus:not(:focus-visible),
 input:focus:not(:focus-visible),
 select:focus:not(:focus-visible),
@@ -125,7 +148,7 @@ select:focus:not(:focus-visible),
 }
 button:focus-visible,
 select:focus-visible {
-  outline: 1.5px solid var(--accent);
+  outline: 1.5px solid var(--border-accent);
   outline-offset: 2px;
 }
 
@@ -140,6 +163,7 @@ body,
   background-color: var(--bg-app);
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 .font-mono-num {
@@ -147,7 +171,19 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* 细滚动条 */
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: 0.03em;
+}
+
+/* 全站 Lucide 图标锐利精雕化：细线 1.55px + 方角利落折线，彻底去除圆滚滚卡通感 */
+svg.lucide {
+  stroke-width: 1.55;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+/* 极细隐形滚动条 */
 ::-webkit-scrollbar {
   width: 5px;
   height: 5px;
@@ -163,6 +199,7 @@ body,
   background: var(--text-muted);
 }
 
+/* ==================== Lucian 轻盈微动效关键帧 ==================== */
 @keyframes hudPulse {
   0%, 100% {
     opacity: 1;
@@ -174,12 +211,88 @@ body,
   }
 }
 
+@keyframes lucianFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes lucianBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes lucianModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes lucianToastIn {
+  from {
+    opacity: 0;
+    transform: translateX(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
 .hud-pulse-dot {
   animation: hudPulse 1.8s ease-in-out infinite;
 }
 
+.lucian-fade-in {
+  animation: lucianFadeIn 0.2s var(--ease-lucian) both;
+}
+
+.lucian-modal-backdrop {
+  background-color: rgba(4, 4, 7, 0.68);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: lucianBackdropIn 0.16s ease-out both;
+}
+
+:root:not(.dark) .lucian-modal-backdrop {
+  background-color: rgba(15, 23, 42, 0.34);
+}
+
+.lucian-modal-panel {
+  animation: lucianModalIn 0.22s var(--ease-lucian) both;
+  box-shadow: var(--shadow-lg), var(--dock-inner-glow);
+}
+
+.lucian-toast-in {
+  animation: lucianToastIn 0.24s var(--ease-lucian) both;
+}
+
 @layer components {
-  /* Apple 磨砂浮岛容器 */
+  /* Lucian 工程微点阵舞台背景（低噪极克制，纯 CSS 零 GPU 负担） */
+  .lucian-stage-bg {
+    background-color: var(--bg-app);
+    background-image:
+      radial-gradient(var(--stage-dot) 1px, transparent 1px),
+      var(--bg-stage);
+    background-size: 22px 22px, 100% 100%;
+    background-position: center center, center center;
+  }
+
+  /* 磨砂浮岛容器（极细发丝线 + 顶部 1px 玻璃高光） */
   .hud-dock {
     background-color: var(--bg-panel);
     border: 1px solid var(--border-subtle);
@@ -189,83 +302,139 @@ body,
   }
 
   .hud-pill {
-    background-color: var(--bg-panel);
-    border: 1px solid var(--border-subtle);
-    border-radius: 9999px;
+    background-color: rgba(0, 0, 0, 0.84);
+    border: 1px solid var(--border-strong);
+    border-radius: 32px;
     backdrop-filter: var(--dock-blur);
     -webkit-backdrop-filter: var(--dock-blur);
-    box-shadow: var(--shadow-md), var(--dock-inner-glow);
+    box-shadow: var(--shadow-md);
+  }
+  :root:not(.dark) .hud-pill {
+    background-color: var(--bg-panel);
   }
 
-  /* 终末地 / SpaceX 角落精密准星微标（克制应用于关键遥测卡片） */
+  /* SpaceX 顶部 1px 发丝高光线 */
   .hud-corners {
     position: relative;
   }
-  .hud-corners::before,
-  .hud-corners::after {
+  .hud-corners::before {
     content: '';
     position: absolute;
-    width: 8px;
-    height: 8px;
-    pointer-events: none;
-    border-color: var(--accent);
-    opacity: 0.72;
-  }
-  .hud-corners::before {
     top: -1px;
-    left: -1px;
-    border-top: 1.5px solid var(--accent);
-    border-left: 1.5px solid var(--accent);
-    border-top-left-radius: 6px;
-  }
-  .hud-corners::after {
-    bottom: -1px;
-    right: -1px;
-    border-bottom: 1.5px solid var(--accent);
-    border-right: 1.5px solid var(--accent);
-    border-bottom-right-radius: 6px;
+    left: 14%;
+    right: 14%;
+    height: 1px;
+    pointer-events: none;
+    background: var(--surface-sheen);
+    z-index: 2;
   }
 
-  /* 终末地等宽序号微标 */
+  /* Lucian 聚光悬停卡片（渐变边框反馈 + 轻柔表面高光） */
+  .lucian-spotlight {
+    position: relative;
+    transition:
+      background-color 0.16s var(--ease-lucian),
+      border-color 0.16s var(--ease-lucian),
+      box-shadow 0.18s var(--ease-lucian),
+      transform 0.14s var(--ease-lucian);
+  }
+  .lucian-spotlight:hover {
+    border-color: var(--spotlight-border);
+    box-shadow: var(--shadow-sm);
+  }
+
+  /* SpaceX 紧凑等宽索引微标（3px 航天锐角） */
   .ef-tag {
     display: inline-flex;
     align-items: center;
-    font-family: var(--font-mono);
+    font-family: var(--font-display);
     font-size: 10px;
     font-weight: 700;
-    letter-spacing: 0.04em;
-    padding: 1px 5px;
-    border-radius: 4px;
-    background-color: var(--accent-soft);
-    color: var(--accent);
-    line-height: 1.25;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border-strong);
+    color: var(--text-secondary);
+    line-height: 1.3;
   }
   :root:not(.dark) .ef-tag {
-    color: #926700;
+    background-color: var(--accent-soft);
+    border-color: var(--border-strong);
   }
 
+  /* 德标 DIN 航天节标题与扁平图标键 */
+  .wb-section-title {
+    font-family: var(--font-display);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .wb-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 4px;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background-color 0.14s var(--ease-lucian), color 0.14s var(--ease-lucian), border-color 0.14s ease;
+  }
+  .wb-icon-btn:hover:not(:disabled) {
+    background-color: var(--bg-hover);
+    color: var(--text-primary);
+  }
+  .wb-icon-btn.active {
+    background-color: var(--accent-soft);
+    color: var(--text-primary);
+  }
+  .wb-icon-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  .wb-divider-v {
+    width: 1px;
+    height: 16px;
+    flex-shrink: 0;
+    background-color: var(--border-subtle);
+  }
+
+  /* 内部舱体：硬朗 4px 航天锐角 + #3a3a3f 发丝线 */
   .wb-panel {
     background-color: var(--bg-surface);
-    border: 1px solid var(--border-subtle);
-    border-radius: 14px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
     box-shadow: var(--shadow-sm);
   }
 
   .wb-card {
+    background-color: rgba(10, 10, 13, 0.88);
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    transition: border-color 0.16s var(--ease-lucian), background-color 0.16s var(--ease-lucian);
+  }
+  :root:not(.dark) .wb-card {
     background-color: var(--bg-elevated);
-    border: 1px solid var(--border-subtle);
-    border-radius: 12px;
   }
 
-  /* Apple 胶囊分段切换组 */
+  /* 内部硬朗分段切换组（4px 外框 + 3px 内键） */
   .wb-segmented {
     display: inline-flex;
     align-items: center;
-    padding: 3px;
+    padding: 2px;
     gap: 2px;
-    border-radius: 9999px;
+    border-radius: 4px;
+    background-color: #000000;
+    border: 1px solid var(--border-strong);
+  }
+  :root:not(.dark) .wb-segmented {
     background-color: var(--bg-elevated);
-    border: 1px solid var(--border-subtle);
   }
 
   .wb-seg-btn {
@@ -274,11 +443,16 @@ body,
     justify-content: center;
     gap: 5px;
     padding: 4px 10px;
+    font-family: var(--font-display);
     font-size: 11px;
-    font-weight: 500;
-    border-radius: 9999px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    border-radius: 3px;
     color: var(--text-muted);
-    transition: all 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+    transition:
+      background-color 0.16s var(--ease-lucian),
+      color 0.16s var(--ease-lucian),
+      transform 0.12s ease;
     cursor: pointer;
     white-space: nowrap;
   }
@@ -291,46 +465,62 @@ body,
   .wb-seg-btn.active {
     background-color: var(--accent);
     color: var(--accent-fg);
-    font-weight: 600;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+    font-weight: 700;
   }
 
   .wb-seg-btn:disabled {
-    opacity: 0.42;
+    opacity: 0.4;
     cursor: not-allowed;
   }
 
+  /* SpaceX 32px 幽灵描边胶囊按钮（与 scara_visualizer.html .spx-pill 100% 同宗） */
   .wb-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 5px;
-    padding: 5px 11px;
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1.2;
+    padding: 5px 12px;
+    font-family: var(--font-display);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.15;
     white-space: nowrap;
     flex-shrink: 0;
-    border-radius: 9999px;
-    border: 1px solid var(--border-subtle);
-    background-color: var(--bg-elevated);
+    border-radius: 32px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background-color: rgba(0, 0, 0, 0.65);
     color: var(--text-primary);
     cursor: pointer;
     user-select: none;
-    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+    transition:
+      background-color 0.16s ease,
+      border-color 0.16s ease,
+      color 0.16s ease,
+      box-shadow 0.16s ease,
+      transform 0.1s ease,
+      opacity 0.15s ease;
   }
-
-  .wb-btn:hover:not(:disabled) {
-    background-color: var(--bg-hover);
+  :root:not(.dark) .wb-btn {
+    background-color: rgba(255, 255, 255, 0.85);
     border-color: var(--border-strong);
   }
 
+  .wb-btn:hover:not(:disabled) {
+    border-color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.12);
+  }
+  :root:not(.dark) .wb-btn:hover:not(:disabled) {
+    border-color: var(--text-primary);
+    background-color: var(--bg-hover);
+  }
+
   .wb-btn:active:not(:disabled) {
-    transform: scale(0.98);
+    transform: scale(0.975);
   }
 
   .wb-btn:disabled {
-    opacity: 0.4;
+    opacity: 0.36;
     cursor: not-allowed;
   }
 
@@ -338,109 +528,137 @@ body,
     background-color: var(--accent);
     border-color: var(--accent);
     color: var(--accent-fg);
-    font-weight: 600;
+    font-weight: 700;
   }
 
   .wb-btn-primary:hover:not(:disabled) {
     background-color: var(--accent-hover);
     border-color: var(--accent-hover);
+    color: var(--accent-fg);
   }
 
   .wb-btn-active {
-    background-color: var(--accent-soft);
-    border-color: var(--accent-border);
-    color: var(--accent);
-    font-weight: 600;
-  }
-  :root:not(.dark) .wb-btn-active {
-    color: #926700;
+    background-color: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 700;
   }
 
   .wb-btn-cyan {
     background-color: var(--cyan-soft);
-    border-color: rgba(34, 211, 238, 0.4);
+    border-color: var(--cyan-border);
     color: var(--cyan);
-    font-weight: 600;
+    font-weight: 700;
+  }
+  .wb-btn-cyan:hover:not(:disabled) {
+    background-color: rgba(56, 189, 248, 0.22);
+    border-color: var(--cyan);
+    color: #ffffff;
+  }
+  :root:not(.dark) .wb-btn-cyan:hover:not(:disabled) {
+    background-color: rgba(2, 132, 199, 0.18);
+    color: var(--cyan);
   }
 
+  /* SpaceX 急停幽灵发光警报胶囊 */
   .wb-btn-danger {
+    background-color: rgba(255, 59, 48, 0.22);
+    border-color: #ff3b30;
+    color: #ffffff;
+    font-weight: 700;
+    box-shadow: 0 0 12px rgba(255, 59, 48, 0.35);
+  }
+  :root:not(.dark) .wb-btn-danger {
     background-color: var(--danger);
     border-color: var(--danger);
     color: #ffffff;
-    font-weight: 700;
+    box-shadow: 0 2px 8px rgba(220, 38, 38, 0.28);
   }
 
   .wb-btn-danger:hover:not(:disabled) {
-    filter: brightness(1.08);
-    box-shadow: 0 0 16px rgba(244, 63, 94, 0.45);
+    background-color: #ff3b30;
+    border-color: #ff3b30;
+    color: #ffffff;
+    box-shadow: 0 0 16px rgba(255, 59, 48, 0.55);
   }
 
+  /* 内部硬朗 4px 锐角输入框 */
   .wb-input {
     width: 100%;
-    padding: 6px 10px;
+    padding: 5px 8px;
     font-size: 12px;
-    border-radius: 10px;
+    border-radius: 4px;
     border: 1px solid var(--border-strong);
-    background-color: var(--bg-surface);
+    background-color: #000000;
     color: var(--text-primary);
     outline: none;
-    transition: border-color 0.14s ease, box-shadow 0.14s ease;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  :root:not(.dark) .wb-input {
+    background-color: var(--bg-surface);
+  }
+
+  .wb-input:hover:not(:disabled):not(:focus) {
+    border-color: var(--text-secondary);
   }
 
   .wb-input:focus {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 2px var(--accent-soft);
+    border-color: var(--border-accent);
+    box-shadow: 0 0 0 1px var(--border-accent);
   }
 
   .wb-input:disabled {
-    opacity: 0.48;
+    opacity: 0.44;
     cursor: not-allowed;
   }
 
+  /* SpaceX 32px 遥测状态胶囊徽章 */
   .wb-badge {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 2px 8px;
-    font-size: 11px;
-    font-weight: 600;
-    border-radius: 9999px;
-    border: 1px solid var(--border-subtle);
-    background-color: var(--bg-elevated);
+    gap: 5px;
+    padding: 2px 9px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    border-radius: 32px;
+    border: 1px solid var(--border-strong);
+    background-color: rgba(10, 10, 12, 0.85);
     color: var(--text-secondary);
     white-space: nowrap;
+  }
+  :root:not(.dark) .wb-badge {
+    background-color: var(--bg-elevated);
   }
 
   .wb-badge-accent {
     background-color: var(--accent-soft);
-    border-color: transparent;
-    color: var(--accent);
-  }
-  :root:not(.dark) .wb-badge-accent {
-    color: #8f6500;
+    border-color: var(--border-subtle);
+    color: var(--accent-text);
   }
 
   .wb-badge-cyan {
     background-color: var(--cyan-soft);
-    border-color: transparent;
+    border-color: rgba(56, 189, 248, 0.22);
     color: var(--cyan);
   }
 
   .wb-badge-success {
     background-color: var(--success-soft);
-    border-color: transparent;
+    border-color: rgba(52, 211, 153, 0.24);
     color: var(--success);
   }
 
   .wb-badge-warning {
     background-color: var(--warning-soft);
-    border-color: transparent;
+    border-color: rgba(245, 158, 11, 0.26);
     color: var(--warning);
   }
 
   .wb-badge-danger {
     background-color: var(--danger-soft);
-    border-color: transparent;
+    border-color: rgba(255, 59, 48, 0.26);
     color: var(--danger);
   }
 
@@ -451,9 +669,73 @@ body,
     color: var(--text-muted);
     margin-bottom: 4px;
   }
+
+  /* 检查器内部紧凑 4px 锐角小按钮（窄侧栏网格内 100% 不撑爆） */
+  .wb-chip-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    padding: 3px 5px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-radius: 4px;
+    border: 1px solid var(--border-strong);
+    background-color: rgba(0, 0, 0, 0.65);
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  :root:not(.dark) .wb-chip-btn {
+    background-color: var(--bg-surface);
+  }
+  .wb-chip-btn:hover:not(:disabled) {
+    border-color: var(--border-accent);
+    color: var(--text-primary);
+    background-color: var(--bg-hover);
+  }
+  .wb-chip-btn.active {
+    background-color: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 700;
+  }
+  .wb-chip-btn:disabled {
+    opacity: 0.36;
+    cursor: not-allowed;
+  }
 }
 
-/* Range 滑块美化 */
+/* ==================== 舞台容器级自适应（响应右侧栏实时拖拽） ==================== */
+.stage-container {
+  container-type: inline-size;
+  container-name: stage;
+}
+
+@container stage (max-width: 780px) {
+  .stage-hide-md {
+    display: none !important;
+  }
+}
+
+@container stage (max-width: 640px) {
+  .stage-hide-sm {
+    display: none !important;
+  }
+}
+
+@container stage (max-width: 520px) {
+  .stage-hide-xs {
+    display: none !important;
+  }
+}
+
+/* Range 滑块美化（SpaceX 2px 直线轨道 + 11px 纯白黑边精密圆点） */
 input[type='range'].wb-range {
   -webkit-appearance: none;
   appearance: none;
@@ -462,18 +744,25 @@ input[type='range'].wb-range {
 }
 
 input[type='range'].wb-range::-webkit-slider-runnable-track {
-  height: 4px;
+  height: 2px;
   border-radius: 999px;
-  background: var(--bg-subtle);
+  background: var(--border-strong);
 }
 
 input[type='range'].wb-range::-webkit-slider-thumb {
   -webkit-appearance: none;
-  width: 13px;
-  height: 13px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
   background: var(--accent);
-  border: 2px solid var(--bg-surface);
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.38);
+  border: 2px solid #000000;
   margin-top: -4.5px;
+  transition: transform 0.14s var(--ease-lucian);
+}
+:root:not(.dark) input[type='range'].wb-range::-webkit-slider-thumb {
+  border-color: #ffffff;
+}
+
+input[type='range'].wb-range:hover::-webkit-slider-thumb {
+  transform: scale(1.16);
 }

@@ -373,16 +373,46 @@ export const PRESET_ACTION_LABELS: Record<PresetAction, string> = {
   PRESET_ACT_RETURN_PARK: '返航入库停稳',
 };
 
+// SpaceX / Crew Dragon 冷光谱轨道 8 段识别色（列表与编辑器辨识，画布默认轨道聚焦高亮当前段）
 export const SEGMENT_COLORS = [
-  '#6366f1', // 1. 启停→二维码
-  '#ec4899', // 2. 二维码→原料
-  '#f59e0b', // 3. 原料→粗加工
-  '#10b981', // 4. 粗加工→暂存
-  '#f43f5e', // 5. 暂存→原料
-  '#eab308', // 6. 原料→粗加工(2)
-  '#8b5cf6', // 7. 粗加工→暂存(2)
-  '#3b82f6', // 8. 暂存→启停
+  '#38bdf8', // 1. 启停→二维码（冰青）
+  '#60a5fa', // 2. 二维码→原料（轨道蓝）
+  '#22d3ee', // 3. 原料→粗加工（浅海青）
+  '#93c5fd', // 4. 粗加工→暂存（极光蓝）
+  '#cbd5e1', // 5. 暂存→原料（冷银）
+  '#34d399', // 6. 原料→粗加工(2)（翡翠青）
+  '#818cf8', // 7. 粗加工→暂存(2)（钴蓝）
+  '#7dd3fc', // 8. 暂存→启停（冰灰蓝）
 ] as const;
+
+const LEGACY_SEGMENT_COLORS = new Set([
+  // 初代彩虹糖色系
+  '#6366f1',
+  '#ec4899',
+  '#f59e0b',
+  '#10b981',
+  '#f43f5e',
+  '#eab308',
+  '#8b5cf6',
+  '#3b82f6',
+  // 上一轮暖铜金属色系
+  '#d49a52',
+  '#5ca7b8',
+  '#76b394',
+  '#c87c65',
+  '#8fa0b8',
+  '#bfa673',
+  '#6fa8a1',
+  '#b48b9c',
+]);
+
+/** 将历史 localStorage 中缓存的旧彩虹/暖铜段色平滑迁移至 SpaceX 冷光谱轨道色系 */
+export function migrateLegacySegmentColor(color: string | undefined, idx: number): string {
+  if (!color || LEGACY_SEGMENT_COLORS.has(color.toLowerCase())) {
+    return SEGMENT_COLORS[idx % SEGMENT_COLORS.length];
+  }
+  return color;
+}
 
 export function createDefaultSegmentsTemplate(startParking: ParkingId): Omit<RouteSegmentConfig, 'waypoints'>[] {
   const initYaw = getStartYawDeg(startParking);

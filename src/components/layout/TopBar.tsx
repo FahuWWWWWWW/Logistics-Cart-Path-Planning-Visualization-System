@@ -235,7 +235,11 @@ const TopBar: React.FC<TopBarProps> = ({
           }
         >
           <div
-            className="h-8 px-2 rounded-xl border flex items-center justify-center shadow-sm bg-[rgba(39,85,197,0.09)] border-[rgba(39,85,197,0.28)] dark:bg-[rgba(255,208,31,0.12)] dark:border-[rgba(255,208,31,0.40)]"
+            className="h-8 px-2 rounded-[4px] border flex items-center justify-center transition-colors"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-strong)',
+            }}
           >
             <img
               src="/studio-logo-gold.png"
@@ -252,8 +256,8 @@ const TopBar: React.FC<TopBarProps> = ({
           </div>
           {showBrandText && (
             <div className="leading-tight whitespace-nowrap">
-              <div className="text-[12px] font-bold tracking-tight flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
-                <span>GC-2027 物流底盘</span>
+              <div className="font-display text-[13.5px] font-bold tracking-[0.12em] uppercase flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                <span>GC-2027 // CHASSIS</span>
                 <span className="ef-tag">{isDesktop ? 'DESKTOP' : 'HUD'}</span>
               </div>
               {showSubtitle && (
@@ -305,80 +309,79 @@ const TopBar: React.FC<TopBarProps> = ({
           </button>
         </div>
 
-        {/* 核心规划指标一体化遥测药丸 */}
+        {/* 核心规划指标一体化扁平遥测带（去圆胶囊，强化数值层级） */}
         {showMetricPill && (
-          <div
-            className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full border font-mono-num text-[11px] shrink-0 whitespace-nowrap"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-secondary)',
-            }}
-            title={`全赛程里程 ${totalLengthM.toFixed(2)}m · 纯运动 ${totalTravelTimeS.toFixed(2)}s（含停留 ${totalTimeS.toFixed(1)}s）· 最小安全净空 ${minClearanceMm.toFixed(1)}mm`}
-          >
-            <span>{totalLengthM.toFixed(2)}m</span>
-            <span style={{ color: 'var(--border-strong)' }}>·</span>
-            <span className="inline-flex items-center gap-1" style={{ color: 'var(--cyan)' }}>
-              <Activity className="w-3 h-3" />
-              {totalTravelTimeS.toFixed(1)}s
-            </span>
-            <span style={{ color: 'var(--border-strong)' }}>·</span>
-            <span
-              className="inline-flex items-center gap-1 font-semibold"
-              style={{
-                color:
-                  unsafeSegmentCount > 0
-                    ? 'var(--danger)'
-                    : minClearanceMm < 20
-                      ? 'var(--warning)'
-                      : 'var(--success)',
-              }}
+          <>
+            <div className="wb-divider-v mx-0.5" />
+            <div
+              className="inline-flex items-center gap-2.5 px-1 font-mono-num text-[11px] shrink-0 whitespace-nowrap"
+              style={{ color: 'var(--text-secondary)' }}
+              title={`全赛程里程 ${totalLengthM.toFixed(2)}m · 纯运动 ${totalTravelTimeS.toFixed(2)}s（含停留 ${totalTimeS.toFixed(1)}s）· 最小安全净空 ${minClearanceMm.toFixed(1)}mm`}
             >
-              {unsafeSegmentCount > 0 ? (
-                <ShieldAlert className="w-3 h-3" />
-              ) : (
-                <ShieldCheck className="w-3 h-3" />
-              )}
-              {unsafeSegmentCount > 0
-                ? `碰擦 ${unsafeSegmentCount}段`
-                : `+${minClearanceMm.toFixed(0)}mm`}
-            </span>
-          </div>
+              <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {totalLengthM.toFixed(2)}<span className="text-[10px] font-normal ml-0.5" style={{ color: 'var(--text-muted)' }}>m</span>
+              </span>
+              <span className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--cyan)' }}>
+                <Activity className="w-3 h-3" />
+                {totalTravelTimeS.toFixed(1)}s
+              </span>
+              <span
+                className="inline-flex items-center gap-1 font-semibold"
+                style={{
+                  color:
+                    unsafeSegmentCount > 0
+                      ? 'var(--danger)'
+                      : minClearanceMm < 20
+                        ? 'var(--warning)'
+                        : 'var(--success)',
+                }}
+              >
+                {unsafeSegmentCount > 0 ? (
+                  <ShieldAlert className="w-3 h-3" />
+                ) : (
+                  <ShieldCheck className="w-3 h-3" />
+                )}
+                {unsafeSegmentCount > 0
+                  ? `碰擦 ${unsafeSegmentCount}段`
+                  : `+${minClearanceMm.toFixed(0)}mm`}
+              </span>
+            </div>
+          </>
         )}
       </div>
 
-      {/* 中部：现代命令面板触发胶囊（空间充足时展开，空间收紧自动收为右上放大镜图标） */}
+      {/* 中部：SpaceX 发丝线搜索触发框 */}
       {showCenterSearch && (
         <button
           onClick={onOpenCommandPalette}
-          className="flex items-center gap-2 px-3 py-1.5 rounded-full border text-[11px] transition-colors cursor-pointer max-w-[210px] shrink-0 whitespace-nowrap"
+          className="lucian-spotlight flex items-center gap-2 px-2.5 h-7 rounded-[4px] border text-[11px] cursor-pointer max-w-[220px] shrink-0 whitespace-nowrap"
           style={{
-            backgroundColor: 'var(--bg-elevated)',
-            borderColor: 'var(--border-subtle)',
+            backgroundColor: '#000000',
+            borderColor: 'var(--border-strong)',
             color: 'var(--text-muted)',
           }}
           title="打开快速命令面板 (Ctrl+K)"
         >
-          <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent)' }} />
+          <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
           <span className="truncate">命令 / 切段 / 档位…</span>
           <kbd
-            className="font-mono-num text-[10px] px-1.5 py-0.5 rounded-full border ml-1 shrink-0"
+            className="font-mono-num text-[9.5px] px-1.5 py-px rounded border ml-1 shrink-0"
             style={{
-              borderColor: 'var(--border-strong)',
-              color: 'var(--text-secondary)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-muted)',
               backgroundColor: 'var(--bg-surface)',
             }}
           >
-            Ctrl K
+            ⌘K
           </kbd>
         </button>
       )}
 
-      {/* 右侧：连接状态 + 文件导出 + 自适应工具组 + 常驻 E-STOP */}
-      <div ref={rightRef} className="flex items-center gap-1.5 shrink-0">
+      {/* 右侧：连接状态 + 扁平化导出与工具键 + 常驻 E-STOP（彻底去掉多层嵌套圆壳） */}
+      <div ref={rightRef} className="flex items-center gap-1 shrink-0">
         {isSerialConnected && (
           <span
-            className={`wb-badge font-mono-num ${isLowBatt ? 'wb-badge-danger' : 'wb-badge-success'}`}
+            className={`wb-badge font-mono-num mr-1 ${isLowBatt ? 'wb-badge-danger' : 'wb-badge-success'}`}
             title={transportMode === 'ws-bridge' ? '通过远程 WS 串口桥连接 STM32H7' : '本机 USB-CDC 连接 STM32H7'}
           >
             <span
@@ -393,7 +396,7 @@ const TopBar: React.FC<TopBarProps> = ({
         {!isDesktop && canInstallPwa && onInstallPwa && (
           <button
             onClick={onInstallPwa}
-            className="wb-btn wb-btn-cyan text-[11px] !px-2.5"
+            className="wb-btn wb-btn-cyan text-[11px] !px-2.5 mr-0.5"
             title="将此工作台安装为独立桌面 PWA 应用"
           >
             <AppWindow className="w-3.5 h-3.5" />
@@ -401,58 +404,49 @@ const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
 
-        {/* JSON / .h 导出组 */}
-        <div
-          className="inline-flex items-center gap-1 p-0.5 rounded-full border"
-          style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+        {/* JSON / .h 扁平导出组 */}
+        <button
+          onClick={onImportJsonClick}
+          className="wb-icon-btn"
+          title="导入 route_config.json"
         >
-          <button
-            onClick={onImportJsonClick}
-            className="p-1.5 rounded-full hover:opacity-80 transition-colors"
-            style={{ color: 'var(--text-secondary)' }}
-            title="导入 route_config.json"
-          >
-            <FolderOpen className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={onExportJson}
-            className="p-1.5 rounded-full hover:opacity-80 transition-colors"
-            style={{ color: 'var(--text-secondary)' }}
-            title="保存 route_config.json"
-          >
-            <Save className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={onExportHeader}
-            className="wb-btn wb-btn-primary text-[11px] !py-1 !px-2.5 relative whitespace-nowrap"
-            title={
-              isRouteDirty
-                ? '当前路线自上次固化 Flash / 导出 .h 后已改动（未同步）· 点击一键导出 chassis_preset_route.h'
-                : '一键导出固件 chassis_preset_route.h'
-            }
-          >
-            <FileCode2 className="w-3.5 h-3.5" />
-            {showExportLabel ? <span>导出 .h</span> : <Download className="w-3 h-3" />}
-            {isRouteDirty && (
-              <span
-                className="w-1.5 h-1.5 rounded-full inline-block"
-                style={{ backgroundColor: '#f59e0b' }}
-                title="未同步"
-              />
-            )}
-          </button>
-        </div>
+          <FolderOpen className="w-3.5 h-3.5" />
+        </button>
+        <button
+          onClick={onExportJson}
+          className="wb-icon-btn"
+          title="保存 route_config.json"
+        >
+          <Save className="w-3.5 h-3.5" />
+        </button>
+        <button
+          onClick={onExportHeader}
+          className="wb-btn wb-btn-primary text-[11px] !h-7 !px-2.5 relative whitespace-nowrap"
+          title={
+            isRouteDirty
+              ? '当前路线自上次固化 Flash / 导出 .h 后已改动（未同步）· 点击一键导出 chassis_preset_route.h'
+              : '一键导出固件 chassis_preset_route.h'
+          }
+        >
+          <FileCode2 className="w-3.5 h-3.5" />
+          {showExportLabel ? <span>导出 .h</span> : <Download className="w-3 h-3" />}
+          {isRouteDirty && (
+            <span
+              className="w-1.5 h-1.5 rounded-full inline-block"
+              style={{ backgroundColor: '#f59e0b' }}
+              title="未同步"
+            />
+          )}
+        </button>
 
-        {/* 自适应功能图标胶囊组（空间不足时自动将次要图标收纳进 ⋯ 下拉菜单，绝不裁切挤压） */}
-        <div
-          className="inline-flex items-center gap-0.5 p-0.5 rounded-full border"
-          style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
-        >
+        <div className="wb-divider-v mx-1" />
+
+        {/* 自适应扁平功能图标组（无外框，悬停柔光） */}
+        <div className="inline-flex items-center gap-0.5">
           {!showCenterSearch && (
             <button
               onClick={onOpenCommandPalette}
-              className="p-1.5 rounded-full transition-colors hover:bg-[var(--bg-hover)]"
-              style={{ color: 'var(--accent-text)' }}
+              className="wb-icon-btn"
               title="打开快速命令面板 (Ctrl+K)"
             >
               <Search className="w-3.5 h-3.5" />
@@ -460,8 +454,8 @@ const TopBar: React.FC<TopBarProps> = ({
           )}
           <button
             onClick={onOpenPreflight}
-            className="p-1.5 rounded-full transition-colors hover:bg-[var(--bg-hover)] relative"
-            style={{ color: isRouteDirty ? 'var(--warning)' : 'var(--text-secondary)' }}
+            className="wb-icon-btn relative"
+            style={{ color: isRouteDirty ? 'var(--warning)' : undefined }}
             title="多路线组横向对比 · Ghost 叠画 · 赛前 3 秒一键体检"
           >
             <GitCompareArrows className="w-3.5 h-3.5" />
@@ -475,7 +469,7 @@ const TopBar: React.FC<TopBarProps> = ({
           {onOpenPlaybook && (
             <button
               onClick={onOpenPlaybook}
-              className="p-1.5 rounded-full transition-colors hover:bg-[var(--bg-hover)]"
+              className="wb-icon-btn"
               style={{ color: 'var(--cyan)' }}
               title="赛程工作点剧本总表（初赛预设 / 决赛任意变题 / task_word / SCARA 联动）"
             >
@@ -487,52 +481,41 @@ const TopBar: React.FC<TopBarProps> = ({
             <>
               <button
                 onClick={onOpenTaskScore}
-                className="p-1.5 rounded-full transition-colors hover:bg-[var(--bg-hover)]"
-                style={{ color: 'var(--text-secondary)' }}
+                className="wb-icon-btn"
                 title="任务码解析与计分"
               >
                 <QrCode className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={onOpenVideo}
-                className="p-1.5 rounded-full transition-colors hover:bg-[var(--bg-hover)]"
-                style={{
-                  color: showVideo ? 'var(--accent-text)' : 'var(--text-secondary)',
-                  backgroundColor: showVideo ? 'var(--accent-soft)' : undefined,
-                }}
+                className={`wb-icon-btn ${showVideo ? 'active' : ''}`}
                 title="视觉处理画面与远程 LAB/圆环调参"
               >
                 <Video className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={onOpenProtocol}
-                className="p-1.5 rounded-full transition-colors hover:bg-[var(--bg-hover)]"
-                style={{ color: 'var(--text-secondary)' }}
+                className="wb-icon-btn"
                 title="STM32H7 JSON 协议速查"
               >
                 <BookOpen className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={onToggleLogs}
-                className="relative p-1.5 rounded-full transition-colors hover:bg-[var(--bg-hover)]"
-                style={{
-                  color: showLogs ? 'var(--accent)' : 'var(--text-secondary)',
-                  backgroundColor: showLogs ? 'var(--accent-soft)' : undefined,
-                }}
+                className={`wb-icon-btn relative ${showLogs ? 'active' : ''}`}
                 title="展开/折叠底部串口日志 (L)"
               >
                 <Terminal className="w-3.5 h-3.5" />
                 {logCount > 0 && (
                   <span
-                    className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full"
+                    className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
                     style={{ backgroundColor: 'var(--cyan)' }}
                   />
                 )}
               </button>
               <button
                 onClick={onEnterMonitorMode}
-                className="p-1.5 rounded-full transition-colors hover:bg-[var(--bg-hover)]"
-                style={{ color: 'var(--text-secondary)' }}
+                className="wb-icon-btn"
                 title="进入全屏比赛监控 HUD 模式 (F)"
               >
                 <Maximize2 className="w-3.5 h-3.5" />
@@ -543,11 +526,7 @@ const TopBar: React.FC<TopBarProps> = ({
               <button
                 type="button"
                 onClick={() => setMoreOpen((v) => !v)}
-                className="relative p-1.5 rounded-full transition-colors hover:bg-[var(--bg-hover)]"
-                style={{
-                  color: moreOpen || hasSecondaryActive ? 'var(--accent-text)' : 'var(--text-secondary)',
-                  backgroundColor: moreOpen ? 'var(--accent-soft)' : undefined,
-                }}
+                className={`wb-icon-btn relative ${moreOpen || hasSecondaryActive ? 'active' : ''}`}
                 title="更多工具（任务码 / 视觉画面 / 协议速查 / 串口日志 / 全屏监控）"
               >
                 <MoreHorizontal className="w-3.5 h-3.5" />
@@ -561,7 +540,7 @@ const TopBar: React.FC<TopBarProps> = ({
 
               {moreOpen && (
                 <div
-                  className="app-no-drag hud-dock absolute right-0 top-10 w-48 rounded-2xl p-1.5 space-y-0.5 text-xs z-50 border"
+                  className="app-no-drag hud-dock absolute right-0 top-9 w-48 rounded-[4px] p-1 space-y-0.5 text-xs z-50 border"
                   style={{ borderColor: 'var(--border-strong)' }}
                 >
                   <button
@@ -647,7 +626,7 @@ const TopBar: React.FC<TopBarProps> = ({
               <button
                 type="button"
                 onClick={onZoomOut}
-                className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)]"
+                className="w-5 h-5 rounded-[5px] flex items-center justify-center hover:bg-[var(--bg-hover)]"
                 title="缩小界面 (Ctrl -)"
               >
                 -
@@ -655,8 +634,8 @@ const TopBar: React.FC<TopBarProps> = ({
               <button
                 type="button"
                 onClick={onResetZoom}
-                className="px-1 rounded hover:bg-[var(--bg-hover)] min-w-[34px] text-center"
-                style={{ color: uiScalePercent !== 100 ? 'var(--accent-text)' : 'var(--text-secondary)' }}
+                className="px-1 rounded-[5px] hover:bg-[var(--bg-hover)] min-w-[34px] text-center"
+                style={{ color: uiScalePercent !== 100 ? 'var(--text-primary)' : 'var(--text-muted)' }}
                 title="点击重置为 100% (Ctrl 0)"
               >
                 {uiScalePercent}%
@@ -664,7 +643,7 @@ const TopBar: React.FC<TopBarProps> = ({
               <button
                 type="button"
                 onClick={onZoomIn}
-                className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)]"
+                className="w-5 h-5 rounded-[5px] flex items-center justify-center hover:bg-[var(--bg-hover)]"
                 title="放大界面 (Ctrl +)"
               >
                 +
@@ -673,18 +652,19 @@ const TopBar: React.FC<TopBarProps> = ({
           )}
           <button
             onClick={onCycleTheme}
-            className="p-1.5 rounded-full transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
+            className="wb-icon-btn"
             title={`切换主题（当前: ${theme === 'dark' ? '深色' : theme === 'light' ? '浅色' : '跟随系统'}）`}
           >
             <ThemeIcon className="w-3.5 h-3.5" />
           </button>
         </div>
 
+        <div className="wb-divider-v mx-1" />
+
         {/* 全局常驻航空级急停 */}
         <button
           onClick={onEmergencyStop}
-          className="wb-btn wb-btn-danger text-[11px] !px-3 font-mono-num tracking-wide"
+          className="wb-btn wb-btn-danger text-[11px] !h-7 !px-2.5 font-mono-num tracking-wide"
           title="最高优先级发送 EMERGENCY_STOP 并终止联调"
         >
           <OctagonAlert className="w-3.5 h-3.5" />
@@ -700,7 +680,7 @@ const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => window.gcDesktop?.minimize()}
-              className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
+              className="w-7 h-7 rounded-[4px] flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
               style={{ color: 'var(--text-secondary)' }}
               title="最小化"
             >
@@ -709,7 +689,7 @@ const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => window.gcDesktop?.toggleMaximize().then(setIsMaximized)}
-              className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
+              className="w-7 h-7 rounded-[4px] flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
               style={{ color: 'var(--text-secondary)' }}
               title={isMaximized ? '还原窗口' : '最大化'}
             >
@@ -718,7 +698,7 @@ const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => window.gcDesktop?.close()}
-              className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[#e11d48] hover:text-white"
+              className="w-7 h-7 rounded-[4px] flex items-center justify-center transition-colors hover:bg-[#ff3b30] hover:text-white"
               style={{ color: 'var(--text-secondary)' }}
               title="关闭桌面客户端"
             >

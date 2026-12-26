@@ -19,7 +19,7 @@ import {
   ShieldCheck,
   Square,
   Sun,
-  Trophy,
+  Target,
   Usb,
   Video,
   Wifi,
@@ -41,6 +41,7 @@ export interface ActiveScaraTaskBanner {
   stepCount: number;
   source: 'sim' | 'live';
   remainS?: number;
+  totalS?: number;
   taskSummary?: string;
 }
 
@@ -144,7 +145,7 @@ export const AttitudeCompassHud: React.FC<AttitudeCompassHudProps> = ({
 
   return (
     <div
-      className="hud-dock hud-corners pointer-events-auto absolute right-3 bottom-3 z-20 rounded-2xl px-3 py-2.5 flex items-center gap-3 select-none"
+      className="hud-dock hud-corners pointer-events-auto absolute right-3 bottom-3 z-20 rounded-[4px] px-3 py-2.5 flex items-center gap-3 select-none"
       title={hasRealPose ? '当前显示 STM32H7 MCU 真实 10Hz 融合姿态' : monitorMode ? '等待 STM32H7 通过 USB 上报 TELEMETRY' : '当前显示物理仿真器位姿与动力学'}
     >
       <CompassDialSvg yawDeg={yawDeg} needleColor={needleColor} size={62} />
@@ -216,7 +217,10 @@ export const AttitudeCompactChip: React.FC<AttitudeCompassHudProps> = ({
   let modeLabel = 'SIM 待命';
   let modeStyle: React.CSSProperties = { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' };
   if (activeScaraTask) {
-    modeLabel = `SCARA ${activeScaraTask.name}${activeScaraTask.remainS !== undefined ? ` ${activeScaraTask.remainS.toFixed(1)}s` : ''}`;
+    modeLabel =
+      activeScaraTask.remainS !== undefined
+        ? `SCARA 作业 ${activeScaraTask.remainS.toFixed(1)}s`
+        : 'SCARA 作业中';
     modeStyle = { backgroundColor: 'var(--cyan-soft)', color: 'var(--cyan)' };
   } else if (hasRealPose) {
     modeLabel = 'LIVE MCU';
@@ -243,7 +247,7 @@ export const AttitudeCompactChip: React.FC<AttitudeCompassHudProps> = ({
 
   return (
     <div
-      className="inline-flex items-center gap-2 pl-1 pr-2 py-0.5 rounded-full border text-[10px] font-mono-num select-none"
+      className="inline-flex items-center gap-2 pl-1 pr-2 py-0.5 rounded-full border text-[10px] font-mono-num select-none shrink-0 whitespace-nowrap"
       style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
       title={hasRealPose ? '当前显示 STM32H7 MCU 真实 10Hz 融合姿态' : '当前显示物理仿真器位姿与动力学'}
     >
@@ -657,7 +661,7 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
 
             {moreOpen && (
               <div
-                className="app-no-drag hud-dock absolute right-0 top-9 w-48 rounded-2xl p-1.5 space-y-0.5 text-xs z-50 border"
+                className="app-no-drag hud-dock absolute right-0 top-9 w-48 rounded-[4px] p-1 space-y-0.5 text-xs z-50 border"
                 style={{ borderColor: 'var(--border-strong)' }}
               >
                 {!isSerialConnected && (
@@ -1098,7 +1102,7 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
               style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
             >
               <div className="text-[10px] font-sans flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
-                <Trophy className="w-3 h-3 shrink-0" />
+                <Target className="w-3 h-3 shrink-0" />
                 <span>当前总分</span>
               </div>
               <div

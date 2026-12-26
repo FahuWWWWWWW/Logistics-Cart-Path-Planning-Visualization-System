@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Layers, Plus, Trash2 } from 'lucide-react';
 import { LabColorRange, SampleLabResponse } from '../../core/visionClient';
 
 interface LabColorTunerTabProps {
@@ -68,7 +68,7 @@ export const LabColorTunerTab: React.FC<LabColorTunerTabProps> = ({
           className="wb-btn text-[10px] shrink-0 !px-2"
           title="一键补齐缺失的 2027 六色配置项（红/黄/蓝/绿/黑/浅蓝）"
         >
-          <Sparkles className="w-3 h-3" />
+          <Layers className="w-3 h-3" />
           <span>6色</span>
         </button>
         {colorKeys.length > 1 && (

@@ -23,6 +23,7 @@ import {
   sanitizeStartPoseOffset,
   sanitizeStationOffsets,
   SEGMENT_COLORS,
+  migrateLegacySegmentColor,
   STATION_META,
   TOPO_EDGE_MAP,
   TOPO_EDGES,
@@ -605,7 +606,11 @@ export function loadSavedGroupsStore(): PersistedGroupsStore | null {
           : {}),
         blockedEdges: Array.isArray(g.blockedEdges) ? g.blockedEdges : [],
         obstacles: Array.isArray(g.obstacles) ? g.obstacles : [],
-        segments: g.segments.map((s: RouteSegmentConfig, idx: number) => ({ ...s, index: idx })),
+        segments: g.segments.map((s: RouteSegmentConfig, idx: number) => ({
+          ...s,
+          index: idx,
+          color: migrateLegacySegmentColor(s.color, idx),
+        })),
       }));
     if (validGroups.length === 0) return null;
     if (storedVersion < ROUTE_GROUPS_SCHEMA_VERSION) {

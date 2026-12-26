@@ -154,12 +154,14 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
       const scaraMatch = resolveSegmentScaraAction(seg, scaraManifest, scaraAllowFallback);
       const profile = resolveSegmentTaskProfile(seg);
       const taskSummary = describeSegmentTaskSummary(seg, scaraManifest, scaraAllowFallback);
+      const totalS = seg.dwellMs > 0 ? seg.dwellMs / 1000 : undefined;
       if (scaraMatch) {
         return {
           name: scaraMatch.action.name,
           stepCount: scaraMatch.action.stepCount,
           source,
           remainS,
+          totalS,
           taskSummary,
         };
       }
@@ -169,6 +171,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
           stepCount: 0,
           source,
           remainS,
+          totalS,
           taskSummary,
         };
       }
@@ -1091,29 +1094,33 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
         )}
 
         {activeWorkspace === 'vision_scara' && !monitorMode ? (
-          <SectionErrorBoundary name="视觉与 SCARA 联调台">
-            <Suspense
-              fallback={
-                <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                  正在加载视觉与 SCARA 工作台…
-                </div>
-              }
-            >
-              <VisionScaraWorkspace />
-            </Suspense>
-          </SectionErrorBoundary>
+          <div key="ws-vision-scara" className="lucian-fade-in flex-1 min-w-0 flex overflow-hidden">
+            <SectionErrorBoundary name="视觉与 SCARA 联调台">
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                    正在加载视觉与 SCARA 工作台…
+                  </div>
+                }
+              >
+                <VisionScaraWorkspace />
+              </Suspense>
+            </SectionErrorBoundary>
+          </div>
         ) : activeWorkspace === 'fsm_diag' && !monitorMode ? (
-          <SectionErrorBoundary name="整车状态与硬件诊断台">
-            <Suspense
-              fallback={
-                <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                  正在加载状态机与硬件诊断工作台…
-                </div>
-              }
-            >
-              <FsmHardwareWorkspace />
-            </Suspense>
-          </SectionErrorBoundary>
+          <div key="ws-fsm-diag" className="lucian-fade-in flex-1 min-w-0 flex overflow-hidden">
+            <SectionErrorBoundary name="整车状态与硬件诊断台">
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                    正在加载状态机与硬件诊断工作台…
+                  </div>
+                }
+              >
+                <FsmHardwareWorkspace />
+              </Suspense>
+            </SectionErrorBoundary>
+          </div>
         ) : (
           <>
             {monitorMode && (
@@ -1126,7 +1133,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
               />
             )}
 
-            <main className="flex-1 min-w-0 flex flex-col overflow-hidden" style={{ backgroundColor: 'var(--bg-app)' }}>
+            <main className="stage-container flex-1 min-w-0 flex flex-col overflow-hidden" style={{ backgroundColor: 'var(--bg-app)' }}>
               <SectionErrorBoundary name="2.4m 场地画布">
                 <LiveFieldCanvasBridge
                   theme={effectiveTheme}
@@ -1199,6 +1206,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
                   onSendTarget={(pt) => serial.sendTargetPose(pt.x, pt.y)}
                   scaraManifest={scaraManifest}
                   scaraAllowFallback={scaraAllowFallback}
+                  activeScaraTask={activeScaraTask}
                 />
               </SectionErrorBoundary>
 
@@ -1218,7 +1226,6 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
                         activeScaraTask={activeScaraTask}
                       />
                     }
-                    activeScaraTask={activeScaraTask}
                     segments={planner.segments}
                     selectedSegmentIndex={planner.selectedSegmentIndex}
                     trajectories={planner.trajectories}
