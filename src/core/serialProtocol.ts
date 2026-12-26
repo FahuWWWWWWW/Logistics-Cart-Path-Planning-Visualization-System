@@ -50,6 +50,10 @@ export class H7SerialClient {
   private onBridgeMetaCb: ((meta: BridgeMeta) => void) | null = null;
 
   static isWebSerialSupported(): boolean {
+    // Electron 桌面端无浏览器原生 Web Serial 选口弹窗，统一由内嵌原生 serialport 桥接驱动
+    if (typeof window !== 'undefined' && Boolean((window as any).gcDesktop?.isDesktop)) {
+      return false;
+    }
     return typeof navigator !== 'undefined' && 'serial' in navigator;
   }
 

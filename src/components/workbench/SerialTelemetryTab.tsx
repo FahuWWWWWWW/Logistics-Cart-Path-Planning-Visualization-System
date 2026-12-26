@@ -32,6 +32,7 @@ import {
   BlackboxReport,
   BridgeMeta,
   BridgePortInfo,
+  isElectronDesktop,
   MATCH_PHASE_LABELS,
   ParkingId,
   RouteSegmentConfig,
@@ -203,6 +204,14 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
   const [armDxMm, setArmDxMm] = useState(0);
   const [armDyMm, setArmDyMm] = useState(0);
   const [rawInput, setRawInput] = useState('');
+  const isDesktop = isElectronDesktop();
+  const [desktopRemoteMode, setDesktopRemoteMode] = useState(false);
+
+  const localDesktopBridgeUrl = React.useMemo(() => {
+    if (typeof window === 'undefined') return 'ws://localhost:8899/ws/serial';
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}/ws/serial`;
+  }, []);
 
   const phaseMeta = MATCH_PHASE_LABELS[telemetry.matchPhase] ?? MATCH_PHASE_LABELS[0];
   const isLowBatt = isConnected && telemetry.busVoltage > 1 && telemetry.busVoltage < FW_CFG.LOW_BATTERY_V;
@@ -241,38 +250,74 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
           </span>
         </div>
 
-        {/* 胶囊双通道切换 */}
-        <div className="wb-segmented grid grid-cols-2 w-full">
-          <button
-            disabled={isConnected}
-            onClick={() => onTransportModeChange('webserial')}
-            className={`wb-seg-btn ${transportMode === 'webserial' ? 'active' : ''}`}
-            title="本机浏览器通过 Web Serial API 直连 DAPLink 无线串口 1 (921600) 或 USB-CDC (115200)"
-          >
-            <Usb className="w-3.5 h-3.5" />
-            <span>本机串口 (DAPLink/USB)</span>
-          </button>
-          <button
-            disabled={isConnected}
-            onClick={() => onTransportModeChange('ws-bridge')}
-            className={`wb-seg-btn ${transportMode === 'ws-bridge' ? 'active' : ''}`}
-            title="通过 WebSocket 连接树莓派或局域网主机上的物理串口"
-          >
-            <Wifi className="w-3.5 h-3.5" />
-            <span>Pi 远程 WS 桥</span>
-          </button>
-        </div>
+        {/* 胶囊双通道切换（Electron 桌面端全部走内嵌原生 serialport 驱动，彻底规避无 Web Serial 选口弹窗问题） */}
+        {isDesktop ? (
+          <div className="wb-segmented grid grid-cols-2 w-full">
+            <button
+              disabled={isConnected}
+              onClick={() => {
+                setDesktopRemoteMode(false);
+                onTransportModeChange('ws-bridge');
+                if (bridgeUrl !== localDesktopBridgeUrl) {
+                  onBridgeUrlChange(localDesktopBridgeUrl);
+                }
+              }}
+              className={`wb-seg-btn ${!desktopRemoteMode ? 'active' : ''}`}
+              title="直接扫描并连接本机电脑上的 COM 串口（DAPLink 921600 / USB-CDC 115200，支持 2s 断线自愈与扫码直通 H7）"
+            >
+              <Usb className="w-3.5 h-3.5" />
+              <span>本机串口 (COM 直连)</span>
+            </button>
+            <button
+              disabled={isConnected}
+              onClick={() => {
+                setDesktopRemoteMode(true);
+                onTransportModeChange('ws-bridge');
+              }}
+              className={`wb-seg-btn ${desktopRemoteMode ? 'active' : ''}`}
+              title="通过局域网 WebSocket 连接树莓派或其他主机上的物理串口"
+            >
+              <Wifi className="w-3.5 h-3.5" />
+              <span>Pi 远程 WS 桥</span>
+            </button>
+          </div>
+        ) : (
+          <div className="wb-segmented grid grid-cols-2 w-full">
+            <button
+              disabled={isConnected}
+              onClick={() => onTransportModeChange('webserial')}
+              className={`wb-seg-btn ${transportMode === 'webserial' ? 'active' : ''}`}
+              title="本机浏览器通过 Web Serial API 直连 DAPLink 无线串口 1 (921600) 或 USB-CDC (115200)"
+            >
+              <Usb className="w-3.5 h-3.5" />
+              <span>本机串口 (Web Serial)</span>
+            </button>
+            <button
+              disabled={isConnected}
+              onClick={() => onTransportModeChange('ws-bridge')}
+              className={`wb-seg-btn ${transportMode === 'ws-bridge' ? 'active' : ''}`}
+              title="通过 WebSocket 连接本机或树莓派串口桥（支持 COM 下拉、2s 重连与扫码直通）"
+            >
+              <Wifi className="w-3.5 h-3.5" />
+              <span>本地/Pi 串口桥</span>
+            </button>
+          </div>
+        )}
 
         {/* 快捷端口预设（无线 DAPLink 串口 1 / USB-CDC / Pi 桥接一键切换） */}
         <div className="grid grid-cols-3 gap-1">
           <button
             disabled={isConnected}
             onClick={() => {
-              onTransportModeChange('webserial');
+              if (isDesktop) {
+                setDesktopRemoteMode(false);
+                onTransportModeChange('ws-bridge');
+                if (bridgeUrl !== localDesktopBridgeUrl) onBridgeUrlChange(localDesktopBridgeUrl);
+              }
               onConfigChange((p) => ({ ...p, baudRate: 921600 }));
             }}
             className={`wb-btn !py-1 !px-1.5 text-[10px] ${
-              transportMode === 'webserial' && serialConfig.baudRate === 921600 ? 'wb-btn-active' : ''
+              (!isDesktop || !desktopRemoteMode) && serialConfig.baudRate === 921600 ? 'wb-btn-active' : ''
             }`}
             title="无线 DAPLink 接板子 USART1：921600 波特率直连下发路线、固化 Flash 与读黑匣子"
           >
@@ -281,24 +326,29 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
           <button
             disabled={isConnected}
             onClick={() => {
-              onTransportModeChange('webserial');
+              if (isDesktop) {
+                setDesktopRemoteMode(false);
+                onTransportModeChange('ws-bridge');
+                if (bridgeUrl !== localDesktopBridgeUrl) onBridgeUrlChange(localDesktopBridgeUrl);
+              }
               onConfigChange((p) => ({ ...p, baudRate: 115200 }));
             }}
             className={`wb-btn !py-1 !px-1.5 text-[10px] ${
-              transportMode === 'webserial' && serialConfig.baudRate === 115200 ? 'wb-btn-active' : ''
+              (!isDesktop || !desktopRemoteMode) && serialConfig.baudRate === 115200 ? 'wb-btn-active' : ''
             }`}
-            title="STM32 USB-CDC 虚拟串口直连"
+            title="STM32 USB-CDC 虚拟串口直连 (115200)"
           >
             USB-CDC 115200
           </button>
           <button
             disabled={isConnected}
             onClick={() => {
+              if (isDesktop) setDesktopRemoteMode(true);
               onTransportModeChange('ws-bridge');
               onConfigChange((p) => ({ ...p, baudRate: 115200 }));
             }}
             className={`wb-btn !py-1 !px-1.5 text-[10px] ${
-              transportMode === 'ws-bridge' ? 'wb-btn-active' : ''
+              (isDesktop ? desktopRemoteMode : transportMode === 'ws-bridge') ? 'wb-btn-active' : ''
             }`}
             title="树莓派本地或局域网 WebSocket 串口桥"
           >
@@ -315,70 +365,87 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
               color: 'var(--warning)',
             }}
           >
-            当前上下文不支持 Web Serial（如局域网 HTTP 打开），已推荐切换至「远程 WS 桥」直连主机/树莓派串口。
+            当前上下文不支持 Web Serial（如局域网 HTTP 或桌面端），请使用「串口桥」直接从下方下拉列表选口连接。
           </div>
         )}
 
         {transportMode === 'ws-bridge' && (
           <div className="space-y-2 pt-0.5">
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="wb-label !mb-0">桥接地址 (WebSocket)</label>
-                {bridgeMeta.clients > 0 && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-mono-num" style={{ color: 'var(--cyan)' }}>
-                    <Users className="w-3 h-3" />
-                    {bridgeMeta.clients} 端在线
-                  </span>
-                )}
+            {(!isDesktop || desktopRemoteMode) && (
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="wb-label !mb-0">桥接地址 (WebSocket)</label>
+                  {bridgeMeta.clients > 0 && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-mono-num" style={{ color: 'var(--cyan)' }}>
+                      <Users className="w-3 h-3" />
+                      {bridgeMeta.clients} 端在线
+                    </span>
+                  )}
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={bridgeUrl}
+                    disabled={isConnected}
+                    onChange={(e) => onBridgeUrlChange(e.target.value)}
+                    placeholder="ws://192.168.1.100:8899/ws/serial"
+                    className="wb-input font-mono-num text-[11px]"
+                  />
+                  <button
+                    onClick={onRefreshBridgePorts}
+                    disabled={bridgeLoading}
+                    className="wb-btn shrink-0 px-2"
+                    title="扫描远程主机串口"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${bridgeLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
               </div>
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={bridgeUrl}
-                  disabled={isConnected}
-                  onChange={(e) => onBridgeUrlChange(e.target.value)}
-                  placeholder="ws://192.168.1.100:8899/ws/serial"
-                  className="wb-input font-mono-num text-[11px]"
-                />
-                <button
-                  onClick={onRefreshBridgePorts}
-                  disabled={bridgeLoading}
-                  className="wb-btn shrink-0 px-2"
-                  title="扫描远程主机串口"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${bridgeLoading ? 'animate-spin' : ''}`} />
-                </button>
-              </div>
-            </div>
+            )}
 
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="wb-label !mb-0">远程串口设备</label>
+                <label className="wb-label !mb-0">
+                  {isDesktop && !desktopRemoteMode ? '本机串口设备 (COM)' : '远程串口设备'}
+                </label>
                 <span className="text-[10px] font-mono-num" style={{ color: 'var(--text-muted)' }}>
                   驱动: {bridgeMeta.driver}
                 </span>
               </div>
-              <select
-                value={selectedBridgePort}
-                disabled={isConnected}
-                onChange={(e) => onSelectBridgePort(e.target.value)}
-                className="wb-input font-mono-num text-[11px]"
-              >
-                {bridgeMeta.remoteOpen && bridgeMeta.remotePort && (
-                  <option value={bridgeMeta.remotePort}>
-                    ★ {bridgeMeta.remotePort} (运行中 · 点击直接接入围观)
-                  </option>
-                )}
-                {bridgePorts.length === 0 ? (
-                  <option value="">未检测到串口（点击右侧刷新）</option>
-                ) : (
-                  bridgePorts.map((p) => (
-                    <option key={p.path} value={p.path}>
-                      {p.path} {p.manufacturer || p.friendlyName ? `· ${p.manufacturer || p.friendlyName}` : ''}
+              <div className="flex gap-1.5">
+                <select
+                  value={selectedBridgePort}
+                  disabled={isConnected}
+                  onChange={(e) => onSelectBridgePort(e.target.value)}
+                  className="wb-input font-mono-num text-[11px] flex-1 min-w-0"
+                >
+                  {bridgeMeta.remoteOpen && bridgeMeta.remotePort && (
+                    <option value={bridgeMeta.remotePort}>
+                      ★ {bridgeMeta.remotePort} (运行中 · 点击直接接入围观)
                     </option>
-                  ))
+                  )}
+                  {bridgePorts.length === 0 ? (
+                    <option value="">未检测到串口（点击右侧刷新）</option>
+                  ) : (
+                    bridgePorts.map((p) => (
+                      <option key={p.path} value={p.path}>
+                        {p.path} {p.manufacturer || p.friendlyName ? `· ${p.manufacturer || p.friendlyName}` : ''}
+                      </option>
+                    ))
+                  )}
+                </select>
+                {isDesktop && !desktopRemoteMode && (
+                  <button
+                    type="button"
+                    onClick={onRefreshBridgePorts}
+                    disabled={bridgeLoading}
+                    className="wb-btn shrink-0 px-2"
+                    title="刷新本机 COM 串口列表"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${bridgeLoading ? 'animate-spin' : ''}`} />
+                  </button>
                 )}
-              </select>
+              </div>
             </div>
           </div>
         )}

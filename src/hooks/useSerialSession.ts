@@ -71,9 +71,16 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     stopBits: 1,
     parity: 'none',
   });
-  const [transportMode, setTransportMode] = useState<SerialTransportMode>(() =>
+  const [transportMode, setTransportModeState] = useState<SerialTransportMode>(() =>
     isElectronDesktop() || H7SerialClient.shouldPreferBridge() ? 'ws-bridge' : 'webserial'
   );
+  const setTransportMode = useCallback((mode: SerialTransportMode) => {
+    if (isElectronDesktop() && mode === 'webserial') {
+      setTransportModeState('ws-bridge');
+      return;
+    }
+    setTransportModeState(mode);
+  }, []);
   const [bridgeUrl, setBridgeUrl] = useState<string>(() => H7SerialClient.getDefaultBridgeUrl());
 
   // Electron 桌面端启动后自动绑定主进程内嵌串口桥真实端口
