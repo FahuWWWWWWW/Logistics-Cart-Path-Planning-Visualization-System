@@ -65,16 +65,18 @@ chmod +x scripts/*.sh
 ./scripts/rpi-bootstrap.sh --kiosk --mcu-baud 921600 --qr-baud 9600
 ```
 
-> 装完以后日常运维只需 3 条命令：
+> 装完以后日常运维只需这几条命令：
 > - **一键拉最新代码并重启**：`./scripts/deploy-rpi.sh update`
-> - **一键体检（服务 / H7 串口 / QR 串口 / 视觉 `:8080` / 局域网 IP）**：`./scripts/deploy-rpi.sh doctor`
-> - **实时查看后端日志**：`./scripts/deploy-rpi.sh logs`
+> - **一键体检（服务 / H7 串口 / QR 串口 / `/dev/gc_cam` / 视觉 `:8080` / 局域网 IP）**：`./scripts/deploy-rpi.sh doctor`
+> - **实时查看上位机日志**：`./scripts/deploy-rpi.sh logs`
+> - **（按需可选）把你写好的视觉主程序注册为开机常驻服务**：`./scripts/deploy-rpi.sh install-vision /path/to/your_vision.py`（查看日志 `vision-logs` / 卸载 `remove-vision`）
 
-### 接入自研 Python OpenCV 视觉串流 & 单线共享 H7 串口
+### 接入自研 Python OpenCV 视觉串流 & 并联 SCARA 实战工具箱
 
-仓库已内置零 Web 框架依赖的单文件 SDK（[integrations/vision/gc_vision_streamer.py](../integrations/vision/gc_vision_streamer.py)）与演示脚本，支持任意自研 OpenCV 视觉程序 3 行推流到 7 寸屏与远程 PC，并通过本机 `:8899` 串口桥与上位机无冲突共用同一根 STM32H7 串口线。
+仓库已内置零 Web 框架依赖的单文件串流 SDK（[integrations/vision/gc_vision_streamer.py](../integrations/vision/gc_vision_streamer.py)）与 5 大可插拔算法工具箱（[integrations/vision/gc_scara_toolkit.py](../integrations/vision/gc_scara_toolkit.py)），支持任意自研 OpenCV 视觉程序 3 行推流到 7 寸屏与远程 PC，并通过本机 `:8899` 串口桥与上位机无冲突共用同一根 STM32H7 串口线。
 
-- 详细接入教程、代码示例与 HTTP 协议规范请见：**[视觉程序串流与单线共享串口指南 (docs/VISION_STREAMING.md)](VISION_STREAMING.md)**。
+- 串流接入与单线共享串口教程：**[docs/VISION_STREAMING.md](VISION_STREAMING.md)**
+- 并联 SCARA 光学/ISP 锁参/6 色防坑/转盘提前量/三环 `Δθ` 手册：**[docs/SCARA_VISION_PLAYBOOK.md](SCARA_VISION_PLAYBOOK.md)**
 
 ### 手动分步部署参考（需要自定义单步时使用）
 

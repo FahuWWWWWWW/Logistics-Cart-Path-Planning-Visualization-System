@@ -54,6 +54,17 @@ DEFAULT_RING_PARAMS: Dict[str, Any] = {
     "min_circularity": 0.65,
 }
 
+DEFAULT_ISP_PARAMS: Dict[str, Any] = {
+    "auto_exposure": True,
+    "exposure": -6,
+    "auto_wb": True,
+    "wb_temp": 4600,
+    "gain": 0,
+    "anti_flicker_50hz": True,
+}
+
+_UNSET = object()
+
 
 def _clamp_lab(vals: Any, fallback: List[int]) -> List[int]:
     if not isinstance(vals, (list, tuple)) or len(vals) != 3:
@@ -79,9 +90,14 @@ class VisionStreamer:
         host: str = "0.0.0.0",
         colors: Optional[Dict[str, Dict[str, List[int]]]] = None,
         ring: Optional[Dict[str, Any]] = None,
+        isp: Optional[Dict[str, Any]] = None,
+        height_mode: str = "high",
+        t_lead_ms: int = 280,
         params_save_path: str = "vision_params.json",
         capture_dir: str = "captures",
         on_params_change: Optional[Callable[[Dict[str, Any]], None]] = None,
+        on_isp_change: Optional[Callable[[Dict[str, Any]], None]] = None,
+        on_sim_task: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
         on_save: Optional[Callable[[Dict[str, Any]], List[str]]] = None,
         pixel_to_mm: Optional[Callable[[float, float], Optional[Tuple[float, float]]]] = None,
     ) -> None:
@@ -90,6 +106,8 @@ class VisionStreamer:
         self.params_save_path = params_save_path
         self.capture_dir = capture_dir
         self.on_params_change = on_params_change
+        self.on_isp_change = on_isp_change
+        self.on_sim_task = on_sim_task
         self.on_save = on_save
         self.pixel_to_mm = pixel_to_mm
 
@@ -100,6 +118,14 @@ class VisionStreamer:
         self._ring: Dict[str, Any] = copy.deepcopy(DEFAULT_RING_PARAMS)
         if ring:
             self._ring.update(ring)
+        self._isp: Dict[str, Any] = copy.deepcopy(DEFAULT_ISP_PARAMS)
+        if isp:
+            self._isp.update(isp)
+        self._height_mode: str = "low" if height_mode == "low" else "high"
+        self._t_lead_ms: int = max(0, min(1500, int(t_lead_ms)))
+        self._active_sim_task: str = "idle"
+        self._turntable: Optional[Dict[str, Any]] = None
+        self._align: Optional[Dict[str, Any]] = None
 
         self._raw: Optional[np.ndarray] = None
         self._annotated: Optional[np.ndarray] = None
@@ -143,6 +169,25 @@ class VisionStreamer:
         with self._lock:
             return self._show_crosshair
 
+    @property
+    def height_mode(self) -> str:
+        with self._lock:
+            return self._height_mode
+
+    @property
+    def t_lead_ms(self) -> int:
+        with self._lock:
+            return self._t_lead_ms
+
+    @property
+    def active_sim_task(self) -> str:
+        with self._lock:
+            return self._active_sim_task
+
+    def get_isp(self) -> Dict[str, Any]:
+        with self._lock:
+            return copy.deepcopy(self._isp)
+
     def get_colors(self) -> Dict[str, Dict[str, List[int]]]:
         with self._lock:
             return copy.deepcopy(self._colors)
@@ -159,6 +204,8 @@ class VisionStreamer:
         fps: Optional[float] = None,
         fsm_state: Optional[str] = None,
         target: Optional[Dict[str, Any]] = None,
+        turntable: Any = _UNSET,
+        align: Any = _UNSET,
     ) -> None:
         """
         向串流器提交最新一帧。
@@ -196,6 +243,10 @@ class VisionStreamer:
                 self._fsm_state = str(fsm_state)
             if target is not None:
                 self._target = dict(target)
+            if turntable is not _UNSET:
+                self._turntable = None if turntable is None else copy.deepcopy(turntable)
+            if align is not _UNSET:
+                self._align = None if align is None else copy.deepcopy(align)
 
     def start(self) -> "VisionStreamer":
         """在后台守护线程启动 HTTP 服务（非阻塞），返回自身便于链式调用。"""
@@ -331,6 +382,14 @@ class VisionStreamer:
                         self._send_json(500, {"ok": False, "error": str(exc)})
                     return
 
+                if path == "/api/vision/sim_task":
+                    try:
+                        res = streamer.trigger_sim_task(body)
+                        self._send_json(200 if res.get("ok") else 400, res)
+                    except Exception as exc:
+                        self._send_json(400, {"ok": False, "error": str(exc)})
+                    return
+
                 self._send_json(404, {"ok": False, "error": f"未知路径: {path}"})
 
             def _serve_mjpeg(self, view: str, fps: float, quality: int) -> None:
@@ -433,7 +492,7 @@ class VisionStreamer:
 
     def get_health(self) -> Dict[str, Any]:
         with self._lock:
-            return {
+            payload: Dict[str, Any] = {
                 "ok": True,
                 "fps": round(self._fps, 1),
                 "active_streams": self._active_streams,
@@ -444,8 +503,16 @@ class VisionStreamer:
                 "selected_color": self._selected_color,
                 "show_crosshair": self._show_crosshair,
                 "mapper_valid": self.pixel_to_mm is not None,
+                "height_mode": self._height_mode,
+                "t_lead_ms": self._t_lead_ms,
+                "active_sim_task": self._active_sim_task,
                 "target": copy.deepcopy(self._target),
             }
+            if self._turntable is not None:
+                payload["turntable"] = copy.deepcopy(self._turntable)
+            if self._align is not None:
+                payload["align"] = copy.deepcopy(self._align)
+            return payload
 
     def get_params(self) -> Dict[str, Any]:
         with self._lock:
@@ -453,10 +520,52 @@ class VisionStreamer:
                 "ok": True,
                 "colors": copy.deepcopy(self._colors),
                 "ring": copy.deepcopy(self._ring),
+                "isp": copy.deepcopy(self._isp),
+                "height_mode": self._height_mode,
+                "t_lead_ms": self._t_lead_ms,
                 "preview_mode": self._preview_mode,
                 "selected_color": self._selected_color,
                 "show_crosshair": self._show_crosshair,
             }
+
+    def trigger_sim_task(self, req: Dict[str, Any]) -> Dict[str, Any]:
+        """响应上位机「桌面单测模拟触发」请求（免底盘实车联测视觉状态机）。"""
+        task = str(req.get("task", "idle") or "idle")
+        if task not in ("idle", "turntable_grab", "ring_align", "stack_align"):
+            return {"ok": False, "error": f"不支持的模拟任务: {task}"}
+        with self._lock:
+            self._active_sim_task = task
+            if task == "turntable_grab":
+                self._height_mode = "high"
+                self._preview_mode = "color"
+            elif task in ("ring_align", "stack_align"):
+                self._height_mode = "low"
+                self._preview_mode = "ring" if task == "ring_align" else "color"
+            target_color = req.get("target_color")
+            if isinstance(target_color, str) and target_color in self._colors:
+                self._selected_color = target_color
+            selected_color = self._selected_color
+            height_mode = self._height_mode
+
+        extra: Dict[str, Any] = {}
+        if self.on_sim_task is not None:
+            res = self.on_sim_task(
+                {
+                    "task": task,
+                    "target_color": selected_color,
+                    "height_mode": height_mode,
+                    "end_yaw_deg": float(req.get("end_yaw_deg", 0.0) or 0.0),
+                }
+            )
+            if isinstance(res, dict):
+                extra = res
+        return {
+            "ok": True,
+            "task": task,
+            "height_mode": height_mode,
+            "target_color": selected_color,
+            **extra,
+        }
 
     def update_params(self, patch: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
@@ -507,8 +616,45 @@ class VisionStreamer:
             if "show_crosshair" in patch:
                 self._show_crosshair = bool(patch["show_crosshair"])
 
+            hm = patch.get("height_mode")
+            if hm in ("high", "low"):
+                self._height_mode = hm
+
+            if "t_lead_ms" in patch:
+                try:
+                    self._t_lead_ms = max(0, min(1500, int(round(float(patch["t_lead_ms"])))))
+                except (TypeError, ValueError):
+                    pass
+
+            isp_updated = False
+            isp_patch = patch.get("isp")
+            if isinstance(isp_patch, dict):
+                if "auto_exposure" in isp_patch:
+                    self._isp["auto_exposure"] = bool(isp_patch["auto_exposure"])
+                    isp_updated = True
+                if "exposure" in isp_patch:
+                    self._isp["exposure"] = max(-13, min(-1, int(round(float(isp_patch["exposure"])))))
+                    isp_updated = True
+                if "auto_wb" in isp_patch:
+                    self._isp["auto_wb"] = bool(isp_patch["auto_wb"])
+                    isp_updated = True
+                if "wb_temp" in isp_patch:
+                    self._isp["wb_temp"] = max(2800, min(6500, int(round(float(isp_patch["wb_temp"])))))
+                    isp_updated = True
+                if "gain" in isp_patch:
+                    self._isp["gain"] = max(0, min(100, int(round(float(isp_patch["gain"])))))
+                    isp_updated = True
+                if "anti_flicker_50hz" in isp_patch:
+                    self._isp["anti_flicker_50hz"] = bool(isp_patch["anti_flicker_50hz"])
+                    isp_updated = True
+
             snapshot = self.get_params()
 
+        if isp_updated and self.on_isp_change is not None:
+            try:
+                self.on_isp_change(snapshot["isp"])
+            except Exception:
+                pass
         if self.on_params_change is not None:
             try:
                 self.on_params_change(snapshot)
@@ -523,7 +669,13 @@ class VisionStreamer:
         parent = os.path.dirname(os.path.abspath(self.params_save_path))
         if parent:
             os.makedirs(parent, exist_ok=True)
-        payload = {"colors": snapshot["colors"], "ring": snapshot["ring"]}
+        payload = {
+            "colors": snapshot["colors"],
+            "ring": snapshot["ring"],
+            "isp": snapshot["isp"],
+            "height_mode": snapshot["height_mode"],
+            "t_lead_ms": snapshot["t_lead_ms"],
+        }
         tmp_path = f"{self.params_save_path}.tmp"
         with open(tmp_path, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)

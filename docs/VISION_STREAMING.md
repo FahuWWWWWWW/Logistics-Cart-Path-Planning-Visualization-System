@@ -1,5 +1,7 @@
 # GC-2027 自研视觉程序串流与 H7 单线串口共享指南
 
+> 算法实战建议（`YUY2`/ISP 锁曝光、6 色禁全局 CLAHE、Ø300 转盘提前量拦截、低位 `±1.5mm` 三环 `Δθ` 补偿）与可插拔工具箱 `gc_scara_toolkit.py` 请同时参阅：**[2027 并联 SCARA 视觉工程实战与赛场防坑手册 (SCARA_VISION_PLAYBOOK.md)](SCARA_VISION_PLAYBOOK.md)**。
+
 本指南说明如何将**任意自研 Python OpenCV 视觉程序**（或 C++/YOLO/ROS 视觉节点）接入 **GC-2027 路径规划与遥测 HUD 工作台**（PC 调试端视觉浮窗 & 树莓派 7 寸驾驶舱右侧实流），并解决**视觉程序与上位机共用同一根 STM32H7 串口线**时的 Linux 串口争抢问题。
 
 ---
@@ -115,7 +117,8 @@ while True:
 | `GET /stream/annotated?fps=15&q=75` | 标注结果 MJPEG 流（同样支持 `/stream/raw`、`/stream/mask`） | `multipart/x-mixed-replace; boundary=...` |
 | `GET /api/vision/health` | 1~2Hz 健康状态与目标检测结果 | `{"ok":true,"fps":29.5,"active_streams":1,"encode_count":120,"frame_size":[640,480],"fsm_state":"TRACK","preview_mode":"color","selected_color":"red_cube","show_crosshair":true,"mapper_valid":true,"target":{"found":true,"mode":"color","label":"red_cube","phys_x_mm":3.2,"phys_y_mm":-1.8}}` |
 | `GET /api/vision/params` | 读取当前 6 色 LAB 与圆环参数 | `{"ok":true,"colors":{...},"ring":{...},"preview_mode":"color","selected_color":"red_cube","show_crosshair":true}` |
-| `POST /api/vision/params` | 在线热更新阈值/预览模式 | 请求体传 `colors / ring / preview_mode / selected_color / show_crosshair` |
+| `POST /api/vision/params` | 在线热更新阈值/ISP/工况 | 请求体传 `colors / ring / isp / height_mode / t_lead_ms / preview_mode / selected_color / show_crosshair` |
+| `POST /api/vision/sim_task` | 桌面免底盘单测触发视觉状态机 | 请求 `{"task":"turntable_grab"\|"ring_align"\|"stack_align"\|"idle","target_color":"red_cube"}` |
 | `POST /api/vision/sample_lab` | 网页点击画面吸管取色 | 请求 `{"u_norm":0.5,"v_norm":0.5,"radius":5}` → 返回 `{"ok":true,"u":320,"v":240,"lab":[140,180,150],"hex":"#c83228","phys_x_mm":0.0,"phys_y_mm":0.0}` |
 | `POST /api/vision/capture` | 抓拍三视图到树莓派本地 | 返回 `{"ok":true,"prefix":"...","files":[...]}` |
 | `GET /api/vision/snapshot?view=annotated` | 获取单帧无损 PNG 快照 | `image/png` |

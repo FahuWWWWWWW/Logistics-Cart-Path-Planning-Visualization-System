@@ -8,17 +8,20 @@ import {
   Maximize2,
   Minimize2,
   Pipette,
+  Play,
   Plus,
   RefreshCw,
   Save,
   Sliders,
   Sparkles,
+  SunMedium,
   Trash2,
   Video,
   Wifi,
   X,
 } from 'lucide-react';
 import {
+  CameraIspParams,
   captureVisionToPi,
   fetchVisionHealth,
   fetchVisionParams,
@@ -30,9 +33,12 @@ import {
   sampleVisionLab,
   saveVisionBaseUrl,
   saveVisionConfigs,
+  triggerVisionSimTask,
   updateVisionParams,
   VisionHealthResponse,
+  VisionHeightMode,
   VisionPreviewMode,
+  VisionSimTaskKind,
   VisionViewType,
 } from '../core/visionClient';
 
@@ -50,7 +56,16 @@ interface CameraDevice {
 }
 
 type VideoSourceMode = 'remote' | 'local';
-type TunerTab = 'color' | 'ring';
+type TunerTab = 'color' | 'ring' | 'scara';
+
+const DEFAULT_ISP_STATE: CameraIspParams = {
+  auto_exposure: true,
+  exposure: -6,
+  auto_wb: true,
+  wb_temp: 4600,
+  gain: 0,
+  anti_flicker_50hz: true,
+};
 
 const clampByte = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
 
@@ -90,6 +105,10 @@ const VideoPanel: React.FC<VideoPanelProps> = ({
     min_area: 1611,
     min_circularity: 0.87,
   });
+  const [ispParams, setIspParams] = useState<CameraIspParams>(DEFAULT_ISP_STATE);
+  const [heightMode, setHeightMode] = useState<VisionHeightMode>('high');
+  const [tLeadMs, setTLeadMs] = useState<number>(280);
+  const [simTaskBusy, setSimTaskBusy] = useState<boolean>(false);
 
   // 吸管取色与容差自动建区间
   const [sampled, setSampled] = useState<SampleLabResponse | null>(null);
@@ -149,6 +168,15 @@ const VideoPanel: React.FC<VideoPanelProps> = ({
         setSelectedColor(p.selected_color || Object.keys(p.colors || {})[0] || 'red_cube');
         if (p.ring && typeof p.ring.block_size === 'number') {
           setRingParams(p.ring);
+        }
+        if (p.isp) {
+          setIspParams({ ...DEFAULT_ISP_STATE, ...p.isp });
+        }
+        if (p.height_mode === 'high' || p.height_mode === 'low') {
+          setHeightMode(p.height_mode);
+        }
+        if (typeof p.t_lead_ms === 'number') {
+          setTLeadMs(p.t_lead_ms);
         }
         setPreviewMode(p.preview_mode || 'color');
         setShowCrosshair(Boolean(p.show_crosshair));
@@ -266,6 +294,29 @@ const VideoPanel: React.FC<VideoPanelProps> = ({
     }
     setRingParams(next);
     pushParamsDebounced({ ring: next });
+  };
+
+  const handleIspChange = <K extends keyof CameraIspParams>(key: K, val: CameraIspParams[K]) => {
+    const next = { ...ispParams, [key]: val };
+    setIspParams(next);
+    pushParamsDebounced({ isp: { [key]: val } });
+  };
+
+  const handleTriggerSimTask = async (task: VisionSimTaskKind, label: string) => {
+    if (!connected) return;
+    setSimTaskBusy(true);
+    try {
+      const res = await triggerVisionSimTask(visionUrl, {
+        task,
+        target_color: selectedColor,
+      });
+      setHeightMode(res.height_mode);
+      onToast?.(`已触发视觉联测：${label}`, 'info');
+    } catch (err: any) {
+      onToast?.(`模拟任务下发失败: ${err?.message ?? err}`, 'warning');
+    } finally {
+      setSimTaskBusy(false);
+    }
   };
 
   // 点击视频画面吸管采样真实 CLAHE-LAB
@@ -584,13 +635,13 @@ const VideoPanel: React.FC<VideoPanelProps> = ({
                     {remoteError || '等待连接树莓派 Vision 调试服务 (:8080)'}
                   </div>
                   <div className="text-[10px] font-mono-num" style={{ color: 'var(--text-muted)' }}>
-                    树莓派运行 python main.py 或 python tools/web_vision_tuner.py
+                    树莓派运行自研视觉脚本或 demo_opencv_streamer.py (--port 8080)
                   </div>
                 </div>
               )}
             </div>
 
-            {/* 目标像素/物理坐标遥测条 + 抓拍快捷栏 */}
+            {/* 目标像素/物理坐标遥测条 + 转盘/低位 Δθ 状态 + 抓拍快捷栏 */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
                 {target?.found ? (
@@ -615,6 +666,24 @@ const VideoPanel: React.FC<VideoPanelProps> = ({
                 ) : (
                   <span style={{ color: 'var(--text-muted)' }}>
                     {connected ? `状态机: ${health?.fsm_state ?? 'IDLE'} · 无锁定目标` : '离线'}
+                  </span>
+                )}
+                {connected && health?.turntable && (
+                  <span
+                    className={`wb-badge ${health.turntable.trigger_ready ? 'wb-badge-success' : 'wb-badge-cyan'}`}
+                    title="Ø300 转盘实时角速度与拦截模式"
+                  >
+                    ω {health.turntable.omega_deg_s >= 0 ? '+' : ''}{health.turntable.omega_deg_s.toFixed(1)}°/s ·{' '}
+                    {health.turntable.mode.toUpperCase()}
+                    {health.turntable.eta_s !== null ? ` · ETA ${health.turntable.eta_s.toFixed(2)}s` : ''}
+                  </span>
+                )}
+                {connected && health?.align && (
+                  <span
+                    className="wb-badge wb-badge-warn"
+                    title="低位放置区偏航角误差 Δθ（用于三环连放杠杆补偿）"
+                  >
+                    Δθ {health.align.delta_theta_deg >= 0 ? '+' : ''}{health.align.delta_theta_deg.toFixed(2)}°
                   </span>
                 )}
               </div>
@@ -648,27 +717,34 @@ const VideoPanel: React.FC<VideoPanelProps> = ({
               className="w-full lg:w-[300px] shrink-0 border-t lg:border-t-0 lg:border-l p-3 flex flex-col gap-2.5 overflow-y-auto text-xs"
               style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
             >
-              {/* 调参页签 */}
-              <div className="wb-segmented grid grid-cols-2 w-full">
+              {/* 调参页签（3 栏：LAB 颜色 / 圆环参数 / 相机与 SCARA 联测） */}
+              <div className="wb-segmented grid grid-cols-3 w-full">
                 <button
                   onClick={() => {
                     setTunerTab('color');
                     if (connected) handleImmediatePatch({ preview_mode: 'color' });
                   }}
-                  className={`wb-seg-btn !py-1 ${tunerTab === 'color' ? 'active' : ''}`}
+                  className={`wb-seg-btn !py-1 !px-1 text-[10px] ${tunerTab === 'color' ? 'active' : ''}`}
                 >
                   <Pipette className="w-3 h-3" />
-                  <span>LAB 颜色</span>
+                  <span>LAB</span>
                 </button>
                 <button
                   onClick={() => {
                     setTunerTab('ring');
                     if (connected) handleImmediatePatch({ preview_mode: 'ring' });
                   }}
-                  className={`wb-seg-btn !py-1 ${tunerTab === 'ring' ? 'active' : ''}`}
+                  className={`wb-seg-btn !py-1 !px-1 text-[10px] ${tunerTab === 'ring' ? 'active' : ''}`}
                 >
                   <Sliders className="w-3 h-3" />
-                  <span>圆环参数</span>
+                  <span>圆环</span>
+                </button>
+                <button
+                  onClick={() => setTunerTab('scara')}
+                  className={`wb-seg-btn !py-1 !px-1 text-[10px] ${tunerTab === 'scara' ? 'active' : ''}`}
+                >
+                  <SunMedium className="w-3 h-3" />
+                  <span>相机/联测</span>
                 </button>
               </div>
 
@@ -843,7 +919,7 @@ const VideoPanel: React.FC<VideoPanelProps> = ({
                     </button>
                   </div>
                 </div>
-              ) : (
+              ) : tunerTab === 'ring' ? (
                 /* 圆环检测 4 参数滑块 */
                 <div className="space-y-2.5 font-mono-num text-[11px]">
                   <div className="p-2.5 rounded-xl border space-y-1.5" style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}>
@@ -908,6 +984,197 @@ const VideoPanel: React.FC<VideoPanelProps> = ({
                       onChange={(e) => handleRingChange('min_circularity', Number(e.target.value))}
                       className="wb-range w-full"
                     />
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5 text-[11px]">
+                  {/* UVC ISP 硬件锁定（适配 0C45:6366 640×480 YUY2 赛场防飘色） */}
+                  <div
+                    className="p-2.5 rounded-xl border space-y-2"
+                    style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        UVC ISP 赛场锁参
+                      </span>
+                      <label className="inline-flex items-center gap-1 text-[10px] cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
+                        <input
+                          type="checkbox"
+                          disabled={!connected}
+                          checked={ispParams.anti_flicker_50hz}
+                          onChange={(e) => handleIspChange('anti_flicker_50hz', e.target.checked)}
+                          className="accent-[var(--accent)]"
+                        />
+                        50Hz防频闪
+                      </label>
+                    </div>
+
+                    <div className="space-y-1 font-mono-num text-[10px]">
+                      <div className="flex items-center justify-between">
+                        <label className="inline-flex items-center gap-1.5 font-sans cursor-pointer">
+                          <input
+                            type="checkbox"
+                            disabled={!connected}
+                            checked={!ispParams.auto_exposure}
+                            onChange={(e) => handleIspChange('auto_exposure', !e.target.checked)}
+                            className="accent-[var(--accent)]"
+                          />
+                          <span>锁定曝光</span>
+                        </label>
+                        <span style={{ color: ispParams.auto_exposure ? 'var(--text-muted)' : 'var(--accent)' }}>
+                          {ispParams.auto_exposure ? 'AUTO' : `${ispParams.exposure}`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        disabled={!connected || ispParams.auto_exposure}
+                        min={-13}
+                        max={-1}
+                        step={1}
+                        value={ispParams.exposure}
+                        onChange={(e) => handleIspChange('exposure', Number(e.target.value))}
+                        className="wb-range w-full disabled:opacity-35"
+                      />
+                    </div>
+
+                    <div className="space-y-1 font-mono-num text-[10px]">
+                      <div className="flex items-center justify-between">
+                        <label className="inline-flex items-center gap-1.5 font-sans cursor-pointer">
+                          <input
+                            type="checkbox"
+                            disabled={!connected}
+                            checked={!ispParams.auto_wb}
+                            onChange={(e) => handleIspChange('auto_wb', !e.target.checked)}
+                            className="accent-[var(--accent)]"
+                          />
+                          <span>锁定色温</span>
+                        </label>
+                        <span style={{ color: ispParams.auto_wb ? 'var(--text-muted)' : 'var(--accent)' }}>
+                          {ispParams.auto_wb ? 'AUTO' : `${ispParams.wb_temp}K`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        disabled={!connected || ispParams.auto_wb}
+                        min={2800}
+                        max={6500}
+                        step={100}
+                        value={ispParams.wb_temp}
+                        onChange={(e) => handleIspChange('wb_temp', Number(e.target.value))}
+                        className="wb-range w-full disabled:opacity-35"
+                      />
+                    </div>
+
+                    <div className="space-y-1 font-mono-num text-[10px]">
+                      <div className="flex items-center justify-between">
+                        <span className="font-sans">增益 Gain</span>
+                        <span style={{ color: 'var(--accent)' }}>{ispParams.gain}</span>
+                      </div>
+                      <input
+                        type="range"
+                        disabled={!connected}
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={ispParams.gain}
+                        onChange={(e) => handleIspChange('gain', Number(e.target.value))}
+                        className="wb-range w-full disabled:opacity-35"
+                      />
+                    </div>
+                  </div>
+
+                  {/* SCARA 双高度工况 + 提前量 + 免底盘模拟任务触发 */}
+                  <div
+                    className="p-2.5 rounded-xl border space-y-2"
+                    style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+                  >
+                    <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      SCARA 工况与桌面联测
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!connected}
+                        onClick={() => {
+                          setHeightMode('high');
+                          handleImmediatePatch({ height_mode: 'high', preview_mode: 'color' }, '已切换至 High 高位转盘模式');
+                        }}
+                        className={`text-[10px] py-1.5 ${heightMode === 'high' ? 'wb-btn-primary' : 'wb-btn'}`}
+                      >
+                        High 高位转盘
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!connected}
+                        onClick={() => {
+                          setHeightMode('low');
+                          handleImmediatePatch({ height_mode: 'low', preview_mode: 'ring' }, '已切换至 Low 低位圆环模式');
+                        }}
+                        className={`text-[10px] py-1.5 ${heightMode === 'low' ? 'wb-btn-primary' : 'wb-btn'}`}
+                      >
+                        Low 低位精放
+                      </button>
+                    </div>
+
+                    <div className="space-y-1 font-mono-num text-[10px]">
+                      <div className="flex justify-between">
+                        <span className="font-sans">转盘下抓提前量 t_lead</span>
+                        <span style={{ color: 'var(--cyan)' }}>{tLeadMs} ms</span>
+                      </div>
+                      <input
+                        type="range"
+                        disabled={!connected}
+                        min={50}
+                        max={800}
+                        step={10}
+                        value={tLeadMs}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setTLeadMs(v);
+                          pushParamsDebounced({ t_lead_ms: v });
+                        }}
+                        className="wb-range w-full"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        disabled={!connected || simTaskBusy}
+                        onClick={() => handleTriggerSimTask('turntable_grab', `高位转盘抓 ${selectedColor}`)}
+                        className="wb-btn text-[10px] !py-1.5 justify-center"
+                      >
+                        <Play className="w-3 h-3" />
+                        <span>测转盘抓色</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!connected || simTaskBusy}
+                        onClick={() => handleTriggerSimTask('ring_align', '低位三环 Δθ 对准')}
+                        className="wb-btn text-[10px] !py-1.5 justify-center"
+                      >
+                        <Play className="w-3 h-3" />
+                        <span>测三环对准</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!connected || simTaskBusy}
+                        onClick={() => handleTriggerSimTask('stack_align', '二层码垛底块对准')}
+                        className="wb-btn text-[10px] !py-1.5 justify-center"
+                      >
+                        <Play className="w-3 h-3" />
+                        <span>测二层码垛</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!connected || simTaskBusy}
+                        onClick={() => handleTriggerSimTask('idle', '恢复待机 IDLE')}
+                        className="wb-btn text-[10px] !py-1.5 justify-center"
+                      >
+                        <span>回待机</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}

@@ -1,5 +1,29 @@
 export type VisionViewType = 'raw' | 'annotated' | 'mask';
 export type VisionPreviewMode = 'idle' | 'color' | 'ring' | 'qr';
+export type VisionHeightMode = 'high' | 'low';
+export type VisionSimTaskKind = 'idle' | 'turntable_grab' | 'ring_align' | 'stack_align';
+
+export interface CameraIspParams {
+  auto_exposure: boolean;
+  exposure: number;
+  auto_wb: boolean;
+  wb_temp: number;
+  gain: number;
+  anti_flicker_50hz: boolean;
+}
+
+export interface TurntableHealthInfo {
+  omega_deg_s: number;
+  is_static: boolean;
+  mode: 'static' | 'dynamic' | 'wait';
+  eta_s: number | null;
+  trigger_ready: boolean;
+}
+
+export interface LowAlignHealthInfo {
+  delta_theta_deg: number;
+  slots_mm?: Record<string, [number, number]>;
+}
 
 export interface LabColorRange {
   lower: [number, number, number];
@@ -40,13 +64,21 @@ export interface VisionHealthResponse {
   selected_color: string;
   show_crosshair: boolean;
   mapper_valid: boolean;
+  height_mode?: VisionHeightMode;
+  t_lead_ms?: number;
+  active_sim_task?: VisionSimTaskKind;
   target: VisionTargetInfo;
+  turntable?: TurntableHealthInfo;
+  align?: LowAlignHealthInfo;
 }
 
 export interface VisionParamsResponse {
   ok: boolean;
   colors: Record<string, LabColorRange>;
   ring: RingDetectorParams;
+  isp?: CameraIspParams;
+  height_mode?: VisionHeightMode;
+  t_lead_ms?: number;
   preview_mode: VisionPreviewMode;
   selected_color: string;
   show_crosshair: boolean;
@@ -120,6 +152,9 @@ export function updateVisionParams(
     delete_color?: string;
     ensure_2027_six_colors?: boolean;
     ring?: Partial<RingDetectorParams>;
+    isp?: Partial<CameraIspParams>;
+    height_mode?: VisionHeightMode;
+    t_lead_ms?: number;
     preview_mode?: VisionPreviewMode;
     selected_color?: string;
     show_crosshair?: boolean;
@@ -129,6 +164,21 @@ export function updateVisionParams(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
+  });
+}
+
+export function triggerVisionSimTask(
+  baseUrl: string,
+  payload: {
+    task: VisionSimTaskKind;
+    target_color?: string;
+    end_yaw_deg?: number;
+  }
+): Promise<{ ok: boolean; task: VisionSimTaskKind; height_mode: VisionHeightMode; target_color: string }> {
+  return reqJson(`${baseUrl.replace(/\/+$/, '')}/api/vision/sim_task`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
   });
 }
 

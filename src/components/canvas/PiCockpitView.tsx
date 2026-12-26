@@ -339,6 +339,43 @@ export const VisionRealtimeStatsBlock: React.FC<{
         </div>
       </div>
 
+      {/* SCARA 高位转盘 (ω/ETA) 或 低位三环偏航补偿 (Δθ) 遥测行 */}
+      {online && health && (health.turntable || health.align) && (
+        <div
+          className="px-2 py-1 rounded-lg border flex flex-wrap items-center justify-between gap-1.5 text-[10px]"
+          style={{
+            backgroundColor: health.turntable?.trigger_ready ? 'var(--success-soft)' : 'var(--bg-surface)',
+            borderColor: health.turntable?.trigger_ready ? 'var(--success)' : 'var(--border-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          {health.turntable && (
+            <>
+              <span style={{ color: 'var(--cyan)' }}>
+                ω <strong>{health.turntable.omega_deg_s >= 0 ? '+' : ''}{health.turntable.omega_deg_s.toFixed(1)}°/s</strong>
+              </span>
+              <span style={{ color: health.turntable.trigger_ready ? 'var(--success)' : 'var(--accent-text)' }}>
+                {health.turntable.mode.toUpperCase()}
+                {health.turntable.eta_s !== null ? ` · ${health.turntable.eta_s.toFixed(2)}s` : ''}
+                {health.turntable.trigger_ready ? ' · GRAB' : ''}
+              </span>
+            </>
+          )}
+          {health.align && (
+            <>
+              <span style={{ color: 'var(--warning)' }}>
+                低位 Δθ <strong>{health.align.delta_theta_deg >= 0 ? '+' : ''}{health.align.delta_theta_deg.toFixed(2)}°</strong>
+              </span>
+              {health.align.slots_mm?.['2'] && (
+                <span style={{ color: 'var(--text-muted)' }}>
+                  中环({health.align.slots_mm['2'][0].toFixed(1)},{health.align.slots_mm['2'][1].toFixed(1)})
+                </span>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
       {/* 附加信息：圆环/圆度 或 QR 识别文本 */}
       {online && target && (target.qr_text || target.ring_count !== undefined || target.circularity !== undefined) && (
         <div
