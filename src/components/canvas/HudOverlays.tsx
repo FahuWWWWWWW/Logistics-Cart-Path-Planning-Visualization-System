@@ -912,40 +912,59 @@ export const MonitorSidePanel: React.FC<MonitorSidePanelProps> = ({
         <span className="ef-tag">{tag}</span>
       </div>
       <div className="grid grid-cols-2 gap-1.5">
-        {[
-          { label: '序 1', arr: groupA },
-          { label: '序 2', arr: groupB },
-        ].map(({ label, arr }) => (
-          <div
-            key={label}
-            className="py-1.5 px-2 rounded-xl border flex items-center justify-between gap-1"
-            style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
-          >
-            <span className="text-[10px] font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>
-              {label}
-            </span>
-            <div className="flex items-center gap-1">
-              {arr.map((cid, idx) => {
-                const key = String(cid);
-                const colorHex = COLOR_CODE[key] ?? '#64748b';
-                const colorName = COLOR_MAP[key] ?? `色${cid}`;
-                return (
-                  <span
-                    key={idx}
-                    className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold font-mono-num shadow-sm border border-white/25"
-                    style={{
-                      backgroundColor: colorHex,
-                      color: key === '2' ? '#0b0e14' : '#ffffff',
-                    }}
-                    title={colorName}
-                  >
-                    {cid}
-                  </span>
-                );
-              })}
-            </div>
+        <div
+          className="py-1.5 px-2 rounded-xl border flex items-center justify-between gap-1"
+          style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+        >
+          <span className="text-[10px] font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>
+            物块
+          </span>
+          <div className="flex items-center gap-1">
+            {groupA.map((cid, idx) => {
+              const key = String(cid);
+              const colorHex = COLOR_CODE[key] ?? '#64748b';
+              const colorName = COLOR_MAP[key] ?? `色${cid}`;
+              return (
+                <span
+                  key={idx}
+                  className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold font-mono-num shadow-sm border border-white/25"
+                  style={{
+                    backgroundColor: colorHex,
+                    color: key === '2' ? '#0b0e14' : '#ffffff',
+                  }}
+                  title={`物块颜色：${colorName}`}
+                >
+                  {cid}
+                </span>
+              );
+            })}
           </div>
-        ))}
+        </div>
+
+        <div
+          className="py-1.5 px-2 rounded-xl border flex items-center justify-between gap-1"
+          style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+        >
+          <span className="text-[10px] font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>
+            位号
+          </span>
+          <div className="flex items-center gap-1">
+            {groupB.map((posId, idx) => (
+              <span
+                key={idx}
+                className="w-6 h-6 rounded-md flex items-center justify-center text-[11px] font-bold font-mono-num border"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--text-primary)',
+                }}
+                title={`目标位号 #${posId}（非颜色定义）`}
+              >
+                {posId}
+              </span>
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );

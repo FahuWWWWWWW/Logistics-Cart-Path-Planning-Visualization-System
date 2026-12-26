@@ -128,12 +128,12 @@ export function buildStationCalibrationPreview(params: {
       dyMm: currentOffsets[id]?.dyMm ?? 0,
     };
 
-    const bbDx = useBlackboxResidual && summary.sampleCount > 0 ? -Math.round(summary.avgErrXMm * safeGain) : 0;
-    const bbDy = useBlackboxResidual && summary.sampleCount > 0 ? -Math.round(summary.avgErrYMm * safeGain) : 0;
+    const bbDx = (useBlackboxResidual && summary.sampleCount > 0 ? -Math.round(summary.avgErrXMm * safeGain) : 0) || 0;
+    const bbDy = (useBlackboxResidual && summary.sampleCount > 0 ? -Math.round(summary.avgErrYMm * safeGain) : 0) || 0;
 
     const ruler = rulerMeasurements[id] ?? { dxMm: 0, dyMm: 0 };
-    const rDx = -Math.round(Number.isFinite(ruler.dxMm) ? ruler.dxMm : 0);
-    const rDy = -Math.round(Number.isFinite(ruler.dyMm) ? ruler.dyMm : 0);
+    const rDx = (-Math.round(Number.isFinite(ruler.dxMm) ? ruler.dxMm : 0)) || 0;
+    const rDy = (-Math.round(Number.isFinite(ruler.dyMm) ? ruler.dyMm : 0)) || 0;
 
     const nextX = clampStationMm(current.dxMm + bbDx + rDx);
     const nextY = clampStationMm(current.dyMm + bbDy + rDy);

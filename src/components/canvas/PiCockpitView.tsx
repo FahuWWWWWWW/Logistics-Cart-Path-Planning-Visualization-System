@@ -18,7 +18,9 @@ import {
   VisionViewType,
 } from '../../core/visionClient';
 import { COLOR_CODE, COLOR_MAP, ParsedTaskCode } from '../../utils/taskCode';
-import { TelemetryState } from '../../types';
+import { FsmState, MATCH_PHASE_LABELS, TelemetryState } from '../../types';
+import { FW_CFG } from '../../core/constants';
+import { QrH7DeliveryStatus } from '../../hooks/useQrScannerSession';
 
 /** 轮询 /api/vision/health 获取树莓派视觉程序实时状态与检测结果（低占用、自动容错） */
 export function useVisionHealthPoll(visionUrl: string, enabled: boolean, intervalMs = 500) {
@@ -60,29 +62,38 @@ export function useVisionHealthPoll(visionUrl: string, enabled: boolean, interva
 }
 
 /**
- * 紧边界矢量数字格：通过精确裁切 viewBox 让实际字形墨迹铺满容器，
- * 在 7 寸横屏 (154.2×85.9mm, 1024×600 或 800×480) 下确保单个数字物理长宽均 ≥ 16×16mm (> 15mm 规则硬指标)。
+ * 紧边界矢量数字格：自适应铺满容器，通过精确裁切 viewBox 让实际字形墨迹占满格内空间，
+ * 在 7 寸横屏 (1024×600 / 800×480) 与 PC 预览下均确保巨字醒目远超 15mm 赛规硬指标。
+ * - 第 1、3 组（物块色序）：可传 colorAccentHex 显示物块颜色底条；
+ * - 第 2、4 组（位置/顺序码）：isPositionGroup=true，严禁使用物块颜色，改用中性工业编号框，彻底消除歧义。
  */
 const GiantDigitCell: React.FC<{
   char: string;
-  accentHex?: string;
+  colorAccentHex?: string;
+  isPositionGroup?: boolean;
   dimmed?: boolean;
-}> = ({ char, accentHex, dimmed = false }) => {
+}> = ({ char, colorAccentHex, isPositionGroup = false, dimmed = false }) => {
+  const showColorBar = Boolean(colorAccentHex && !isPositionGroup && !dimmed);
   return (
     <div
-      className="relative rounded-xl border flex items-center justify-center shrink-0 overflow-hidden"
+      className="relative flex-1 min-w-0 h-full rounded-xl border flex items-center justify-center overflow-hidden"
       style={{
-        width: 'clamp(78px, 11.2vw, 138px)',
-        height: 'clamp(86px, 19.6vh, 146px)',
-        backgroundColor: 'var(--bg-surface)',
-        borderColor: dimmed ? 'var(--border-subtle)' : accentHex || 'var(--accent-border)',
-        borderBottomWidth: accentHex && !dimmed ? 5 : 1,
+        backgroundColor: isPositionGroup ? 'var(--bg-elevated)' : 'var(--bg-surface)',
+        borderColor: dimmed
+          ? 'var(--border-subtle)'
+          : showColorBar
+            ? colorAccentHex
+            : isPositionGroup
+              ? 'var(--border-strong)'
+              : 'var(--accent-border)',
+        borderWidth: isPositionGroup && !dimmed ? 2 : 1,
+        borderBottomWidth: showColorBar ? 6 : isPositionGroup && !dimmed ? 2 : 1,
       }}
     >
       <svg
-        viewBox="12 10 56 76"
-        preserveAspectRatio="none"
-        className="w-[96%] h-[96%] block select-none"
+        viewBox="14 10 52 76"
+        preserveAspectRatio="xMidYMid meet"
+        className="w-[92%] h-[92%] block select-none"
         aria-label={char}
       >
         <text
@@ -101,13 +112,12 @@ const GiantDigitCell: React.FC<{
   );
 };
 
-/** Pi 端侧全宽裁判巨字任务码带（双行 B1 / B2，7 寸屏实测每字长宽均 > 15mm，零触控全程常驻） */
+/** Pi 端侧左侧 60% 巨字任务码纵向主区（B1 / B2 两张巨字卡上下各占 50%，卡底附映射核对胶囊） */
 export const PiTaskCodeBanner: React.FC<{
   taskCode: string;
   taskInfo: ParsedTaskCode | null;
   liveQrText?: string;
 }> = ({ taskCode, taskInfo, liveQrText }) => {
-  // 即使扫码值（如测试码 123+321+156+651）未通过 1~3 环号严格校验，也必须原样点亮 12 位巨字供裁判与调试核对
   const rawMatch = taskCode.match(/(\d{3})\s*\+\s*(\d{3})\s*\+\s*(\d{3})\s*\+\s*(\d{3})/);
   const b1Left = taskInfo?.valid
     ? taskInfo.batch1.colorIds.map(String)
@@ -130,9 +140,11 @@ export const PiTaskCodeBanner: React.FC<{
       ? rawMatch[4].split('')
       : [];
 
-  const renderBatchLine = (
+  const renderBatchCard = (
     badge: string,
     subLabel: string,
+    leftGroupLabel: string,
+    rightGroupLabel: string,
     leftGroup: string[],
     rightGroup: string[]
   ) => {
@@ -142,24 +154,38 @@ export const PiTaskCodeBanner: React.FC<{
     const isStrictValid = Boolean(taskInfo?.valid && hasDigits);
 
     return (
-      <div className="flex items-center justify-between gap-2 w-full">
-        {/* 批次角标 */}
-        <div className="flex flex-col items-center justify-center shrink-0 w-12 sm:w-14">
-          <span className="ef-tag text-[11px] !px-2 !py-0.5">{badge}</span>
-          <span className="text-[10px] font-semibold mt-1 whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
-            {subLabel}
-          </span>
+      <div
+        className="flex-1 min-h-0 rounded-2xl border p-2.5 sm:p-3 flex flex-col gap-2 overflow-hidden"
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        {/* 卡顶极简栏头：批次 + 明确区分左物块色序 / 右目标位号 */}
+        <div className="shrink-0 flex items-center justify-between gap-2 text-[11px] leading-none">
+          <div className="flex items-center gap-1.5">
+            <span className="ef-tag text-[11px] !px-2 !py-0.5">{badge}</span>
+            <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
+              {subLabel}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+            <span>{leftGroupLabel}</span>
+            <span>+</span>
+            <span>{rightGroupLabel}</span>
+          </div>
         </div>
 
-        {/* 6 位巨字数字 + 中间加号（每字 ≥ 16×16mm） */}
-        <div className="flex items-center justify-center gap-1.5 sm:gap-2 flex-1 min-w-0">
-          <div className="flex items-center gap-1 sm:gap-1.5">
+        {/* 中间主体：6 位巨字自适应铺满整卡宽与高 */}
+        <div className="flex-1 min-h-0 flex items-center gap-2 sm:gap-2.5">
+          {/* 组 1 / 组 3：物块颜色序列（带物块底色条） */}
+          <div className="flex-1 min-w-0 h-full flex items-center gap-1.5 sm:gap-2">
             {leftDigits.map((ch, idx) => (
               <GiantDigitCell
                 key={`c-${idx}`}
                 char={ch}
                 dimmed={!hasDigits}
-                accentHex={hasDigits ? COLOR_CODE[ch] : undefined}
+                colorAccentHex={hasDigits ? COLOR_CODE[ch] : undefined}
               />
             ))}
           </div>
@@ -167,34 +193,35 @@ export const PiTaskCodeBanner: React.FC<{
           <span
             className="font-mono-num font-black select-none shrink-0 leading-none"
             style={{
-              fontSize: 'clamp(28px, 4.2vw, 52px)',
+              fontSize: 'clamp(28px, 4vw, 56px)',
               color: hasDigits ? 'var(--accent)' : 'var(--text-muted)',
             }}
           >
             +
           </span>
 
-          <div className="flex items-center gap-1 sm:gap-1.5">
+          {/* 组 2 / 组 4：目标位号（中性工业方框，绝不使用物块颜色） */}
+          <div className="flex-1 min-w-0 h-full flex items-center gap-1.5 sm:gap-2">
             {rightDigits.map((ch, idx) => (
               <GiantDigitCell
                 key={`p-${idx}`}
                 char={ch}
                 dimmed={!hasDigits}
-                accentHex={hasDigits ? (COLOR_CODE[ch] || 'var(--cyan)') : undefined}
+                isPositionGroup={true}
               />
             ))}
           </div>
         </div>
 
-        {/* 右侧紧凑 6 色双序语义摘要（宽屏完整显示，7寸 1024px 屏让位保巨字宽度） */}
-        <div className="hidden xl:flex flex-col gap-1 shrink-0 w-[136px]">
+        {/* 卡底紧凑映射核对胶囊（仅左侧物块带色点，右侧目标位号无色标） */}
+        <div className="shrink-0 flex items-center justify-center gap-2 min-h-[26px]">
           {isStrictValid ? (
             leftGroup.map((key, idx) => {
               const rKey = rightGroup[idx];
               return (
                 <div
                   key={idx}
-                  className="flex items-center justify-between px-2 py-0.5 rounded-lg border text-[11px] font-mono-num"
+                  className="flex-1 max-w-[168px] flex items-center justify-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-mono-num"
                   style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
                 >
                   <span className="inline-flex items-center gap-1">
@@ -207,30 +234,26 @@ export const PiTaskCodeBanner: React.FC<{
                     </span>
                   </span>
                   <span style={{ color: 'var(--text-muted)' }}>→</span>
-                  <span className="inline-flex items-center gap-1">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full border border-white/25 inline-block shrink-0"
-                      style={{ backgroundColor: COLOR_CODE[rKey] ?? '#64748b' }}
-                    />
-                    <span className="font-sans font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      {COLOR_MAP[rKey] ?? rKey}
-                    </span>
+                  <span
+                    className="px-1.5 rounded font-semibold"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      border: '1px solid var(--border-strong)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    位 {rKey}
                   </span>
                 </div>
               );
             })
           ) : (
-            <div
-              className="text-[10px] text-center px-2 py-2 rounded-xl border border-dashed leading-snug"
-              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-muted)' }}
-            >
-              {taskCode && taskInfo?.error ? (
-                <span style={{ color: 'var(--warning)' }}>{taskInfo.error}</span>
-              ) : liveQrText ? (
-                <span style={{ color: 'var(--cyan)' }}>视觉预扫: {liveQrText}</span>
-              ) : (
-                '等待二维码串口 / 任务码'
-              )}
+            <div className="text-[11px] truncate" style={{ color: taskCode && taskInfo?.error ? 'var(--warning)' : 'var(--text-muted)' }}>
+              {taskCode && taskInfo?.error
+                ? taskInfo.error
+                : liveQrText
+                  ? `视觉预扫: ${liveQrText}`
+                  : '等待二维码串口 / 任务码同步'}
             </div>
           )}
         </div>
@@ -240,15 +263,12 @@ export const PiTaskCodeBanner: React.FC<{
 
   return (
     <section
-      className="shrink-0 px-2.5 sm:px-3 py-1.5 border-b flex flex-col gap-1.5 select-none"
-      style={{
-        backgroundColor: 'var(--bg-elevated)',
-        borderColor: 'var(--border-subtle)',
-      }}
+      className="flex-1 min-h-0 h-full p-2.5 sm:p-3 flex flex-col gap-2.5 select-none overflow-hidden"
+      style={{ backgroundColor: 'var(--bg-app)' }}
       data-testid="pi-task-code-banner"
     >
-      {renderBatchLine('B1', '第一批', b1Left, b1Right)}
-      {renderBatchLine('B2', '第二批', b2Left, b2Right)}
+      {renderBatchCard('B1', '第一批', '组1 物块色序(1-6)', '组2 放置位号(1-3)', b1Left, b1Right)}
+      {renderBatchCard('B2', '第二批', '组3 物块色序(1-6)', '组4 放置位号(1-3)', b2Left, b2Right)}
     </section>
   );
 };
@@ -406,8 +426,10 @@ export const VisionRealtimeStatsBlock: React.FC<{
 };
 
 /**
- * Pi 端侧零触控双栏驾驶舱下层右侧：实时视觉流画面 + 实时视觉处理结果面板
- * 与左侧 2.4m 场地地图并排，去掉冗余第三遥测栏，确保 7 寸横屏 (1024×600) 一屏全览零滚动
+ * Pi 端侧右上 60% 实时视觉流面板：
+ * - 顶部 24px 极简单行切换条（标注/原图/掩膜 + 重连）
+ * - 中间最大化视频画面（零侧边卡片挤压）
+ * - 底部 26px 单行极窄视觉结果信息条（目标 / 物理偏差 mm / 转盘或对环 / 标定态）
  */
 export const PiVisionLivePane: React.FC<{
   visionUrl: string;
@@ -423,26 +445,35 @@ export const PiVisionLivePane: React.FC<{
     setNonce((n) => n + 1);
   }, [visionUrl, viewType]);
 
+  const target = health?.target;
+  const found = Boolean(online && target?.found);
+  const hasPhys =
+    found &&
+    target?.phys_x_mm !== null &&
+    target?.phys_x_mm !== undefined &&
+    target?.phys_y_mm !== null &&
+    target?.phys_y_mm !== undefined;
+
   return (
     <section
-      className="flex-1 min-w-0 border-l flex flex-col overflow-hidden select-none"
-      style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+      className="flex-1 min-h-0 flex flex-col overflow-hidden select-none"
+      style={{ backgroundColor: 'var(--bg-surface)' }}
       data-testid="pi-vision-live-pane"
     >
-      {/* 紧凑栏头：标题 + 视图切换 + 重连 */}
+      {/* 顶部极简 24px 单行切换条 */}
       <div
-        className="px-2.5 py-1.5 border-b flex items-center justify-between gap-2 shrink-0"
+        className="h-6 px-2 border-b flex items-center justify-between gap-1.5 shrink-0"
         style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
       >
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="ef-tag">VIS</span>
-          <Video className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--cyan)' }} />
-          <span className="text-xs font-bold truncate" style={{ color: 'var(--text-primary)' }}>
-            并联 SCARA 实时视觉
+        <div className="flex items-center gap-1 min-w-0">
+          <span className="ef-tag !text-[9px] !px-1.5 !py-0">VIS</span>
+          <Video className="w-3 h-3 shrink-0" style={{ color: 'var(--cyan)' }} />
+          <span className="text-[11px] font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+            SCARA 实时视觉
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           <div className="wb-segmented">
             {(
               [
@@ -454,7 +485,7 @@ export const PiVisionLivePane: React.FC<{
               <button
                 key={item.id}
                 onClick={() => setViewType(item.id)}
-                className={`wb-seg-btn !py-0.5 !px-2 !text-[10px] ${viewType === item.id ? 'active' : ''}`}
+                className={`wb-seg-btn !py-0 !px-1.5 !text-[10px] leading-tight ${viewType === item.id ? 'active' : ''}`}
               >
                 {item.label}
               </button>
@@ -466,24 +497,23 @@ export const PiVisionLivePane: React.FC<{
               setImgError(false);
               setNonce((n) => n + 1);
             }}
-            className="p-1 rounded-full hover:bg-[var(--bg-hover)]"
+            className="p-0.5 rounded-full hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-muted)' }}
             title="重连视觉流"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw className="w-3 h-3" />
           </button>
         </div>
       </div>
 
-      {/* 主体：实时视频流 + 实时结果面板（宽屏左右并排，窄屏上下紧凑） */}
-      <div className="flex-1 min-h-0 p-2 flex flex-col lg:flex-row gap-2 overflow-hidden">
-        {/* 视频画面 */}
+      {/* 中间最大化纯视频画面 */}
+      <div className="flex-1 min-h-0 p-1.5 flex overflow-hidden">
         <div
           className="flex-1 min-h-0 min-w-0 rounded-xl overflow-hidden border bg-[#06070a] flex items-center justify-center relative"
           style={{ borderColor: 'var(--border-strong)' }}
         >
           {imgError ? (
-            <div className="space-y-1.5 text-center px-3 py-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            <div className="space-y-1 text-center px-3 py-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
               <div className="font-semibold" style={{ color: 'var(--text-secondary)' }}>
                 视觉流等待连接
               </div>
@@ -494,7 +524,7 @@ export const PiVisionLivePane: React.FC<{
                   setImgError(false);
                   setNonce((n) => n + 1);
                 }}
-                className="wb-btn text-[10px] !py-1 !px-2.5"
+                className="wb-btn text-[10px] !py-0.5 !px-2"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>重连</span>
@@ -510,29 +540,259 @@ export const PiVisionLivePane: React.FC<{
             />
           )}
 
-          {/* 画面左上角轻量 FPS / 模式角标 */}
+          {/* 画面左上角轻量 FPS 角标 */}
           <div
-            className="pointer-events-none absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono-num flex items-center gap-1.5"
+            className="pointer-events-none absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono-num flex items-center gap-1"
             style={{ backgroundColor: 'rgba(8, 10, 15, 0.78)', color: online ? '#4ade80' : '#f59e0b' }}
           >
             <span
               className="w-1.5 h-1.5 rounded-full"
               style={{ backgroundColor: online ? '#4ade80' : '#f59e0b' }}
             />
-            <span>{online && health ? `${health.fps.toFixed(1)} FPS · ${health.preview_mode.toUpperCase()}` : 'OFFLINE'}</span>
+            <span>{online && health ? `${health.fps.toFixed(1)} FPS` : 'OFFLINE'}</span>
           </div>
         </div>
+      </div>
 
-        {/* 实时处理结果侧条（紧凑常驻，零滚动） */}
-        <div className="lg:w-[220px] xl:w-[250px] shrink-0 flex flex-col justify-between gap-1.5 overflow-y-auto">
-          <VisionRealtimeStatsBlock health={health} online={online} compact />
+      {/* 底部 26px 极窄视觉结果单行信息条 */}
+      <div
+        className="h-[26px] px-2 border-t flex items-center justify-between gap-2 text-[10px] font-mono-num shrink-0 overflow-hidden"
+        style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+      >
+        <div className="flex items-center gap-2 min-w-0 truncate">
+          <span
+            className="inline-flex items-center gap-1 font-bold shrink-0"
+            style={{ color: found ? 'var(--success)' : 'var(--text-muted)' }}
+          >
+            <Target className="w-3 h-3 shrink-0" />
+            <span>{found ? target?.label || target?.mode || 'LOCKED' : online ? 'SEARCH' : '--'}</span>
+          </span>
+          <span
+            className="inline-flex items-center gap-0.5 truncate"
+            style={{ color: hasPhys ? 'var(--cyan)' : 'var(--text-muted)' }}
+          >
+            <Crosshair className="w-3 h-3 shrink-0" />
+            <span>
+              {hasPhys
+                ? `${target!.phys_x_mm! >= 0 ? '+' : ''}${target!.phys_x_mm!.toFixed(1)},${target!.phys_y_mm! >= 0 ? '+' : ''}${target!.phys_y_mm!.toFixed(1)}mm`
+                : '-- mm'}
+            </span>
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {online && health?.turntable && (
+            <span style={{ color: health.turntable.trigger_ready ? 'var(--success)' : 'var(--accent-text)' }}>
+              ω{health.turntable.omega_deg_s.toFixed(0)}°/s
+              {health.turntable.trigger_ready ? '·GRAB' : ''}
+            </span>
+          )}
+          {online && health?.align && (
+            <span style={{ color: 'var(--warning)' }}>
+              Δθ{health.align.delta_theta_deg.toFixed(1)}°
+            </span>
+          )}
+          <span
+            className="inline-flex items-center gap-0.5"
+            style={{ color: online && health?.mapper_valid ? 'var(--success)' : 'var(--text-muted)' }}
+          >
+            <CheckCircle2 className="w-3 h-3 shrink-0" />
+            <span>{online && health?.mapper_valid ? '标定OK' : '未标定'}</span>
+          </span>
         </div>
       </div>
     </section>
   );
 };
 
-/** Pi 驾驶舱左侧地图底部极简姿态/净空状态条（完全置于地图画布外，不压地图） */
+/** Pi 端侧右下角正方形地图右侧的紧凑赛场仪表卡（零冗余、零滚动，充分利用横屏余宽） */
+export const PiTelemetryMiniPanel: React.FC<{
+  telemetry: TelemetryState;
+  fsm: FsmState | null;
+  isSerialConnected: boolean;
+  qrPortOpen: boolean;
+  qrDelivery: QrH7DeliveryStatus;
+  activeGroupName: string;
+  minClearanceMm: number;
+  unsafeSegmentCount: number;
+  totalTravelTimeS: number;
+}> = ({
+  telemetry,
+  fsm,
+  isSerialConnected,
+  qrPortOpen,
+  qrDelivery,
+  activeGroupName,
+  minClearanceMm,
+  unsafeSegmentCount,
+  totalTravelTimeS,
+}) => {
+  const phaseMeta = MATCH_PHASE_LABELS[telemetry.matchPhase] ?? MATCH_PHASE_LABELS[0];
+  const isLowBatt =
+    isSerialConnected && telemetry.busVoltage > 1 && telemetry.busVoltage < FW_CFG.LOW_BATTERY_V;
+  const hasRealPose = isSerialConnected && telemetry.hasPose;
+
+  const qrBadgeText =
+    qrDelivery.state === 'acked'
+      ? 'QR→H7✓'
+      : qrDelivery.state === 'sending'
+        ? `QR发${qrDelivery.attempts}/${qrDelivery.maxAttempts}`
+        : qrDelivery.state === 'waiting_h7'
+          ? 'QR待H7'
+          : qrDelivery.state === 'timeout'
+            ? 'QR无ACK'
+            : qrPortOpen
+              ? 'QR在线'
+              : 'QR离线';
+
+  return (
+    <aside
+      className="flex-1 min-w-0 h-full border-l p-2 flex flex-col justify-between gap-1.5 overflow-hidden select-none font-mono-num"
+      style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+      data-testid="pi-telemetry-mini-panel"
+    >
+      {/* 1. 电池电压 (欠压高亮) + 比赛阶段 */}
+      <div
+        className="px-2 py-1.5 rounded-xl border flex items-center justify-between gap-1.5 shrink-0"
+        style={{
+          backgroundColor: isLowBatt ? 'var(--danger-soft)' : 'var(--bg-elevated)',
+          borderColor: isLowBatt ? 'var(--danger)' : 'var(--border-subtle)',
+        }}
+      >
+        <div className="min-w-0">
+          <div className="text-[9px] font-sans leading-none" style={{ color: isLowBatt ? 'var(--danger)' : 'var(--text-muted)' }}>
+            {isLowBatt ? '⚠ 电池欠压' : '总线电压'}
+          </div>
+          <div
+            className="text-sm font-black leading-tight mt-0.5"
+            style={{ color: isLowBatt ? 'var(--danger)' : 'var(--text-primary)' }}
+          >
+            {telemetry.busVoltage > 0 ? `${telemetry.busVoltage.toFixed(2)}V` : '--.-V'}
+          </div>
+        </div>
+        <span
+          className="px-1.5 py-0.5 rounded-md text-[10px] font-sans font-bold shrink-0 border"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: phaseMeta.color,
+            color: phaseMeta.color,
+          }}
+        >
+          {phaseMeta.label}
+        </span>
+      </div>
+
+      {/* 2. 实车位姿 (X/Y/Yaw) + 夹放计数 */}
+      <div
+        className="px-2 py-1.5 rounded-xl border space-y-1 shrink-0"
+        style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+      >
+        <div className="flex items-center justify-between text-[10px]">
+          <span className="inline-flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
+            <Compass className="w-3 h-3" style={{ color: hasRealPose ? 'var(--success)' : 'var(--text-muted)' }} />
+            <span>YAW</span>
+          </span>
+          <strong style={{ color: hasRealPose ? 'var(--cyan)' : 'var(--text-muted)' }}>
+            {hasRealPose ? `${telemetry.yawDeg >= 0 ? '+' : ''}${telemetry.yawDeg.toFixed(1)}°` : '--.-°'}
+          </strong>
+        </div>
+        <div className="flex items-center justify-between text-[10px]">
+          <span style={{ color: 'var(--text-muted)' }}>XY</span>
+          <strong style={{ color: hasRealPose ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+            {hasRealPose ? `${telemetry.odomX.toFixed(2)}, ${telemetry.odomY.toFixed(2)}m` : '--,--'}
+          </strong>
+        </div>
+        <div
+          className="pt-1 border-t flex items-center justify-between text-[10px]"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <span className="font-sans" style={{ color: 'var(--text-muted)' }}>抓 / 放</span>
+          <span style={{ color: 'var(--text-primary)' }}>
+            <strong>{telemetry.picked}</strong> / <strong>{telemetry.placed}</strong>
+          </span>
+        </div>
+      </div>
+
+      {/* 3. 整车状态机 FSM 当前段与阻塞原因 */}
+      <div
+        className="px-2 py-1.5 rounded-xl border space-y-0.5 shrink-0"
+        style={{
+          backgroundColor: fsm?.blockedBy ? 'var(--warning-soft)' : 'var(--bg-elevated)',
+          borderColor: fsm?.blockedBy ? 'var(--warning)' : 'var(--border-subtle)',
+        }}
+      >
+        <div className="flex items-center justify-between gap-1 text-[9px]">
+          <span className="font-sans font-semibold" style={{ color: 'var(--text-muted)' }}>FSM 联锁</span>
+          <span
+            className="font-bold truncate"
+            style={{
+              color:
+                fsm?.state === 'FAULT'
+                  ? 'var(--danger)'
+                  : fsm?.blockedBy
+                    ? 'var(--warning)'
+                    : 'var(--accent-text)',
+            }}
+          >
+            {fsm ? fsm.state : '待机'}
+          </span>
+        </div>
+        <div className="text-[10px] font-sans truncate" style={{ color: 'var(--text-primary)' }}>
+          {fsm
+            ? fsm.blockedBy
+              ? `阻塞: ${fsm.blockedBy}`
+              : `S${fsm.stepIdx + 1} · ${fsm.subStep || '运行正常'}`
+            : '等待下位机 FSM 上报'}
+        </div>
+      </div>
+
+      {/* 4. 链路健康 + 路线组与净空快览 */}
+      <div
+        className="px-2 py-1 rounded-xl border space-y-1 shrink-0 text-[9px]"
+        style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+      >
+        <div className="flex items-center justify-between gap-1">
+          <span
+            className="font-semibold truncate"
+            style={{ color: isSerialConnected ? 'var(--success)' : 'var(--text-muted)' }}
+          >
+            ● {isSerialConnected ? 'H7在线' : 'H7离线'}
+          </span>
+          <span
+            className="font-semibold truncate"
+            style={{
+              color:
+                qrDelivery.state === 'acked'
+                  ? 'var(--success)'
+                  : qrDelivery.state === 'timeout'
+                    ? 'var(--warning)'
+                    : 'var(--cyan)',
+            }}
+          >
+            {qrBadgeText}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-1 text-[9px]" style={{ color: 'var(--text-secondary)' }}>
+          <span className="font-sans truncate max-w-[92px]" title={activeGroupName}>
+            {activeGroupName}
+          </span>
+          <span
+            className="inline-flex items-center gap-0.5 shrink-0 font-semibold"
+            style={{ color: unsafeSegmentCount > 0 ? 'var(--danger)' : 'var(--success)' }}
+          >
+            <ShieldCheck className="w-2.5 h-2.5" />
+            {unsafeSegmentCount > 0 ? `险${unsafeSegmentCount}` : `+${minClearanceMm.toFixed(0)}mm`}
+          </span>
+          <span className="shrink-0" style={{ color: 'var(--cyan)' }}>
+            {totalTravelTimeS.toFixed(1)}s
+          </span>
+        </div>
+      </div>
+    </aside>
+  );
+};
+
+/** Pi 驾驶舱左侧地图底部极简姿态/净空状态条（保留导出向后兼容） */
 export const PiMapFooterStrip: React.FC<{
   telemetry: TelemetryState;
   isSerialConnected: boolean;

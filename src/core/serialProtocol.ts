@@ -2,6 +2,7 @@ import {
   BridgeMeta,
   BridgePortInfo,
   LogEntry,
+  MockFaultConfig,
   PROTOCOL_VERSION,
   ProtocolFrame,
   SerialConfig,
@@ -9,11 +10,13 @@ import {
   TxFrameType,
   WorldPoint,
 } from '../types';
+import { MockH7Device, MOCK_H7_PORT_PATH } from '../../server/mockH7Device.mjs';
+import { parseIncomingProtocolLine, validateOutgoingFrame } from './protocolSchema';
 import { FW_CFG } from './constants';
 import { degToRad } from './coords';
 
 /**
- * STM32H7 USB-CDC 串口协议管理器（双传输模式：Web Serial 本机直连 + WebSocket 远程串口桥）
+ * STM32H7 USB-CDC 串口协议管理器（三传输模式：Web Serial 本机直连 + WebSocket 远程串口桥 + 离线本地共享 MOCK）
  * 严格对齐 firmware/gcLogisticCar_h7/Task/T5_Comm/json_protocol_dispatch.c
  */
 export class H7SerialClient {
@@ -26,6 +29,10 @@ export class H7SerialClient {
   // WebSocket 串口桥状态
   private ws: WebSocket | null = null;
   private wsBridgeConnected = false;
+
+  // 前端离线共享虚拟下位机（与后端 MOCK://STM32H7 共用同一零依赖内核）
+  private localMock: MockH7Device | null = null;
+
   private activeMode: SerialTransportMode | null = null;
   private reqCounter = 0;
   private pendingReqs = new Map<
@@ -96,7 +103,62 @@ export class H7SerialClient {
     if (this.activeMode === 'ws-bridge') {
       return this.ws !== null && this.ws.readyState === WebSocket.OPEN && this.wsBridgeConnected;
     }
+    if (this.activeMode === 'local-mock') {
+      return this.localMock !== null;
+    }
     return false;
+  }
+
+  /** 模式 3：纯前端离线本地虚拟下位机（无需启动 Node 后端服务，共用同一份 MockH7Device 内核） */
+  async connectLocalMock(options?: { telemetryIntervalMs?: number; speedScale?: number }): Promise<void> {
+    if (this.activeMode !== null) {
+      await this.disconnect(false);
+    }
+    const dev = new MockH7Device({
+      telemetryIntervalMs: options?.telemetryIntervalMs ?? 100,
+      speedScale: options?.speedScale ?? 1.0,
+      onEmitLine: (chunk: string) => {
+        const lines = chunk.split('\n');
+        for (const l of lines) {
+          const t = l.trim();
+          if (t) this.handleIncomingLine(t);
+        }
+      },
+      onDisconnect: (reason: string) => {
+        if (this.localMock === dev) {
+          this.localMock = null;
+          this.activeMode = null;
+          this.stopHeartbeat();
+          this.onConnCb?.(false);
+          this.emitLog('SYS', `[离线虚拟车] ${reason || '已模拟断开'}`, 'MOCK_DISCONNECTED');
+        }
+      },
+    });
+    this.localMock = dev;
+    this.activeMode = 'local-mock';
+    this.seqCounter = 0;
+    dev.start();
+    this.startHeartbeat();
+    this.onConnCb?.(true);
+    this.emitLog('SYS', `[离线虚拟车] 已连接 ${MOCK_H7_PORT_PATH}（纯前端内嵌仿真，不依赖后端服务）`, 'LOCAL_MOCK_CONNECTED');
+    dev.emitTelemetry();
+  }
+
+  setLocalMockFaults(patch: Partial<MockFaultConfig> & { disconnectNow?: boolean }): MockFaultConfig | null {
+    if (!this.localMock) return null;
+    const st = this.localMock.setFaults(patch);
+    return st.faults;
+  }
+
+  resetLocalMock(): boolean {
+    if (!this.localMock) return false;
+    this.localMock.reset();
+    this.localMock.emitTelemetry();
+    return true;
+  }
+
+  getLocalMockFaults(): MockFaultConfig | null {
+    return this.localMock ? { ...this.localMock.getState().faults } : null;
   }
 
   /** 通过 REST 接口查询远程串口桥的可用串口列表 */
@@ -369,6 +431,17 @@ export class H7SerialClient {
     this.stopHeartbeat();
     this.writeQueue = [];
 
+    if (prevMode === 'local-mock') {
+      if (this.localMock) {
+        try { this.localMock.stop(); } catch { /* ignore */ }
+        this.localMock = null;
+      }
+      this.activeMode = null;
+      this.onConnCb?.(false);
+      this.emitLog('SYS', '[离线虚拟车] 已断开本地虚拟下位机', 'DISCONNECTED');
+      return;
+    }
+
     if (prevMode === 'ws-bridge') {
       if (closeRemotePort && this.ws && this.ws.readyState === WebSocket.OPEN && this.wsBridgeConnected) {
         try {
@@ -420,6 +493,14 @@ export class H7SerialClient {
       throw new Error(`单帧长度 ${encoded.byteLength}B 超出固件上限 ${FW_CFG.JSON_LINE_MAX_LEN}B`);
     }
 
+    if (this.activeMode === 'local-mock') {
+      if (!this.localMock) {
+        throw new Error('离线虚拟下位机未连接');
+      }
+      this.localMock.handleTxLine(payload.trim());
+      return;
+    }
+
     if (this.activeMode === 'ws-bridge') {
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.wsBridgeConnected) {
         throw new Error('远程串口桥未连接');
@@ -464,6 +545,10 @@ export class H7SerialClient {
     data: Record<string, unknown>,
     options?: { priority?: boolean; silent?: boolean }
   ): Promise<number> {
+    const check = validateOutgoingFrame(type, data);
+    if (!check.ok) {
+      throw new Error(check.error ?? `非法协议帧: ${type}`);
+    }
     const seq = ++this.seqCounter;
     const frame: ProtocolFrame = {
       ver: PROTOCOL_VERSION,
@@ -675,18 +760,11 @@ export class H7SerialClient {
   }
 
   private handleIncomingLine(line: string): void {
-    try {
-      const parsed = JSON.parse(line);
-      const frame: ProtocolFrame = {
-        ver: parsed.ver ?? PROTOCOL_VERSION,
-        type: String(parsed.type ?? 'RAW'),
-        seq: Number(parsed.seq ?? 0),
-        ts: Number(parsed.ts ?? Date.now()),
-        data: parsed.data ?? parsed,
-      };
-      this.emitLog('RX', line, line, frame.type);
-      this.onFrameCb?.(frame);
-    } catch {
+    const parsed = parseIncomingProtocolLine(line);
+    if (parsed.ok && parsed.frame) {
+      this.emitLog('RX', line, line, parsed.frame.type);
+      this.onFrameCb?.(parsed.frame);
+    } else {
       this.emitLog('RX', line, line, 'RAW');
     }
   }

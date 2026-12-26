@@ -108,7 +108,7 @@ const TaskScoreModal: React.FC<TaskScoreModalProps> = ({
                     </div>
                     <div className="flex items-center gap-1.5">
                       <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                        序 1:
+                        物块:
                       </span>
                       {batch.colorIds.map((cid, i) => {
                         const key = String(cid);
@@ -120,7 +120,7 @@ const TaskScoreModal: React.FC<TaskScoreModalProps> = ({
                               backgroundColor: batch.colorHexes[i] || COLOR_CODE[key] || '#64748b',
                               color: key === '2' ? '#0b0e14' : '#ffffff',
                             }}
-                            title={batch.colors[i]}
+                            title={`物块颜色：${batch.colors[i]}`}
                           >
                             {cid}
                           </span>
@@ -129,24 +129,22 @@ const TaskScoreModal: React.FC<TaskScoreModalProps> = ({
                     </div>
                     <div className="flex items-center gap-1.5 font-mono-num text-[11px]">
                       <span className="text-[10px] font-sans" style={{ color: 'var(--text-muted)' }}>
-                        序 2:
+                        位号:
                       </span>
-                      {batch.positions.map((cid, i) => {
-                        const key = String(cid);
-                        return (
-                          <span
-                            key={i}
-                            className="inline-flex items-center justify-center w-6 h-6 rounded-full text-[11px] font-bold font-mono-num border border-white/25"
-                            style={{
-                              backgroundColor: COLOR_CODE[key] || '#64748b',
-                              color: key === '2' ? '#0b0e14' : '#ffffff',
-                            }}
-                            title={COLOR_MAP[key] || `色${cid}`}
-                          >
-                            {cid}
-                          </span>
-                        );
-                      })}
+                      {batch.positions.map((posId, i) => (
+                        <span
+                          key={i}
+                          className="inline-flex items-center justify-center w-6 h-6 rounded-md text-[11px] font-bold font-mono-num border"
+                          style={{
+                            backgroundColor: 'var(--bg-elevated)',
+                            borderColor: 'var(--border-strong)',
+                            color: 'var(--text-primary)',
+                          }}
+                          title={`目标位号 #${posId}（非颜色定义）`}
+                        >
+                          {posId}
+                        </span>
+                      ))}
                     </div>
                   </div>
                 ))}

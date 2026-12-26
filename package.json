@@ -8,6 +8,9 @@
     "dev": "vite",
     "dev:bridge": "node server/index.mjs --bridge-only",
     "dev:full": "node server/dev.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "tsc -b && vitest run && vite build",
     "build": "tsc -b && vite build",
     "start": "node server/index.mjs",
     "app": "node server/index.mjs --app",
@@ -37,6 +40,7 @@
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
     "typescript": "~5.6.2",
-    "vite": "^6.0.5"
+    "vite": "^6.0.5",
+    "vitest": "^3.2.7"
   }
 }

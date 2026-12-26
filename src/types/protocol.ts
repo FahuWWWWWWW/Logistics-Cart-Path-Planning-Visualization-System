@@ -18,7 +18,12 @@ export type TxFrameType =
   | 'REQ_BLACKBOX'
   | 'ARM_OFFSET'
   | 'TASK_CODE'
-  | 'RESET';
+  | 'RESET'
+  // Phase 3/4 扩展草案帧（MOCK://STM32H7 已预置支持，待下位机按规范接入）
+  | 'SCARA_MOVE'
+  | 'SCARA_ACTION'
+  | 'FSM_CMD'
+  | 'REQ_DIAG';
 
 export type RxFrameType =
   | 'TELEMETRY'
@@ -32,7 +37,11 @@ export type RxFrameType =
   | 'HEARTBEAT_ACK'
   | 'QR_RESULT'
   | 'TASK_CODE'
-  | 'FIND_BLOCK';
+  | 'FIND_BLOCK'
+  // Phase 3/4 扩展草案帧
+  | 'SCARA_STATE'
+  | 'FSM_STATE'
+  | 'HW_DIAG';
 
 /** 工作台运行形态：PC 调试端（全功能编辑/无线串口固化/黑匣子复盘） vs Raspberry Pi 端侧（精简竞赛 HUD） */
 export type WorkbenchRole = 'pc' | 'pi';
@@ -88,7 +97,16 @@ export interface SerialConfig {
   parity: 'none' | 'even' | 'odd';
 }
 
-export type SerialTransportMode = 'webserial' | 'ws-bridge';
+export type SerialTransportMode = 'webserial' | 'ws-bridge' | 'local-mock';
+
+export interface MockFaultConfig {
+  dropAck: boolean;
+  latencyMs: number;
+  lowBattery: boolean;
+  corruptNextFrame: boolean;
+  overTemp?: boolean;
+  stallWheel?: boolean;
+}
 
 export interface BridgePortInfo {
   path: string;
@@ -129,6 +147,43 @@ export interface TelemetryState {
   odomY: number;            // 世界 Y (m)
   yawDeg: number;           // 双 IMU 融合航向角 (°)
   hasPose: boolean;
+}
+
+/** 草案：并联 SCARA 机械臂实时状态（Phase 3 对接） */
+export interface ScaraState {
+  j1Deg: number;
+  j2Deg: number;
+  zMm: number;
+  xMm: number;
+  yMm: number;
+  gripperOpen: boolean;
+  homed: boolean;
+  busy: boolean;
+  faultCode: number;
+  updatedAtMs: number;
+}
+
+/** 草案：整车赛场状态机联锁状态（Phase 4 对接） */
+export interface FsmState {
+  state: string;
+  stepIdx: number;
+  subStep: string;
+  blockedBy: string;
+  elapsedMs: number;
+  errorMsg: string;
+  updatedAtMs: number;
+}
+
+/** 草案：硬件传感器实时诊断快照（Phase 4 对接） */
+export interface HardwareDiagState {
+  battV: number;
+  imuTempC: number;
+  hwtOnline: boolean;
+  wheelRpm: [number, number, number, number];
+  wheelCurrMa: [number, number, number, number];
+  armTempC: number;
+  faultFlags: number;
+  updatedAtMs: number;
 }
 
 export interface AckPayload {
@@ -300,12 +355,12 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
     description: '返回最近一圈（1~16 段）的路线组来源、Flash 标识、防误触锁状态、总耗时及逐段里程/门控/对齐/原地转/末端误差/最大 CTE/电压/HWT101 状态。',
     fields: [
       { field: 'lap / grp / grp_name', type: 'number / string', required: true, desc: '圈次、生效路线组索引与名称' },
-      { field: 'flash / locked', type: 'boolean', required: true, desc: '是否来自 W25Q64 Flash、赛前长按 USR_KEY 防误触锁定态' },
-      { field: 'done / planned / finished', type: 'number / boolean', required: true, desc: '已完成段数 / 计划段数 / 是否完赛' },
+      { field: 'flash / locked', type: '0|1 / boolean', required: true, desc: '是否来自 W25Q64 Flash、赛前长按 USR_KEY 防误触锁定态' },
+      { field: 'done / planned / fin', type: 'number / 0|1', required: true, desc: '已完成段数 / 计划段数 / 是否完赛（固件字段为 fin，上位机同时兼容 finished）' },
       { field: 'run_ms / wall_ms', type: 'number', required: true, desc: '纯运动总耗时 (ms) 与含作业总墙钟耗时 (ms)' },
-      { field: 'segs', type: 'array[15][]', required: true, desc: '每段紧凑数组 [seg,len_mm,run,gate,align,pivot,ox,oy,oyaw,ex,ey,dyaw,cte,batt,hwt]' },
+      { field: 'segs', type: 'array[15][]', required: true, desc: '每段紧凑数组 [seg,len_mm,run,gate,align,pivot,ox,oy,oyaw_0.1deg,ex,ey,dyaw_0.1deg,cte,batt_mv,hwt]' },
     ],
-    example: '{"ver":"1.0.0","type":"BLACKBOX","seq":0,"ts":52000,"data":{"valid":true,"lap":1,"grp":0,"grp_name":"P1 STD (8段)","flash":false,"locked":false,"done":8,"planned":8,"finished":true,"run_ms":34210,"wall_ms":49010,"segs":[[0,1070,2380,0,180,0,1202,251,180.1,2,1,0.1,11,24150,1]]}}',
+    example: '{"ver":"1.0.0","type":"BLACKBOX","seq":0,"ts":52000,"data":{"valid":1,"lap":1,"grp":0,"grp_name":"P1 STD (8段)","flash":0,"locked":0,"done":8,"planned":8,"fin":1,"run_ms":34210,"wall_ms":49010,"segs":[[0,1070,2380,0,180,0,1202,251,1801,2,1,1,11,24150,1]]}}',
   },
   {
     type: 'TELEMETRY',
@@ -369,13 +424,13 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
     direction: 'TX',
     name: '2027 四组任务码直通下发',
     firmwareSource: 'json_protocol_dispatch.c:handle_task_code',
-    description: '独立二维码模块串口（9600 纯 ASCII）扫到合法四组 1~6 任务码后，后端串口桥自动向 H7 必达下发（400ms×3 ACK 重发 + 迟连自动补发）；H7 校验通过后须回传含 ref_seq 与 cmd:"TASK_CODE" 的 ACK。',
+    description: '独立二维码模块串口（9600 纯 ASCII）扫到合法四组任务码（组1/3物块颜色 1..6、组2/4放置位号 1..3 全排列）后，后端串口桥自动向 H7 必达下发（400ms×3 ACK 重发 + 迟连自动补发）；H7 校验通过后须回传含 ref_seq 与 cmd:"TASK_CODE" 的 ACK。',
     fields: [
-      { field: 'code', type: 'string', required: true, desc: '标准化任务码字符串（四组 3 位全 ∈ 1..6 且组内不重复）' },
-      { field: 'groups', type: 'number[4]', required: false, desc: '四组整数 [134, 341, 256, 652]' },
+      { field: 'code', type: 'string', required: true, desc: '标准化任务码字符串（组1/3 ∈ 1..6 互不重复，组2/4 为 1..3 全排列）' },
+      { field: 'groups', type: 'number[4]', required: false, desc: '四组整数 [156, 123, 516, 231]' },
       { field: 'digits', type: 'number[4][3]', required: false, desc: '4×3 二维数字数组（H7 优先直读，零字符串解析）' },
     ],
-    example: '{"ver":"1.0","type":"TASK_CODE","seq":7001,"ts":1700000000,"data":{"code":"134+341+256+652","groups":[134,341,256,652],"digits":[[1,3,4],[3,4,1],[2,5,6],[6,5,2]]}}',
+    example: '{"ver":"1.0","type":"TASK_CODE","seq":7001,"ts":1700000000,"data":{"code":"156+123+516+231","groups":[156,123,516,231],"digits":[[1,5,6],[1,2,3],[5,1,6],[2,3,1]]}}',
   },
   {
     type: 'ARM_OFFSET',
@@ -399,6 +454,70 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
     fields: [
       { field: 'code', type: 'string', required: true, desc: '2027 任务码字符串（亦兼容 raw / text 字段）' },
     ],
-    example: '{"ver":"1.0.0","type":"QR_RESULT","seq":1,"ts":20500,"data":{"code":"134+341+256+652"}}',
+    example: '{"ver":"1.0.0","type":"QR_RESULT","seq":1,"ts":20500,"data":{"code":"156+123+516+231"}}',
+  },
+  {
+    type: 'SCARA_MOVE',
+    direction: 'TX',
+    name: '[草案] 并联 SCARA 末端/关节示教运动',
+    firmwareSource: 'Phase 3 草案（MOCK://STM32H7 已支持）',
+    description: '控制 SCARA 移动到指定末端坐标 (x_mm, y_mm, z_mm) 或关节角 (j1_deg, j2_deg)，用于视觉手眼标定与点位示教。',
+    fields: [
+      { field: 'x_mm / y_mm / z_mm', type: 'number', required: false, desc: '末端笛卡尔坐标 (mm)' },
+      { field: 'j1_deg / j2_deg', type: 'number', required: false, desc: '关节角模式 (°)' },
+      { field: 'speed', type: 'number', required: false, desc: '运动速度百分比 (10..100)' },
+    ],
+    example: '{"ver":"1.0.0","type":"SCARA_MOVE","seq":20,"ts":1700000000,"data":{"x_mm":120.0,"y_mm":45.0,"z_mm":80.0,"speed":60}}',
+  },
+  {
+    type: 'SCARA_ACTION',
+    direction: 'TX',
+    name: '[草案] 并联 SCARA 动作与夹爪命令',
+    firmwareSource: 'Phase 3 草案（MOCK://STM32H7 已支持）',
+    description: '执行回零、开合夹爪或标准抓取/放置测试动作。',
+    fields: [
+      { field: 'cmd', type: 'string', required: true, desc: 'HOME | GRIP_OPEN | GRIP_CLOSE | PICK_TEST | PLACE_TEST' },
+      { field: 'slot', type: 'number', required: false, desc: '目标槽位/料位编号 (0..5)' },
+    ],
+    example: '{"ver":"1.0.0","type":"SCARA_ACTION","seq":21,"ts":1700000000,"data":{"cmd":"HOME"}}',
+  },
+  {
+    type: 'SCARA_STATE',
+    direction: 'RX',
+    name: '[草案] 并联 SCARA 实时状态回传',
+    firmwareSource: 'Phase 3 草案（MOCK://STM32H7 已支持）',
+    description: '上报机械臂当前关节角、末端坐标、夹爪开合、回零与故障状态。',
+    fields: [
+      { field: 'x_mm / y_mm / z_mm', type: 'number', required: true, desc: '末端坐标 (mm)' },
+      { field: 'j1_deg / j2_deg', type: 'number', required: true, desc: '当前关节角 (°)' },
+      { field: 'gripper_open / homed / busy', type: 'boolean', required: true, desc: '夹爪开合 / 已回零 / 运动中' },
+    ],
+    example: '{"ver":"1.0.0","type":"SCARA_STATE","seq":0,"ts":1700000000,"data":{"x_mm":120,"y_mm":45,"z_mm":80,"j1_deg":32.5,"j2_deg":-48.2,"gripper_open":true,"homed":true,"busy":false,"fault_code":0}}',
+  },
+  {
+    type: 'FSM_STATE',
+    direction: 'RX',
+    name: '[草案] 整车赛场状态机联锁状态',
+    firmwareSource: 'Phase 4 草案（MOCK://STM32H7 已支持）',
+    description: '上报底盘 ↔ 视觉 ↔ 机械臂联锁当前状态、阻塞原因与耗时，供赛场故障定位。',
+    fields: [
+      { field: 'state', type: 'string', required: true, desc: '主状态（IDLE / NAVIGATING / VISION_ALIGN / ARM_PICK / ARM_PLACE / FAULT）' },
+      { field: 'step_idx / sub_step', type: 'number / string', required: true, desc: '当前赛程段号与子步骤描述' },
+      { field: 'blocked_by', type: 'string', required: false, desc: '当前等待/阻塞条件（如 WAIT_ARM_OFFSET / WAIT_ARRIVED）' },
+    ],
+    example: '{"ver":"1.0.0","type":"FSM_STATE","seq":0,"ts":1700000000,"data":{"state":"VISION_ALIGN","step_idx":2,"sub_step":"等待转盘触发","blocked_by":"WAIT_ARM_OFFSET","elapsed_ms":1420}}',
+  },
+  {
+    type: 'HW_DIAG',
+    direction: 'RX',
+    name: '[草案] 硬件传感器实时诊断快照',
+    firmwareSource: 'Phase 4 草案（MOCK://STM32H7 已支持）',
+    description: '响应 REQ_DIAG 或按需推送电池、IMU 温度、HWT101 在线态、四轮转速与电流及故障位图。',
+    fields: [
+      { field: 'batt_v / imu_temp_c / hwt_ok', type: 'number / number / boolean', required: true, desc: '电压 (V) / IMU 温度 (°C) / HWT101 在线' },
+      { field: 'wheel_rpm / wheel_curr_ma', type: 'number[4]', required: true, desc: '四轮麦轮实时转速 (RPM) 与电流 (mA)' },
+      { field: 'fault_flags', type: 'number', required: false, desc: '硬件故障位图 (0=正常)' },
+    ],
+    example: '{"ver":"1.0.0","type":"HW_DIAG","seq":0,"ts":1700000000,"data":{"batt_v":24.18,"imu_temp_c":36.4,"hwt_ok":true,"wheel_rpm":[0,0,0,0],"wheel_curr_ma":[120,115,118,122],"arm_temp_c":33.0,"fault_flags":0}}',
   },
 ];

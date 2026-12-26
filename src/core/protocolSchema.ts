@@ -1,0 +1,306 @@
+import {
+  AckPayload,
+  BlackboxReport,
+  BlackboxSegEntry,
+  FsmState,
+  HardwareDiagState,
+  PROTOCOL_VERSION,
+  ProtocolFrame,
+  ScaraState,
+  TelemetryState,
+} from '../types/protocol';
+
+export const MAX_PROTOCOL_LINE_BYTES = 2048;
+
+export interface ParsedProtocolLine {
+  ok: boolean;
+  frame: ProtocolFrame | null;
+  warnings: string[];
+  raw: string;
+}
+
+export function finiteNumber(value: unknown, fallback = 0): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export function safeBool(value: unknown, fallback = false): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value !== 0 : fallback;
+  if (typeof value === 'string') {
+    const low = value.trim().toLowerCase();
+    if (low === 'true' || low === '1') return true;
+    if (low === 'false' || low === '0') return false;
+  }
+  return fallback;
+}
+
+export function safeString(value: unknown, fallback = ''): string {
+  if (typeof value === 'string') return value;
+  if (value === null || value === undefined) return fallback;
+  return String(value);
+}
+
+/**
+ * 安全解析来自下位机/串口桥的单行 JSON 协议帧。
+ * 永不抛异常：任何脏数据、缺字段或非对象 data 都会降级并记录 warnings。
+ */
+export function parseIncomingProtocolLine(line: string, nowMs = Date.now()): ParsedProtocolLine {
+  const raw = String(line ?? '').trim();
+  if (!raw) {
+    return { ok: false, frame: null, warnings: ['空行'], raw };
+  }
+  if (!raw.startsWith('{')) {
+    return { ok: false, frame: null, warnings: ['非 JSON 对象帧'], raw };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false, frame: null, warnings: ['JSON 语法解析失败'], raw };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, frame: null, warnings: ['JSON 根节点必须为对象'], raw };
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  const warnings: string[] = [];
+
+  const typeStr = typeof obj.type === 'string' && obj.type.trim() ? obj.type.trim() : 'RAW';
+  if (typeStr === 'RAW') {
+    warnings.push('缺少有效 type 字段，降级为 RAW');
+  }
+
+  let dataObj: Record<string, any>;
+  if (obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data)) {
+    dataObj = obj.data as Record<string, any>;
+  } else {
+    if (obj.data !== undefined) {
+      warnings.push('data 字段非对象，已降级为空对象');
+      dataObj = {};
+    } else {
+      dataObj = obj;
+    }
+  }
+
+  const frame: ProtocolFrame = {
+    ver: safeString(obj.ver, PROTOCOL_VERSION),
+    type: typeStr,
+    seq: Math.trunc(finiteNumber(obj.seq, 0)),
+    ts: Math.trunc(finiteNumber(obj.ts, nowMs)),
+    data: dataObj,
+  };
+
+  return { ok: true, frame, warnings, raw };
+}
+
+/** 安全提取 10Hz TELEMETRY 帧字段，防止 NaN/缺失污染画布与 HUD */
+export function parseTelemetryData(
+  data: Record<string, unknown> | null | undefined,
+  nowMs = Date.now()
+): TelemetryState {
+  const d = data && typeof data === 'object' ? data : {};
+  return {
+    connected: true,
+    lastUpdateMs: nowMs,
+    busVoltage: finiteNumber(d.vol, 0),
+    matchPhase: Math.trunc(finiteNumber(d.match_phase, 0)),
+    picked: Math.max(0, Math.trunc(finiteNumber(d.picked, 0))),
+    placed: Math.max(0, Math.trunc(finiteNumber(d.placed, 0))),
+    odomX: finiteNumber(d.odom_x ?? d.x, 0),
+    odomY: finiteNumber(d.odom_y ?? d.y, 0),
+    yawDeg: finiteNumber(d.yaw, 0),
+    hasPose: true,
+  };
+}
+
+/** 安全提取 ACK 帧字段，兼容 status:0/1 与旧版 result:'ok' */
+export function parseAckData(frame: ProtocolFrame): AckPayload {
+  const d = frame.data && typeof frame.data === 'object' ? frame.data : {};
+  const status =
+    d.status !== undefined
+      ? Math.trunc(finiteNumber(d.status, 1))
+      : safeString(d.result).toLowerCase() === 'ok'
+        ? 0
+        : 1;
+  const msg = safeString(d.msg, '');
+  return {
+    seq: frame.seq,
+    status,
+    msg,
+    ok: status === 0,
+  };
+}
+
+/** 安全提取 BLACKBOX 帧（兼容 fin 与 finished，角度自动按 0.1° 换算） */
+export function parseBlackboxData(
+  data: Record<string, unknown> | null | undefined,
+  nowMs = Date.now()
+): BlackboxReport {
+  const d = data && typeof data === 'object' ? data : {};
+  const rawSegs = Array.isArray(d.segs) ? d.segs : [];
+  const segs: BlackboxSegEntry[] = rawSegs
+    .filter((row): row is unknown[] => Array.isArray(row) && row.length >= 14)
+    .map((row) => ({
+      segIdx: Math.trunc(finiteNumber(row[0], 0)),
+      pathLenMm: Math.trunc(finiteNumber(row[1], 0)),
+      runMs: Math.trunc(finiteNumber(row[2], 0)),
+      gateMs: Math.trunc(finiteNumber(row[3], 0)),
+      alignMs: Math.trunc(finiteNumber(row[4], 0)),
+      pivotMs: Math.trunc(finiteNumber(row[5], 0)),
+      odomXMm: Math.trunc(finiteNumber(row[6], 0)),
+      odomYMm: Math.trunc(finiteNumber(row[7], 0)),
+      odomYawDeg: finiteNumber(row[8], 0) / 10,
+      errXMm: Math.trunc(finiteNumber(row[9], 0)),
+      errYMm: Math.trunc(finiteNumber(row[10], 0)),
+      yawErrDeg: finiteNumber(row[11], 0) / 10,
+      maxCteMm: Math.trunc(finiteNumber(row[12], 0)),
+      battMv: Math.trunc(finiteNumber(row[13], 0)),
+      hwtOk: safeBool(row[14], true),
+    }));
+
+  return {
+    valid: safeBool(d.valid, false),
+    lap: Math.trunc(finiteNumber(d.lap, 0)),
+    grp: Math.trunc(finiteNumber(d.grp, 0)),
+    grpName: safeString(d.grp_name, ''),
+    flash: safeBool(d.flash, false),
+    locked: safeBool(d.locked, false),
+    done: Math.trunc(finiteNumber(d.done, segs.length)),
+    planned: Math.trunc(finiteNumber(d.planned, segs.length)),
+    finished: safeBool(d.fin ?? d.finished, false),
+    runMs: Math.trunc(finiteNumber(d.run_ms, 0)),
+    wallMs: Math.trunc(finiteNumber(d.wall_ms, 0)),
+    segs,
+    receivedAtMs: nowMs,
+  };
+}
+
+/** 草案帧解析：SCARA_STATE */
+export function parseScaraStateData(
+  data: Record<string, unknown> | null | undefined,
+  nowMs = Date.now()
+): ScaraState {
+  const d = data && typeof data === 'object' ? data : {};
+  return {
+    j1Deg: finiteNumber(d.j1_deg, 0),
+    j2Deg: finiteNumber(d.j2_deg, 0),
+    zMm: finiteNumber(d.z_mm, 0),
+    xMm: finiteNumber(d.x_mm, 0),
+    yMm: finiteNumber(d.y_mm, 0),
+    gripperOpen: safeBool(d.gripper_open, true),
+    homed: safeBool(d.homed, false),
+    busy: safeBool(d.busy, false),
+    faultCode: Math.trunc(finiteNumber(d.fault_code, 0)),
+    updatedAtMs: nowMs,
+  };
+}
+
+/** 草案帧解析：FSM_STATE */
+export function parseFsmStateData(
+  data: Record<string, unknown> | null | undefined,
+  nowMs = Date.now()
+): FsmState {
+  const d = data && typeof data === 'object' ? data : {};
+  return {
+    state: safeString(d.state, 'IDLE'),
+    stepIdx: Math.trunc(finiteNumber(d.step_idx, 0)),
+    subStep: safeString(d.sub_step, ''),
+    blockedBy: safeString(d.blocked_by, ''),
+    elapsedMs: Math.max(0, Math.trunc(finiteNumber(d.elapsed_ms, 0))),
+    errorMsg: safeString(d.error_msg, ''),
+    updatedAtMs: nowMs,
+  };
+}
+
+/** 草案帧解析：HW_DIAG */
+export function parseHardwareDiagData(
+  data: Record<string, unknown> | null | undefined,
+  nowMs = Date.now()
+): HardwareDiagState {
+  const d = data && typeof data === 'object' ? data : {};
+  const rpmRaw = Array.isArray(d.wheel_rpm) ? d.wheel_rpm : [];
+  const currRaw = Array.isArray(d.wheel_curr_ma) ? d.wheel_curr_ma : [];
+  const wheelRpm: [number, number, number, number] = [
+    finiteNumber(rpmRaw[0], 0),
+    finiteNumber(rpmRaw[1], 0),
+    finiteNumber(rpmRaw[2], 0),
+    finiteNumber(rpmRaw[3], 0),
+  ];
+  const wheelCurrMa: [number, number, number, number] = [
+    finiteNumber(currRaw[0], 0),
+    finiteNumber(currRaw[1], 0),
+    finiteNumber(currRaw[2], 0),
+    finiteNumber(currRaw[3], 0),
+  ];
+  return {
+    battV: finiteNumber(d.batt_v ?? d.vol, 0),
+    imuTempC: finiteNumber(d.imu_temp_c, 0),
+    hwtOnline: safeBool(d.hwt_ok, true),
+    wheelRpm,
+    wheelCurrMa,
+    armTempC: finiteNumber(d.arm_temp_c, 0),
+    faultFlags: Math.trunc(finiteNumber(d.fault_flags, 0)),
+    updatedAtMs: nowMs,
+  };
+}
+
+/**
+ * 出站 TX 帧打包前校验：提前拦截非有限数字与超长帧，防止非法数据发往 STM32H7。
+ */
+export function validateOutgoingFrame(
+  type: string,
+  data: Record<string, unknown>
+): { ok: boolean; error?: string; serialized?: string } {
+  if (!type || typeof type !== 'string') {
+    return { ok: false, error: '帧类型 type 不能为空' };
+  }
+
+  if (type === 'SET_TARGET') {
+    if (!Number.isFinite(Number(data.x)) || !Number.isFinite(Number(data.y))) {
+      return { ok: false, error: 'SET_TARGET 缺少合法数值坐标 x / y' };
+    }
+  } else if (type === 'SET_PATH' || type === 'ROUTE_SEG') {
+    const wps = data.waypoints;
+    if (!Array.isArray(wps) || wps.length === 0) {
+      return { ok: false, error: `${type} 必须包含至少 1 个航点` };
+    }
+    if (wps.length > 63) {
+      return { ok: false, error: `${type} 航点数 (${wps.length}) 超出固件上限 63` };
+    }
+    for (let i = 0; i < wps.length; i++) {
+      const p = wps[i] as Record<string, unknown>;
+      if (!p || !Number.isFinite(Number(p.x)) || !Number.isFinite(Number(p.y))) {
+        return { ok: false, error: `${type} 第 ${i} 个航点坐标非法` };
+      }
+    }
+  } else if (type === 'ARM_OFFSET') {
+    if (data.found !== false) {
+      if (!Number.isFinite(Number(data.dx_mm)) || !Number.isFinite(Number(data.dy_mm))) {
+        return { ok: false, error: 'ARM_OFFSET 有效偏置必须提供数值 dx_mm / dy_mm' };
+      }
+    }
+  }
+
+  let serialized: string;
+  try {
+    serialized = JSON.stringify({
+      ver: PROTOCOL_VERSION,
+      type,
+      seq: 0,
+      ts: 0,
+      data,
+    });
+  } catch {
+    return { ok: false, error: `${type} 数据无法序列化为 JSON` };
+  }
+
+  const byteLen = new TextEncoder().encode(serialized).byteLength + 16; // 预留真实 seq/ts 字节余量
+  if (byteLen >= MAX_PROTOCOL_LINE_BYTES) {
+    return { ok: false, error: `${type} 帧长度 (${byteLen}B) 超出固件缓冲上限 ${MAX_PROTOCOL_LINE_BYTES}B` };
+  }
+
+  return { ok: true, serialized };
+}

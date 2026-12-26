@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest';
+import {
+  parseAckData,
+  parseBlackboxData,
+  parseFsmStateData,
+  parseHardwareDiagData,
+  parseIncomingProtocolLine,
+  parseScaraStateData,
+  parseTelemetryData,
+  validateOutgoingFrame,
+} from '../src/core/protocolSchema';
+
+describe('protocolSchema 协议解析与防崩溃校验', () => {
+  it('能正确解析标准 JSON 帧并兼容省略 data 的扁平格式', () => {
+    const res = parseIncomingProtocolLine(
+      '{"ver":"1.0.0","type":"TELEMETRY","seq":7,"ts":12345,"data":{"vol":24.1,"odom_x":1.2,"odom_y":0.3,"yaw":180}}'
+    );
+    expect(res.ok).toBe(true);
+    expect(res.warnings).toHaveLength(0);
+    expect(res.frame?.type).toBe('TELEMETRY');
+    expect(res.frame?.seq).toBe(7);
+
+    const flat = parseIncomingProtocolLine('{"type":"STATUS","x":1.0,"y":2.0}');
+    expect(flat.ok).toBe(true);
+    expect(flat.frame?.data.x).toBe(1.0);
+  });
+
+  it('面对残缺/脏 JSON/非对象根节点绝不抛异常并安全降级', () => {
+    expect(parseIncomingProtocolLine('').ok).toBe(false);
+    expect(parseIncomingProtocolLine('PLAIN ASCII LOG').ok).toBe(false);
+    expect(parseIncomingProtocolLine('{"ver":"1.0",broken').ok).toBe(false);
+    expect(parseIncomingProtocolLine('[1,2,3]').ok).toBe(false);
+
+    const badData = parseIncomingProtocolLine('{"type":"TELEMETRY","data":"oops"}');
+    expect(badData.ok).toBe(true);
+    expect(badData.warnings.length).toBeGreaterThan(0);
+    expect(badData.frame?.data).toEqual({});
+  });
+
+  it('TELEMETRY 对 NaN/null/缺失字段全部安全归一化为有限数字', () => {
+    const tel = parseTelemetryData({
+      vol: 'NaN',
+      match_phase: null,
+      picked: -5,
+      placed: 2,
+      odom_x: Infinity,
+      odom_y: 1.25,
+      yaw: undefined,
+    });
+    expect(tel.busVoltage).toBe(0);
+    expect(tel.matchPhase).toBe(0);
+    expect(tel.picked).toBe(0);
+    expect(tel.placed).toBe(2);
+    expect(tel.odomX).toBe(0);
+    expect(tel.odomY).toBe(1.25);
+    expect(tel.yawDeg).toBe(0);
+  });
+
+  it('BLACKBOX 兼容固件 fin 与 finished，并按 0.1° 换算航向角与误差', () => {
+    const bb = parseBlackboxData({
+      valid: 1,
+      lap: 3,
+      grp: 0,
+      grp_name: 'P1 STD',
+      flash: 1,
+      locked: 0,
+      done: 1,
+      planned: 8,
+      fin: 1,
+      run_ms: 3400,
+      wall_ms: 4200,
+      segs: [
+        [1, 1070, 2380, 0, 180, 0, 1202, 251, 1805, 2, -3, 12, 11, 24150, 1],
+        [99, 100], // 残缺行应被过滤掉
+      ],
+    });
+    expect(bb.valid).toBe(true);
+    expect(bb.flash).toBe(true);
+    expect(bb.finished).toBe(true);
+    expect(bb.segs).toHaveLength(1);
+    expect(bb.segs[0].odomYawDeg).toBeCloseTo(180.5, 4);
+    expect(bb.segs[0].yawErrDeg).toBeCloseTo(1.2, 4);
+    expect(bb.segs[0].hwtOk).toBe(true);
+
+    const bbLegacy = parseBlackboxData({ valid: true, finished: true, segs: [] });
+    expect(bbLegacy.finished).toBe(true);
+  });
+
+  it('ACK 与 Phase 3/4 草案帧（SCARA_STATE / FSM_STATE / HW_DIAG）解析正确', () => {
+    const ackOk = parseAckData({ ver: '1.0.0', type: 'ACK', seq: 9, ts: 1, data: { status: 0, msg: 'ok' } });
+    expect(ackOk.ok).toBe(true);
+    expect(ackOk.seq).toBe(9);
+
+    const scara = parseScaraStateData({ x_mm: 120, y_mm: 45, z_mm: 80, j1_deg: 30, j2_deg: -45, gripper_open: 0, homed: 1 });
+    expect(scara.xMm).toBe(120);
+    expect(scara.gripperOpen).toBe(false);
+    expect(scara.homed).toBe(true);
+
+    const fsm = parseFsmStateData({ state: 'VISION_ALIGN', step_idx: 2, blocked_by: 'WAIT_ARM_OFFSET', elapsed_ms: 900 });
+    expect(fsm.state).toBe('VISION_ALIGN');
+    expect(fsm.blockedBy).toBe('WAIT_ARM_OFFSET');
+
+    const diag = parseHardwareDiagData({ batt_v: 24.2, wheel_rpm: [100, -100, 100, -100], wheel_curr_ma: [500, 510, 495, 505], hwt_ok: 1 });
+    expect(diag.battV).toBeCloseTo(24.2, 2);
+    expect(diag.wheelRpm).toEqual([100, -100, 100, -100]);
+  });
+
+  it('validateOutgoingFrame 拦截非法坐标、越界航点数与超 2048B 帧', () => {
+    expect(validateOutgoingFrame('SET_TARGET', { x: NaN, y: 1.0 }).ok).toBe(false);
+    expect(validateOutgoingFrame('SET_PATH', { waypoints: [] }).ok).toBe(false);
+    expect(
+      validateOutgoingFrame('SET_PATH', {
+        waypoints: Array.from({ length: 64 }, () => ({ x: 1, y: 1 })),
+      }).ok
+    ).toBe(false);
+    expect(validateOutgoingFrame('ARM_OFFSET', { found: false }).ok).toBe(true);
+    expect(validateOutgoingFrame('ARM_OFFSET', { found: true, dx_mm: 'bad', dy_mm: 1 }).ok).toBe(false);
+    expect(validateOutgoingFrame('HEARTBEAT', {}).ok).toBe(true);
+  });
+});

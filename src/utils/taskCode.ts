@@ -100,7 +100,11 @@ export function parseTaskCode(code: string): ParsedTaskCode {
     }
   }
 
-  /** 校验 4 组 3 位数字：全部 ∈ 1..6 且每组内部 3 位互不重复 */
+  /**
+   * 严格对齐 2027 附件5 规则：
+   * - 第 1、3 组（物块颜色顺序）：每位 ∈ 1..6 且组内 3 位互不重复
+   * - 第 2、4 组（放置圆环位号）：必须为 1、2、3 的全排列
+   */
   const groups: [number[], number[], number[], number[]] = [
     parts[0].split('').map((c) => parseInt(c, 10)),
     parts[1].split('').map((c) => parseInt(c, 10)),
@@ -110,14 +114,18 @@ export function parseTaskCode(code: string): ParsedTaskCode {
 
   for (let g = 0; g < 4; g++) {
     const arr = groups[g];
+    const isPositionGroup = g === 1 || g === 3;
+    const maxVal = isPositionGroup ? 3 : 6;
     for (let i = 0; i < 3; i++) {
-      if (arr[i] < 1 || arr[i] > 6) {
+      if (arr[i] < 1 || arr[i] > maxVal) {
         return {
           raw: code,
           batch1: { colors: [], colorIds: [], colorHexes: [], positions: [] },
           batch2: { colors: [], colorIds: [], colorHexes: [], positions: [] },
           valid: false,
-          error: `第${g + 1}组第${i + 1}位数字 ${arr[i]} 不合法（应为 1-6）`,
+          error: isPositionGroup
+            ? `第${g + 1}组（放置位号）第${i + 1}位数字 ${arr[i]} 不合法（须为 1、2、3 的全排列）`
+            : `第${g + 1}组（物块颜色）第${i + 1}位数字 ${arr[i]} 不合法（应为 1-6）`,
         };
       }
     }
@@ -127,7 +135,9 @@ export function parseTaskCode(code: string): ParsedTaskCode {
         batch1: { colors: [], colorIds: [], colorHexes: [], positions: [] },
         batch2: { colors: [], colorIds: [], colorHexes: [], positions: [] },
         valid: false,
-        error: `第${g + 1}组 (${parts[g]}) 存在重复数字（组内 3 位须互不重复）`,
+        error: isPositionGroup
+          ? `第${g + 1}组 (${parts[g]}) 存在重复位号（须为 1、2、3 的全排列）`
+          : `第${g + 1}组 (${parts[g]}) 存在重复数字（组内 3 位须互不重复）`,
       };
     }
   }

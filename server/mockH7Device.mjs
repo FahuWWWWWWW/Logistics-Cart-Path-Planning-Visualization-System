@@ -1,0 +1,675 @@
+/**
+ * GC-2027 内置虚拟 STM32H7 下位机（MOCK://STM32H7）
+ * 挂载于 SerialBridge 内部，供前端 WS、qrBridge 二维码直通、Python H7BridgeClient 与 Vitest 集成测试无感全链路联调。
+ */
+
+export const MOCK_H7_PORT_PATH = 'MOCK://STM32H7';
+
+const RAD_TO_DEG = 180 / Math.PI;
+
+function normalizeDeg(deg) {
+  let a = ((Number(deg) + 180) % 360 + 360) % 360 - 180;
+  if (a <= -180) a += 360;
+  return a;
+}
+
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
+export class MockH7Device {
+  constructor(options = {}) {
+    this.onEmitLine = typeof options.onEmitLine === 'function' ? options.onEmitLine : () => {};
+    this.onDisconnect = typeof options.onDisconnect === 'function' ? options.onDisconnect : () => {};
+    this.telemetryIntervalMs = Number.isFinite(options.telemetryIntervalMs)
+      ? Math.max(0, options.telemetryIntervalMs)
+      : 100;
+    this.speedScale = Number.isFinite(options.speedScale) && options.speedScale > 0 ? options.speedScale : 1.0;
+
+    this.running = false;
+    this.timer = null;
+    this.pendingTimers = new Set();
+
+    this.reset();
+  }
+
+  reset() {
+    this.clearPendingTimers();
+    this.pose = { x: 2.25, y: 0.15, yawDeg: 180.0 };
+    this.matchPhase = 1; // 1=READY
+    this.picked = 0;
+    this.placed = 0;
+    this.busVoltage = 24.18;
+    this.activeRouteIdx = 0;
+    this.lastTaskCode = null;
+    this.lastArmOffset = null;
+
+    // 当前跟踪中的路径队列
+    this.activeMotion = null;
+
+    // W25Q64 Flash 路线事务缓冲与持久化镜像
+    this.flashTx = null;
+    this.flashRoute = null;
+
+    // 黑匣子最近一圈模拟记录
+    this.blackbox = {
+      valid: false,
+      lap: 0,
+      grp: 0,
+      grp_name: 'P1 STD (8段)',
+      flash: 0,
+      locked: 0,
+      done: 0,
+      planned: 8,
+      fin: 0,
+      run_ms: 0,
+      wall_ms: 0,
+      segs: [],
+    };
+
+    // Phase 3 草案：并联 SCARA 状态
+    this.scara = {
+      x_mm: 0,
+      y_mm: 160,
+      z_mm: 100,
+      j1_deg: 0,
+      j2_deg: 0,
+      gripper_open: true,
+      homed: true,
+      busy: false,
+      fault_code: 0,
+    };
+
+    // Phase 4 草案：整车状态机联锁状态
+    this.fsm = {
+      state: 'READY',
+      step_idx: 0,
+      sub_step: '待命',
+      blocked_by: '',
+      elapsed_ms: 0,
+      error_msg: '',
+    };
+
+    // 故障注入开关
+    this.faults = {
+      dropAck: false,
+      latencyMs: 0,
+      lowBattery: false,
+      corruptNextFrame: false,
+      overTemp: false,
+      stallWheel: false,
+    };
+    this.diagPhase = 0;
+  }
+
+  clearPendingTimers() {
+    for (const t of this.pendingTimers) {
+      clearTimeout(t);
+    }
+    this.pendingTimers.clear();
+  }
+
+  start() {
+    if (this.running) return;
+    this.running = true;
+    if (this.telemetryIntervalMs > 0) {
+      this.timer = setInterval(() => {
+        this.tick(this.telemetryIntervalMs / 1000);
+      }, this.telemetryIntervalMs);
+      if (typeof this.timer.unref === 'function') {
+        this.timer.unref();
+      }
+    }
+  }
+
+  stop() {
+    this.running = false;
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+    this.clearPendingTimers();
+  }
+
+  getState() {
+    return {
+      running: this.running,
+      pose: { ...this.pose },
+      matchPhase: this.matchPhase,
+      busVoltage: this.faults.lowBattery ? 20.8 : this.busVoltage,
+      picked: this.picked,
+      placed: this.placed,
+      activeRouteIdx: this.activeRouteIdx,
+      lastTaskCode: this.lastTaskCode,
+      lastArmOffset: this.lastArmOffset,
+      hasFlashRoute: Boolean(this.flashRoute),
+      flashRouteName: this.flashRoute?.name ?? null,
+      flashSegCount: this.flashRoute?.segs?.length ?? 0,
+      blackboxValid: Boolean(this.blackbox.valid),
+      blackboxSegCount: this.blackbox.segs.length,
+      scara: { ...this.scara },
+      fsm: { ...this.fsm },
+      faults: { ...this.faults },
+    };
+  }
+
+  setFaults(patch = {}) {
+    if (typeof patch.dropAck === 'boolean') this.faults.dropAck = patch.dropAck;
+    if (Number.isFinite(Number(patch.latencyMs))) {
+      this.faults.latencyMs = clamp(Math.trunc(Number(patch.latencyMs)), 0, 5000);
+    }
+    if (typeof patch.lowBattery === 'boolean') this.faults.lowBattery = patch.lowBattery;
+    if (typeof patch.corruptNextFrame === 'boolean') this.faults.corruptNextFrame = patch.corruptNextFrame;
+    if (typeof patch.overTemp === 'boolean') this.faults.overTemp = patch.overTemp;
+    if (typeof patch.stallWheel === 'boolean') this.faults.stallWheel = patch.stallWheel;
+
+    if (patch.disconnectNow === true) {
+      this.stop();
+      this.onDisconnect('MOCK://STM32H7 触发故障注入：模拟物理断线');
+    }
+    return this.getState();
+  }
+
+  emitFrame(type, data = {}, seq = 0) {
+    if (!this.running) return;
+    if (this.faults.corruptNextFrame) {
+      this.faults.corruptNextFrame = false;
+      this.onEmitLine('{"ver":"1.0.0","type":"CORRUPT",broken_json\n');
+      return;
+    }
+    const line = `${JSON.stringify({ ver: '1.0.0', type, seq, ts: Date.now(), data })}\n`;
+    const delay = this.faults.latencyMs;
+    if (delay > 0) {
+      const t = setTimeout(() => {
+        this.pendingTimers.delete(t);
+        if (this.running) this.onEmitLine(line);
+      }, delay);
+      this.pendingTimers.add(t);
+    } else {
+      this.onEmitLine(line);
+    }
+  }
+
+  emitAck(seq, ok, msg, extra = {}) {
+    if (this.faults.dropAck) return;
+    this.emitFrame(
+      'ACK',
+      {
+        status: ok ? 0 : 1,
+        msg,
+        ref_seq: seq,
+        ...extra,
+      },
+      seq
+    );
+  }
+
+  emitTelemetry() {
+    const vol = this.faults.lowBattery ? 20.8 : this.busVoltage;
+    this.emitFrame('TELEMETRY', {
+      vol: Number(vol.toFixed(2)),
+      match_phase: this.matchPhase,
+      picked: this.picked,
+      placed: this.placed,
+      odom_x: Number(this.pose.x.toFixed(4)),
+      odom_y: Number(this.pose.y.toFixed(4)),
+      yaw: Number(this.pose.yawDeg.toFixed(2)),
+    });
+  }
+
+  /** 推进物理仿真 dt 秒（供内部定时器或单元测试直接同步驱动） */
+  tick(dtSec = 0.1) {
+    if (!this.running) return;
+    const dt = Math.max(0.01, Number(dtSec) || 0.1);
+
+    if (this.activeMotion && this.matchPhase === 2) {
+      const m = this.activeMotion;
+      let remainDist = m.speedMps * this.speedScale * dt;
+      m.elapsedMs += Math.round(dt * 1000);
+
+      while (remainDist > 1e-6 && m.wpIdx < m.waypoints.length) {
+        const target = m.waypoints[m.wpIdx];
+        const dx = target.x - this.pose.x;
+        const dy = target.y - this.pose.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist <= remainDist + 1e-4) {
+          this.pose.x = target.x;
+          this.pose.y = target.y;
+          if (target.yawDeg !== null) {
+            this.pose.yawDeg = target.yawDeg;
+          }
+          m.traveledM += dist;
+          remainDist -= dist;
+          m.wpIdx += 1;
+        } else {
+          const ratio = remainDist / dist;
+          this.pose.x += dx * ratio;
+          this.pose.y += dy * ratio;
+          m.traveledM += remainDist;
+          remainDist = 0;
+        }
+      }
+
+      if (m.wpIdx >= m.waypoints.length) {
+        const lastWp = m.waypoints[m.waypoints.length - 1];
+        if (lastWp?.yawDeg !== null && lastWp?.yawDeg !== undefined) {
+          this.pose.yawDeg = lastWp.yawDeg;
+        }
+        const segIdx = m.stepIndex;
+        const runMs = Math.max(100, m.elapsedMs);
+        const lenMm = Math.round(m.traveledM * 1000);
+        const battMv = Math.round((this.faults.lowBattery ? 20.8 : this.busVoltage) * 1000);
+
+        this.blackbox.valid = true;
+        this.blackbox.lap = Math.max(1, this.blackbox.lap);
+        this.blackbox.done = Math.max(this.blackbox.done, segIdx + 1);
+        this.blackbox.run_ms += runMs;
+        this.blackbox.wall_ms += runMs + 400;
+        this.blackbox.fin = this.blackbox.done >= this.blackbox.planned ? 1 : 0;
+        this.blackbox.segs.push([
+          segIdx,
+          lenMm,
+          runMs,
+          0,
+          120,
+          0,
+          Math.round(this.pose.x * 1000),
+          Math.round(this.pose.y * 1000),
+          Math.round(this.pose.yawDeg * 10),
+          2,
+          -1,
+          2,
+          8,
+          battMv,
+          1,
+        ]);
+
+        this.activeMotion = null;
+        this.fsm = {
+          state: 'READY',
+          step_idx: segIdx,
+          sub_step: `段 ${segIdx + 1} 已到达`,
+          blocked_by: '',
+          elapsed_ms: runMs,
+          error_msg: '',
+        };
+
+        this.emitFrame(
+          'ARRIVED',
+          {
+            step: segIdx,
+            x: Number(this.pose.x.toFixed(4)),
+            y: Number(this.pose.y.toFixed(4)),
+            yaw: Number(this.pose.yawDeg.toFixed(2)),
+          },
+          m.seq
+        );
+      }
+    }
+
+    this.emitTelemetry();
+  }
+
+  handleTxLine(rawLine) {
+    if (!this.running) return;
+    const line = String(rawLine ?? '').trim();
+    if (!line) return;
+
+    let frame;
+    try {
+      frame = JSON.parse(line);
+    } catch {
+      this.emitAck(0, false, 'invalid json');
+      return;
+    }
+
+    const type = String(frame.type ?? '').toUpperCase();
+    const seq = Number.isFinite(Number(frame.seq)) ? Math.trunc(Number(frame.seq)) : 0;
+    const d = frame.data && typeof frame.data === 'object' ? frame.data : {};
+
+    switch (type) {
+      case 'HEARTBEAT':
+        this.emitAck(seq, true, 'pong', { cmd: 'HEARTBEAT' });
+        break;
+
+      case 'EMERGENCY_STOP':
+        this.activeMotion = null;
+        this.matchPhase = 3; // ERROR / 保护
+        this.scara.busy = false;
+        this.fsm = {
+          state: 'FAULT',
+          step_idx: this.fsm.step_idx,
+          sub_step: '急停保护',
+          blocked_by: 'EMERGENCY_STOP',
+          elapsed_ms: 0,
+          error_msg: '触发紧急制动',
+        };
+        this.emitAck(seq, true, 'estop executed', { cmd: 'EMERGENCY_STOP' });
+        this.emitTelemetry();
+        this.emitFrame('FSM_STATE', { ...this.fsm });
+        break;
+
+      case 'RESET':
+        this.activeMotion = null;
+        this.matchPhase = 1;
+        this.fsm = {
+          state: 'READY',
+          step_idx: 0,
+          sub_step: '复位完成',
+          blocked_by: '',
+          elapsed_ms: 0,
+          error_msg: '',
+        };
+        this.emitAck(seq, true, 'reset ok', { cmd: 'RESET' });
+        this.emitTelemetry();
+        break;
+
+      case 'START': {
+        const parking = Number(d.parking) === 2 ? 2 : 1;
+        if (Number.isFinite(Number(d.route_idx))) {
+          this.activeRouteIdx = Math.max(0, Math.trunc(Number(d.route_idx)));
+        }
+        this.pose = parking === 2 ? { x: 0.15, y: 0.15, yawDeg: 180.0 } : { x: 2.25, y: 0.15, yawDeg: 180.0 };
+        this.matchPhase = 2;
+        this.blackbox.lap += 1;
+        this.blackbox.done = 0;
+        this.blackbox.fin = 0;
+        this.blackbox.run_ms = 0;
+        this.blackbox.wall_ms = 0;
+        this.blackbox.segs = [];
+        this.blackbox.grp = this.activeRouteIdx;
+        this.fsm = {
+          state: 'NAVIGATING',
+          step_idx: 0,
+          sub_step: '比赛已发车',
+          blocked_by: '',
+          elapsed_ms: 0,
+          error_msg: '',
+        };
+        this.emitAck(seq, true, `start ok (P${parking}, G${this.activeRouteIdx})`, { cmd: 'START' });
+        this.emitTelemetry();
+        break;
+      }
+
+      case 'REQ_STATUS':
+        this.emitFrame(
+          'STATUS',
+          {
+            x: Number(this.pose.x.toFixed(4)),
+            y: Number(this.pose.y.toFixed(4)),
+            theta: Number(((this.pose.yawDeg * Math.PI) / 180).toFixed(4)),
+            yaw: Number(this.pose.yawDeg.toFixed(2)),
+          },
+          seq
+        );
+        break;
+
+      case 'SET_TARGET': {
+        const tx = Number(d.x);
+        const ty = Number(d.y);
+        if (!Number.isFinite(tx) || !Number.isFinite(ty)) {
+          this.emitAck(seq, false, 'invalid target pose', { cmd: 'SET_TARGET' });
+          break;
+        }
+        const yawDeg = d.theta !== undefined && Number.isFinite(Number(d.theta))
+          ? normalizeDeg(Number(d.theta) * RAD_TO_DEG)
+          : this.pose.yawDeg;
+        this.matchPhase = 2;
+        this.activeMotion = {
+          seq,
+          stepIndex: 0,
+          speedMps: 0.88,
+          waypoints: [{ x: tx, y: ty, yawDeg }],
+          wpIdx: 0,
+          elapsedMs: 0,
+          traveledM: 0,
+        };
+        this.emitAck(seq, true, 'target accepted', { cmd: 'SET_TARGET' });
+        break;
+      }
+
+      case 'SET_PATH': {
+        const rawWps = Array.isArray(d.waypoints) ? d.waypoints : [];
+        if (rawWps.length === 0 || rawWps.length > 63) {
+          this.emitAck(seq, false, 'path busy or invalid', { cmd: 'SET_PATH' });
+          break;
+        }
+        const waypoints = rawWps.map((p) => ({
+          x: Number(p.x),
+          y: Number(p.y),
+          yawDeg: p.theta !== undefined && Number.isFinite(Number(p.theta))
+            ? normalizeDeg(Number(p.theta) * RAD_TO_DEG)
+            : null,
+        }));
+        if (waypoints.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) {
+          this.emitAck(seq, false, 'invalid waypoint coord', { cmd: 'SET_PATH' });
+          break;
+        }
+        const speedMps = Number.isFinite(Number(d.max_speed)) && Number(d.max_speed) > 0.05
+          ? Number(d.max_speed)
+          : 0.88;
+        const stepIndex = Number.isFinite(Number(d.step_index)) ? Math.trunc(Number(d.step_index)) : 0;
+        this.matchPhase = 2;
+        this.activeMotion = {
+          seq,
+          stepIndex,
+          speedMps,
+          waypoints,
+          wpIdx: 0,
+          elapsedMs: 0,
+          traveledM: 0,
+        };
+        this.fsm = {
+          state: 'NAVIGATING',
+          step_idx: stepIndex,
+          sub_step: String(d.step_name || `段 ${stepIndex + 1}`),
+          blocked_by: '',
+          elapsed_ms: 0,
+          error_msg: '',
+        };
+        this.emitAck(seq, true, 'path accepted', { cmd: 'SET_PATH' });
+        break;
+      }
+
+      case 'ROUTE_BEGIN': {
+        const segCount = Math.trunc(Number(d.seg_count));
+        if (!Number.isFinite(segCount) || segCount < 1 || segCount > 16) {
+          this.emitAck(seq, false, 'invalid seg_count', { cmd: 'ROUTE_BEGIN' });
+          break;
+        }
+        this.flashTx = {
+          name: String(d.name || 'Mock Flash Route').slice(0, 30),
+          parking: Number(d.parking) === 2 ? 2 : 1,
+          startX: Number(d.start_x ?? 2.25),
+          startY: Number(d.start_y ?? 0.15),
+          startYaw: Number(d.start_yaw ?? Math.PI),
+          segCount,
+          segs: [],
+        };
+        this.emitAck(seq, true, 'route begin ok', { cmd: 'ROUTE_BEGIN' });
+        break;
+      }
+
+      case 'ROUTE_SEG': {
+        if (!this.flashTx) {
+          this.emitAck(seq, false, 'route tx not started', { cmd: 'ROUTE_SEG' });
+          break;
+        }
+        const idx = Math.trunc(Number(d.idx));
+        if (!Number.isFinite(idx) || idx < 0 || idx >= this.flashTx.segCount) {
+          this.emitAck(seq, false, 'invalid seg idx', { cmd: 'ROUTE_SEG' });
+          break;
+        }
+        this.flashTx.segs[idx] = d;
+        this.emitAck(seq, true, `seg ${idx} buffered`, { cmd: 'ROUTE_SEG' });
+        break;
+      }
+
+      case 'ROUTE_COMMIT': {
+        if (!this.flashTx) {
+          this.emitAck(seq, false, 'no pending route tx', { cmd: 'ROUTE_COMMIT' });
+          break;
+        }
+        const receivedCount = this.flashTx.segs.filter(Boolean).length;
+        if (receivedCount !== this.flashTx.segCount) {
+          this.emitAck(seq, false, `incomplete segs ${receivedCount}/${this.flashTx.segCount}`, { cmd: 'ROUTE_COMMIT' });
+          break;
+        }
+        this.flashRoute = this.flashTx;
+        this.flashTx = null;
+        this.blackbox.flash = 1;
+        this.blackbox.grp = 0;
+        this.blackbox.grp_name = this.flashRoute.name;
+        this.blackbox.planned = this.flashRoute.segCount;
+        this.emitAck(seq, true, 'route flash committed', { cmd: 'ROUTE_COMMIT' });
+        break;
+      }
+
+      case 'ROUTE_CLEAR':
+        this.flashTx = null;
+        this.flashRoute = null;
+        this.blackbox.flash = 0;
+        this.emitAck(seq, true, 'flash route cleared', { cmd: 'ROUTE_CLEAR' });
+        break;
+
+      case 'REQ_BLACKBOX':
+        this.emitFrame('BLACKBOX', { ...this.blackbox, valid: this.blackbox.valid ? 1 : 0 }, seq);
+        break;
+
+      case 'TASK_CODE': {
+        const code = String(d.code ?? '').trim();
+        if (!code) {
+          this.emitAck(seq, false, 'missing task code', { cmd: 'TASK_CODE' });
+          break;
+        }
+        this.lastTaskCode = { code, groups: d.groups ?? [], digits: d.digits ?? [], ts: Date.now() };
+        this.emitAck(seq, true, `task_code accepted: ${code}`, { cmd: 'TASK_CODE' });
+        break;
+      }
+
+      case 'ARM_OFFSET': {
+        const found = d.found !== false;
+        this.lastArmOffset = {
+          found,
+          dx_mm: found ? Number(d.dx_mm ?? 0) : 0,
+          dy_mm: found ? Number(d.dy_mm ?? 0) : 0,
+          ts: Date.now(),
+        };
+        this.emitAck(seq, true, found ? 'arm_offset applied' : 'arm_offset miss acknowledged', { cmd: 'ARM_OFFSET' });
+        break;
+      }
+
+      // ===== Phase 3/4 草案指令响应 =====
+      case 'SCARA_MOVE': {
+        if (Number.isFinite(Number(d.x_mm))) this.scara.x_mm = Number(d.x_mm);
+        if (Number.isFinite(Number(d.y_mm))) this.scara.y_mm = Number(d.y_mm);
+        if (Number.isFinite(Number(d.z_mm))) this.scara.z_mm = Number(d.z_mm);
+        if (Number.isFinite(Number(d.j1_deg))) this.scara.j1_deg = Number(d.j1_deg);
+        if (Number.isFinite(Number(d.j2_deg))) this.scara.j2_deg = Number(d.j2_deg);
+        this.scara.busy = false;
+        this.emitAck(seq, true, 'scara move ok', { cmd: 'SCARA_MOVE' });
+        this.emitFrame('SCARA_STATE', { ...this.scara }, seq);
+        break;
+      }
+
+      case 'SCARA_ACTION': {
+        const cmd = String(d.cmd ?? '').toUpperCase();
+        if (cmd === 'HOME') {
+          this.scara.x_mm = 0;
+          this.scara.y_mm = 160;
+          this.scara.z_mm = 100;
+          this.scara.j1_deg = 0;
+          this.scara.j2_deg = 0;
+          this.scara.homed = true;
+        } else if (cmd === 'GRIP_OPEN') {
+          this.scara.gripper_open = true;
+        } else if (cmd === 'GRIP_CLOSE') {
+          this.scara.gripper_open = false;
+        } else if (cmd === 'PICK_TEST') {
+          this.scara.gripper_open = false;
+          this.picked += 1;
+        } else if (cmd === 'PLACE_TEST') {
+          this.scara.gripper_open = true;
+          this.placed += 1;
+        }
+        this.emitAck(seq, true, `scara action ${cmd || 'NOP'} ok`, { cmd: 'SCARA_ACTION' });
+        this.emitFrame('SCARA_STATE', { ...this.scara }, seq);
+        break;
+      }
+
+      case 'FSM_CMD': {
+        const cmd = String(d.cmd ?? '').toUpperCase();
+        if (cmd === 'PAUSE') {
+          this.fsm.state = 'PAUSED';
+          this.fsm.blocked_by = 'MANUAL_PAUSE';
+        } else if (cmd === 'SIM_BLOCK') {
+          this.fsm.state = 'VISION_ALIGN';
+          this.fsm.sub_step = '等待转盘视觉锁定';
+          this.fsm.blocked_by = 'WAIT_ARM_OFFSET';
+          this.fsm.elapsed_ms = 1850;
+        } else if (cmd === 'RESUME' || cmd === 'RECOVER') {
+          this.matchPhase = 1;
+          this.fsm.state = 'READY';
+          this.fsm.blocked_by = '';
+          this.fsm.error_msg = '';
+        } else if (cmd === 'SKIP_STEP') {
+          this.fsm.step_idx += 1;
+          this.fsm.sub_step = `已跳过至段 ${this.fsm.step_idx + 1}`;
+        }
+        this.emitAck(seq, true, `fsm ${cmd} ok`, { cmd: 'FSM_CMD' });
+        this.emitFrame('FSM_STATE', { ...this.fsm }, seq);
+        break;
+      }
+
+      case 'REQ_DIAG': {
+        this.diagPhase = (this.diagPhase || 0) + 1;
+        const wave = Math.sin(this.diagPhase * 0.45);
+        const wave2 = Math.cos(this.diagPhase * 0.35);
+        const baseVol = this.faults.lowBattery ? 20.8 : this.busVoltage;
+        const moving = Boolean(this.activeMotion);
+        const vol = baseVol - (moving ? 0.25 : 0) + wave * 0.06;
+        const imuTemp = this.faults.overTemp ? 78.4 + wave * 0.5 : 36.2 + wave * 0.4;
+        const armTemp = this.faults.overTemp ? 74.1 + wave2 * 0.6 : 32.8 + wave2 * 0.3;
+        const baseRpm = moving ? 115 : 0;
+        const wheelRpm = moving
+          ? [
+              Math.round(baseRpm + wave * 8),
+              Math.round(-baseRpm + wave2 * 7),
+              Math.round(baseRpm - wave2 * 6),
+              Math.round(-baseRpm - wave * 7),
+            ]
+          : [0, 0, 0, 0];
+        const baseCurr = moving ? 620 : 120;
+        const wheelCurrMa = [
+          Math.round((this.faults.stallWheel ? 3150 : baseCurr) + wave * 25),
+          Math.round(baseCurr + wave2 * 22),
+          Math.round(baseCurr - wave2 * 18),
+          Math.round(baseCurr - wave * 20),
+        ];
+        let faultFlags = 0;
+        if (this.faults.lowBattery) faultFlags |= 1 << 0;
+        if (this.faults.overTemp) faultFlags |= 1 << 1;
+        if (this.faults.stallWheel) faultFlags |= 1 << 2;
+
+        this.emitFrame(
+          'HW_DIAG',
+          {
+            batt_v: Number(vol.toFixed(2)),
+            imu_temp_c: Number(imuTemp.toFixed(1)),
+            hwt_ok: true,
+            wheel_rpm: wheelRpm,
+            wheel_curr_ma: wheelCurrMa,
+            arm_temp_c: Number(armTemp.toFixed(1)),
+            fault_flags: faultFlags,
+          },
+          seq
+        );
+        break;
+      }
+
+      default:
+        this.emitAck(seq, true, `mock ignored unknown type: ${type}`);
+        break;
+    }
+  }
+}

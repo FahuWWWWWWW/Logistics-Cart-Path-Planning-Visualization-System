@@ -348,6 +348,38 @@ export async function startWorkbenchServer(options = {}) {
       return;
     }
 
+    // 内置虚拟下位机 MOCK://STM32H7 状态与故障注入接口
+    if (pathname === '/api/mock/state' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: true, ...bridge.getMockState() }));
+      return;
+    }
+
+    if (pathname === '/api/mock/fault' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const st = bridge.setMockFaults(body);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, ...st }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+      }
+      return;
+    }
+
+    if (pathname === '/api/mock/reset' && req.method === 'POST') {
+      try {
+        const st = bridge.resetMock();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, ...st }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+      }
+      return;
+    }
+
     // 兜底：任何未匹配的 /api/* 一律返回 JSON 404，杜绝落入 SPA HTML 引发解析异常
     if (pathname.startsWith('/api/')) {
       res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });

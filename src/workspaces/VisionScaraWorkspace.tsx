@@ -1,0 +1,475 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Pipette, Save, ShieldCheck, Sliders, SunMedium } from 'lucide-react';
+import {
+  CameraIspParams,
+  captureVisionToPi,
+  fetchVisionHealth,
+  fetchVisionParams,
+  getVisionSnapshotUrl,
+  LabColorRange,
+  RingDetectorParams,
+  SampleLabResponse,
+  sampleVisionLab,
+  saveVisionBaseUrl,
+  saveVisionConfigs,
+  triggerVisionSimTask,
+  updateVisionParams,
+  VisionHealthResponse,
+  VisionHeightMode,
+  VisionPreviewMode,
+  VisionSimTaskKind,
+  VisionViewType,
+} from '../core/visionClient';
+import { useComm } from '../contexts/CommContext';
+import { useAppToast } from '../contexts/AppToastContext';
+import SectionErrorBoundary from '../components/SectionErrorBoundary';
+import { VideoSourceMode, VisionStreamStage } from './vision/VisionStreamStage';
+import { LabColorTunerTab } from './vision/LabColorTunerTab';
+import { RingTunerTab } from './vision/RingTunerTab';
+import { IspScaraConfigTab } from './vision/IspScaraConfigTab';
+import { ScaraAcceptanceTab } from './vision/ScaraAcceptanceTab';
+
+type RightSubTab = 'color' | 'ring' | 'isp' | 'acceptance';
+
+const DEFAULT_ISP_STATE: CameraIspParams = {
+  auto_exposure: true,
+  exposure: -6,
+  auto_wb: true,
+  wb_temp: 4600,
+  gain: 0,
+  anti_flicker_50hz: true,
+};
+
+const clampByte = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+
+/**
+ * 独立懒加载子工作台 · 02 视觉调参 & 2.1 并联 SCARA 执行验收台（Phase 3）
+ * - 左侧 100% 留给高清视觉画面与点击吸管取色
+ * - 右侧 4 个紧凑子页：① 6色LAB / ② 圆环4参 / ③ ISP与高低位 / ④ 2.1 SCARA 落点可达性与执行验收
+ */
+const VisionScaraWorkspace: React.FC = () => {
+  const { visionUrl, setVisionUrl } = useComm();
+  const { pushToast } = useAppToast();
+
+  const [sourceMode, setSourceMode] = useState<VideoSourceMode>('remote');
+  const [connected, setConnected] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [remoteError, setRemoteError] = useState('');
+  const [streamNonce, setStreamNonce] = useState(0);
+
+  const [viewType, setViewType] = useState<VisionViewType>('annotated');
+  const [previewMode, setPreviewMode] = useState<VisionPreviewMode>('color');
+  const [showCrosshair, setShowCrosshair] = useState(true);
+  const [rightTab, setRightTab] = useState<RightSubTab>('acceptance');
+  const [health, setHealth] = useState<VisionHealthResponse | null>(null);
+
+  const [colors, setColors] = useState<Record<string, LabColorRange>>({});
+  const [selectedColor, setSelectedColor] = useState<string>('red_cube');
+  const [ringParams, setRingParams] = useState<RingDetectorParams>({
+    block_size: 25,
+    c_val: -3,
+    min_area: 1611,
+    min_circularity: 0.87,
+  });
+  const [ispParams, setIspParams] = useState<CameraIspParams>(DEFAULT_ISP_STATE);
+  const [heightMode, setHeightMode] = useState<VisionHeightMode>('high');
+  const [tLeadMs, setTLeadMs] = useState<number>(280);
+  const [simTaskBusy, setSimTaskBusy] = useState<boolean>(false);
+
+  const [sampled, setSampled] = useState<SampleLabResponse | null>(null);
+  const [tolL, setTolL] = useState(50);
+  const [tolA, setTolA] = useState(20);
+  const [tolB, setTolB] = useState(20);
+  const [saving, setSaving] = useState(false);
+  const [capturing, setCapturing] = useState(false);
+
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const didAutoConnectRef = useRef(false);
+
+  const connectRemote = useCallback(
+    async (targetUrl?: string) => {
+      const base = saveVisionBaseUrl(targetUrl ?? visionUrl);
+      setVisionUrl(base);
+      setConnecting(true);
+      setRemoteError('');
+      try {
+        const [h, p] = await Promise.all([fetchVisionHealth(base), fetchVisionParams(base)]);
+        setHealth(h);
+        setColors(p.colors || {});
+        setSelectedColor(p.selected_color || Object.keys(p.colors || {})[0] || 'red_cube');
+        if (p.ring && typeof p.ring.block_size === 'number') setRingParams(p.ring);
+        if (p.isp) setIspParams({ ...DEFAULT_ISP_STATE, ...p.isp });
+        if (p.height_mode === 'high' || p.height_mode === 'low') setHeightMode(p.height_mode);
+        if (typeof p.t_lead_ms === 'number') setTLeadMs(p.t_lead_ms);
+        setPreviewMode(p.preview_mode || 'color');
+        setShowCrosshair(Boolean(p.show_crosshair));
+        setConnected(true);
+        setStreamNonce((n) => n + 1);
+      } catch (err: any) {
+        setConnected(false);
+        setRemoteError(`连接树莓派视觉服务失败 (${base}): ${err?.message ?? err}`);
+      } finally {
+        setConnecting(false);
+      }
+    },
+    [visionUrl, setVisionUrl]
+  );
+
+  // 首次进入工作台自动尝试静默探测一次远端视觉服务
+  useEffect(() => {
+    if (sourceMode === 'remote' && !didAutoConnectRef.current) {
+      didAutoConnectRef.current = true;
+      connectRemote();
+    }
+  }, [sourceMode, connectRemote]);
+
+  // 远端在线时每 1s 轮询轻量 /api/vision/health
+  useEffect(() => {
+    if (sourceMode !== 'remote' || !connected) return;
+    let alive = true;
+    const id = setInterval(() => {
+      fetchVisionHealth(visionUrl)
+        .then((h) => {
+          if (alive) setHealth(h);
+        })
+        .catch(() => {
+          if (alive) setConnected(false);
+        });
+    }, 1000);
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [sourceMode, connected, visionUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    };
+  }, []);
+
+  const pushParamsDebounced = useCallback(
+    (patch: Parameters<typeof updateVisionParams>[1]) => {
+      if (!connected) return;
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = setTimeout(() => {
+        updateVisionParams(visionUrl, patch).catch((err) => {
+          pushToast(`参数同步失败: ${err?.message ?? err}`, 'warning');
+        });
+      }, 80);
+    },
+    [connected, visionUrl, pushToast]
+  );
+
+  const handleImmediatePatch = async (patch: Parameters<typeof updateVisionParams>[1], toastMsg?: string) => {
+    if (!connected) return;
+    try {
+      const res = await updateVisionParams(visionUrl, patch);
+      setColors(res.colors || {});
+      setSelectedColor(res.selected_color || selectedColor);
+      if (res.ring && typeof res.ring.block_size === 'number') setRingParams(res.ring);
+      setPreviewMode(res.preview_mode);
+      setShowCrosshair(res.show_crosshair);
+      if (toastMsg) pushToast(toastMsg, 'success');
+    } catch (err: any) {
+      pushToast(`视觉参数更新失败: ${err?.message ?? err}`, 'error');
+    }
+  };
+
+  const handleLabChannelChange = (bound: 'lower' | 'upper', ch: 0 | 1 | 2, val: number) => {
+    const cur = colors[selectedColor];
+    if (!cur) return;
+    const nextRange: LabColorRange = {
+      lower: [...cur.lower] as [number, number, number],
+      upper: [...cur.upper] as [number, number, number],
+    };
+    nextRange[bound][ch] = clampByte(val);
+    if (nextRange.lower[ch] > nextRange.upper[ch]) {
+      if (bound === 'lower') nextRange.upper[ch] = nextRange.lower[ch];
+      else nextRange.lower[ch] = nextRange.upper[ch];
+    }
+    setColors((prev) => ({ ...prev, [selectedColor]: nextRange }));
+    pushParamsDebounced({ colors: { [selectedColor]: nextRange } });
+  };
+
+  const handleRingChange = (key: keyof RingDetectorParams, val: number) => {
+    const next = { ...ringParams, [key]: val };
+    if (key === 'block_size') {
+      const bs = Math.max(3, Math.min(101, Math.round(val)));
+      next.block_size = bs % 2 === 1 ? bs : bs + 1;
+    }
+    setRingParams(next);
+    pushParamsDebounced({ ring: next });
+  };
+
+  const handleIspChange = <K extends keyof CameraIspParams>(key: K, val: CameraIspParams[K]) => {
+    const next = { ...ispParams, [key]: val };
+    setIspParams(next);
+    pushParamsDebounced({ isp: { [key]: val } });
+  };
+
+  const handleTriggerSimTask = async (task: VisionSimTaskKind, label: string) => {
+    if (!connected) return;
+    setSimTaskBusy(true);
+    try {
+      const res = await triggerVisionSimTask(visionUrl, { task, target_color: selectedColor });
+      setHeightMode(res.height_mode);
+      pushToast(`已触发视觉联测：${label}`, 'info');
+    } catch (err: any) {
+      pushToast(`模拟任务下发失败: ${err?.message ?? err}`, 'warning');
+    } finally {
+      setSimTaskBusy(false);
+    }
+  };
+
+  const handleImageClick = async (e: React.MouseEvent<HTMLImageElement>) => {
+    if (!connected) return;
+    const img = e.currentTarget;
+    const rect = img.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const natW = img.naturalWidth || 640;
+    const natH = img.naturalHeight || 480;
+    const scale = Math.min(rect.width / natW, rect.height / natH);
+    const drawW = natW * scale;
+    const drawH = natH * scale;
+    const offX = (rect.width - drawW) / 2;
+    const offY = (rect.height - drawH) / 2;
+
+    const relX = (e.clientX - rect.left - offX) / drawW;
+    const relY = (e.clientY - rect.top - offY) / drawH;
+    if (relX < 0 || relX > 1 || relY < 0 || relY > 1) return;
+
+    try {
+      const res = await sampleVisionLab(visionUrl, relX, relY, 5);
+      setSampled(res);
+      setRightTab('color');
+    } catch (err: any) {
+      pushToast(`吸管取色失败: ${err?.message ?? err}`, 'warning');
+    }
+  };
+
+  const applySampledTolerance = () => {
+    if (!sampled || !selectedColor) return;
+    const [L, A, B] = sampled.lab;
+    const nextRange: LabColorRange = {
+      lower: [clampByte(L - tolL), clampByte(A - tolA), clampByte(B - tolB)],
+      upper: [clampByte(L + tolL), clampByte(A + tolA), clampByte(B + tolB)],
+    };
+    setColors((prev) => ({ ...prev, [selectedColor]: nextRange }));
+    handleImmediatePatch(
+      { colors: { [selectedColor]: nextRange }, selected_color: selectedColor, preview_mode: 'color' },
+      `已按采样 LAB(${L},${A},${B}) 自动更新 ${selectedColor} 阈值`
+    );
+  };
+
+  const handleAddColor = (cleanName: string) => {
+    const baseRange: LabColorRange = sampled
+      ? {
+          lower: [clampByte(sampled.lab[0] - tolL), clampByte(sampled.lab[1] - tolA), clampByte(sampled.lab[2] - tolB)],
+          upper: [clampByte(sampled.lab[0] + tolL), clampByte(sampled.lab[1] + tolA), clampByte(sampled.lab[2] + tolB)],
+        }
+      : { lower: [0, 110, 110], upper: [255, 160, 160] };
+    handleImmediatePatch({ colors: { [cleanName]: baseRange }, selected_color: cleanName }, `已新增颜色配置: ${cleanName}`);
+  };
+
+  const handleSaveToPi = async () => {
+    if (!connected) return;
+    setSaving(true);
+    try {
+      const res = await saveVisionConfigs(visionUrl);
+      pushToast(`已保存至树莓派: ${res.saved.join(', ')}`, 'success');
+    } catch (err: any) {
+      pushToast(`保存失败: ${err?.message ?? err}`, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCaptureToPi = async () => {
+    if (!connected) return;
+    setCapturing(true);
+    try {
+      const tag = previewMode === 'color' ? selectedColor : previewMode;
+      const res = await captureVisionToPi(visionUrl, tag);
+      pushToast(`已抓拍 ${res.files.length} 张至树莓派 logs/captures/${res.prefix}`, 'success');
+    } catch (err: any) {
+      pushToast(`抓拍失败: ${err?.message ?? err}`, 'error');
+    } finally {
+      setCapturing(false);
+    }
+  };
+
+  const handleDownloadSnapshot = () => {
+    if (!connected) return;
+    const a = document.createElement('a');
+    a.href = getVisionSnapshotUrl(visionUrl, viewType);
+    a.download = `vision_${viewType}_${Date.now()}.png`;
+    a.click();
+  };
+
+  return (
+    <div
+      className="flex-1 min-w-0 min-h-0 flex flex-col lg:flex-row overflow-hidden"
+      style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' }}
+    >
+      {/* 左侧 100% 高清视觉画面与点击吸管 */}
+      <SectionErrorBoundary name="视觉主视口">
+        <VisionStreamStage
+          sourceMode={sourceMode}
+          onSourceModeChange={setSourceMode}
+          visionUrl={visionUrl}
+          onVisionUrlChange={setVisionUrl}
+          connected={connected}
+          connecting={connecting}
+          remoteError={remoteError}
+          streamNonce={streamNonce}
+          viewType={viewType}
+          onViewTypeChange={setViewType}
+          previewMode={previewMode}
+          onPreviewModeChange={(m) => handleImmediatePatch({ preview_mode: m })}
+          showCrosshair={showCrosshair}
+          onToggleCrosshair={() => handleImmediatePatch({ show_crosshair: !showCrosshair })}
+          health={health}
+          capturing={capturing}
+          onConnectRemote={() => connectRemote()}
+          onImageClick={handleImageClick}
+          onCaptureToPi={handleCaptureToPi}
+          onDownloadSnapshot={handleDownloadSnapshot}
+        />
+      </SectionErrorBoundary>
+
+      {/* 右侧 340px 结构化 4 分页调参 & 2.1 SCARA 验收栏 */}
+      <aside
+        className="w-full lg:w-[348px] shrink-0 border-t lg:border-t-0 lg:border-l p-3 flex flex-col gap-2.5 overflow-hidden text-xs"
+        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+      >
+        <div className="wb-segmented grid grid-cols-4 w-full shrink-0">
+          <button
+            onClick={() => {
+              setRightTab('color');
+              if (connected) handleImmediatePatch({ preview_mode: 'color' });
+            }}
+            className={`wb-seg-btn !py-1 !px-1 text-[10px] ${rightTab === 'color' ? 'active' : ''}`}
+          >
+            <Pipette className="w-3 h-3" />
+            <span>LAB</span>
+          </button>
+          <button
+            onClick={() => {
+              setRightTab('ring');
+              if (connected) handleImmediatePatch({ preview_mode: 'ring' });
+            }}
+            className={`wb-seg-btn !py-1 !px-1 text-[10px] ${rightTab === 'ring' ? 'active' : ''}`}
+          >
+            <Sliders className="w-3 h-3" />
+            <span>圆环</span>
+          </button>
+          <button
+            onClick={() => setRightTab('isp')}
+            className={`wb-seg-btn !py-1 !px-1 text-[10px] ${rightTab === 'isp' ? 'active' : ''}`}
+          >
+            <SunMedium className="w-3 h-3" />
+            <span>ISP</span>
+          </button>
+          <button
+            onClick={() => setRightTab('acceptance')}
+            className={`wb-seg-btn !py-1 !px-1 text-[10px] ${rightTab === 'acceptance' ? 'active' : ''}`}
+          >
+            <ShieldCheck className="w-3 h-3" />
+            <span>验收</span>
+          </button>
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">
+          {rightTab === 'color' && (
+            <SectionErrorBoundary name="6色LAB调参" compact>
+              <LabColorTunerTab
+                connected={connected}
+                colors={colors}
+                selectedColor={selectedColor}
+                sampled={sampled}
+                tolL={tolL}
+                tolA={tolA}
+                tolB={tolB}
+                onTolChange={(ch, v) => {
+                  if (ch === 'L') setTolL(v);
+                  else if (ch === 'A') setTolA(v);
+                  else setTolB(v);
+                }}
+                onSelectColor={(c) => {
+                  setSelectedColor(c);
+                  handleImmediatePatch({ selected_color: c, preview_mode: 'color' });
+                }}
+                onEnsureSixColors={() =>
+                  handleImmediatePatch(
+                    { ensure_2027_six_colors: true },
+                    '已补齐 2027 六色默认 LAB 模板（红/黄/蓝/绿/黑/浅蓝）'
+                  )
+                }
+                onDeleteColor={(c) => handleImmediatePatch({ delete_color: c }, `已删除 ${c}`)}
+                onApplySampledTolerance={applySampledTolerance}
+                onLabChannelChange={handleLabChannelChange}
+                onAddColor={handleAddColor}
+              />
+            </SectionErrorBoundary>
+          )}
+
+          {rightTab === 'ring' && (
+            <SectionErrorBoundary name="圆环4参数" compact>
+              <RingTunerTab ringParams={ringParams} onRingChange={handleRingChange} />
+            </SectionErrorBoundary>
+          )}
+
+          {rightTab === 'isp' && (
+            <SectionErrorBoundary name="ISP与高低位" compact>
+              <IspScaraConfigTab
+                connected={connected}
+                ispParams={ispParams}
+                heightMode={heightMode}
+                tLeadMs={tLeadMs}
+                selectedColor={selectedColor}
+                simTaskBusy={simTaskBusy}
+                onIspChange={handleIspChange}
+                onSelectHeightMode={(m) => {
+                  setHeightMode(m);
+                  handleImmediatePatch(
+                    { height_mode: m, preview_mode: m === 'high' ? 'color' : 'ring' },
+                    m === 'high' ? '已切换至 High 高位转盘模式' : '已切换至 Low 低位圆环模式'
+                  );
+                }}
+                onTLeadChange={(v) => {
+                  setTLeadMs(v);
+                  pushParamsDebounced({ t_lead_ms: v });
+                }}
+                onTriggerSimTask={handleTriggerSimTask}
+              />
+            </SectionErrorBoundary>
+          )}
+
+          {rightTab === 'acceptance' && (
+            <SectionErrorBoundary name="2.1 SCARA 执行验收" compact>
+              <ScaraAcceptanceTab visionHealth={health} visionOnline={connected} />
+            </SectionErrorBoundary>
+          )}
+        </div>
+
+        {/* 视觉参数持久化按钮（仅在视觉调参 3 页显示，验收页释放高度） */}
+        {rightTab !== 'acceptance' && (
+          <div className="pt-2 border-t shrink-0" style={{ borderColor: 'var(--border-subtle)' }}>
+            <button
+              disabled={!connected || saving}
+              onClick={handleSaveToPi}
+              className="wb-btn wb-btn-primary w-full text-xs py-2"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{saving ? '写入中…' : '保存参数至树莓派 YAML'}</span>
+            </button>
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+};
+
+export default VisionScaraWorkspace;

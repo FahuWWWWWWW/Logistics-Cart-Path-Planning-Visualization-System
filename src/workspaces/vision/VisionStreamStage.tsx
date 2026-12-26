@@ -1,0 +1,408 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  Crosshair,
+  Download,
+  Eye,
+  HardDriveDownload,
+  Pipette,
+  RefreshCw,
+  Video,
+  Wifi,
+} from 'lucide-react';
+import {
+  getVisionStreamUrl,
+  VisionHealthResponse,
+  VisionPreviewMode,
+  VisionViewType,
+} from '../../core/visionClient';
+
+interface CameraDevice {
+  deviceId: string;
+  label: string;
+}
+
+export type VideoSourceMode = 'remote' | 'local';
+
+interface VisionStreamStageProps {
+  sourceMode: VideoSourceMode;
+  onSourceModeChange: (mode: VideoSourceMode) => void;
+  visionUrl: string;
+  onVisionUrlChange: (url: string) => void;
+  connected: boolean;
+  connecting: boolean;
+  remoteError: string;
+  streamNonce: number;
+  viewType: VisionViewType;
+  onViewTypeChange: (view: VisionViewType) => void;
+  previewMode: VisionPreviewMode;
+  onPreviewModeChange: (mode: VisionPreviewMode) => void;
+  showCrosshair: boolean;
+  onToggleCrosshair: () => void;
+  health: VisionHealthResponse | null;
+  capturing: boolean;
+  onConnectRemote: () => void;
+  onImageClick: (e: React.MouseEvent<HTMLImageElement>) => void;
+  onCaptureToPi: () => void;
+  onDownloadSnapshot: () => void;
+}
+
+/**
+ * SCARA & 视觉独立工作台左侧 100% 视觉主舞台
+ * 支持树莓派远程 MJPEG 流（原图/标注/掩膜 + 点击画面吸管采样 CLAHE-LAB + 抓拍）与本机摄像头双源
+ */
+export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
+  sourceMode,
+  onSourceModeChange,
+  visionUrl,
+  onVisionUrlChange,
+  connected,
+  connecting,
+  remoteError,
+  streamNonce,
+  viewType,
+  onViewTypeChange,
+  previewMode,
+  onPreviewModeChange,
+  showCrosshair,
+  onToggleCrosshair,
+  health,
+  capturing,
+  onConnectRemote,
+  onImageClick,
+  onCaptureToPi,
+  onDownloadSnapshot,
+}) => {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const [isLocalOn, setIsLocalOn] = useState(false);
+  const [localError, setLocalError] = useState('');
+  const [cameras, setCameras] = useState<CameraDevice[]>([]);
+  const [selectedCamera, setSelectedCamera] = useState('');
+
+  const stopLocalCamera = useCallback(() => {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setIsLocalOn(false);
+  }, []);
+
+  useEffect(() => {
+    if (sourceMode !== 'local') {
+      stopLocalCamera();
+      return;
+    }
+    if (cameras.length === 0 && navigator.mediaDevices?.enumerateDevices) {
+      navigator.mediaDevices
+        .enumerateDevices()
+        .then((devices) => {
+          const list = devices
+            .filter((d) => d.kind === 'videoinput')
+            .map((d, i) => ({ deviceId: d.deviceId, label: d.label || `摄像头 ${i + 1}` }));
+          setCameras(list);
+          if (list.length > 0 && !selectedCamera) setSelectedCamera(list[0].deviceId);
+        })
+        .catch(() => {});
+    }
+  }, [sourceMode, cameras.length, selectedCamera, stopLocalCamera]);
+
+  useEffect(() => () => stopLocalCamera(), [stopLocalCamera]);
+
+  const startLocalCamera = async () => {
+    try {
+      setLocalError('');
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: selectedCamera
+          ? { deviceId: { exact: selectedCamera }, width: { ideal: 640 }, height: { ideal: 480 } }
+          : { width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+        setIsLocalOn(true);
+      }
+    } catch (err: any) {
+      setLocalError(`无法打开本机摄像头: ${err?.message ?? err}`);
+      setIsLocalOn(false);
+    }
+  };
+
+  const captureLocalScreenshot = () => {
+    if (!videoRef.current || !canvasRef.current) return;
+    const c = canvasRef.current;
+    c.width = videoRef.current.videoWidth;
+    c.height = videoRef.current.videoHeight;
+    c.getContext('2d')?.drawImage(videoRef.current, 0, 0);
+    const a = document.createElement('a');
+    a.download = `local_cam_${Date.now()}.png`;
+    a.href = c.toDataURL('image/png');
+    a.click();
+  };
+
+  const target = health?.target;
+
+  return (
+    <div className="flex-1 min-w-0 min-h-0 flex flex-col p-3 gap-2.5 overflow-hidden select-none">
+      {/* 顶部连接与源切换条 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="ef-tag">WS-02</span>
+          <span className="text-xs font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+            视觉调参 &amp; SCARA 执行验收
+          </span>
+          {sourceMode === 'remote' && connected && (
+            <span className="wb-badge wb-badge-success font-mono-num text-[10px]">
+              <span className="w-1.5 h-1.5 rounded-full hud-pulse-dot" style={{ backgroundColor: 'var(--success)' }} />
+              {health ? `${health.fps.toFixed(1)} FPS` : 'LIVE'}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="wb-segmented">
+            <button
+              onClick={() => onSourceModeChange('remote')}
+              className={`wb-seg-btn !py-0.5 !px-2 !text-[10px] ${sourceMode === 'remote' ? 'active' : ''}`}
+            >
+              <Wifi className="w-3 h-3" />
+              <span>树莓派流</span>
+            </button>
+            <button
+              onClick={() => onSourceModeChange('local')}
+              className={`wb-seg-btn !py-0.5 !px-2 !text-[10px] ${sourceMode === 'local' ? 'active' : ''}`}
+            >
+              <Camera className="w-3 h-3" />
+              <span>本机摄像头</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {sourceMode === 'remote' ? (
+        <>
+          {/* 树莓派地址 + 视图/算子切换行 */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 flex-1 min-w-[220px]">
+              <input
+                type="text"
+                value={visionUrl}
+                onChange={(e) => onVisionUrlChange(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && onConnectRemote()}
+                placeholder="http://192.168.1.50:8080"
+                className="wb-input font-mono-num text-[11px]"
+              />
+              <button
+                onClick={onConnectRemote}
+                disabled={connecting}
+                className="wb-btn wb-btn-primary text-[11px] shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${connecting ? 'animate-spin' : ''}`} />
+                <span>{connected ? '重连' : '连接'}</span>
+              </button>
+            </div>
+
+            <div className="wb-segmented shrink-0">
+              {(
+                [
+                  { id: 'raw', label: '原图' },
+                  { id: 'annotated', label: '标注图' },
+                  { id: 'mask', label: '掩膜图' },
+                ] as const
+              ).map((v) => (
+                <button
+                  key={v.id}
+                  onClick={() => onViewTypeChange(v.id)}
+                  className={`wb-seg-btn !py-0.5 !px-2 !text-[10px] ${viewType === v.id ? 'active' : ''}`}
+                >
+                  <Eye className="w-3 h-3" />
+                  <span>{v.label}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <div className="wb-segmented">
+                {(
+                  [
+                    { id: 'idle', label: '待机' },
+                    { id: 'color', label: '色块' },
+                    { id: 'ring', label: '圆环' },
+                    { id: 'qr', label: 'QR' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    disabled={!connected}
+                    onClick={() => onPreviewModeChange(m.id)}
+                    className={`wb-seg-btn !py-0.5 !px-2 !text-[10px] ${previewMode === m.id ? 'active' : ''}`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                disabled={!connected}
+                onClick={onToggleCrosshair}
+                className={`wb-btn !p-1.5 ${showCrosshair ? 'wb-btn-active' : ''}`}
+                title="显示/隐藏 IBVS 伺服中心准星 (320,240)"
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* 100% 铺满的 MJPEG 主视口（点击吸管采样 CLAHE-LAB） */}
+          <div
+            className="relative flex-1 min-h-0 rounded-2xl overflow-hidden border flex items-center justify-center bg-[#06070a]"
+            style={{ borderColor: 'var(--border-strong)' }}
+          >
+            {connected ? (
+              <>
+                <img
+                  key={`${visionUrl}-${viewType}-${streamNonce}`}
+                  src={getVisionStreamUrl(visionUrl, viewType, 15, 75)}
+                  alt="树莓派视觉处理画面"
+                  onClick={onImageClick}
+                  className="w-full h-full object-contain cursor-crosshair"
+                  title="点击画面任意物料位置采样真实 CLAHE-LAB 值"
+                />
+                <div className="pointer-events-none absolute top-2.5 left-2.5 hud-pill px-2.5 py-1 text-[10px] font-mono-num flex items-center gap-1.5">
+                  <Pipette className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+                  <span style={{ color: 'var(--text-secondary)' }}>点击画面吸管采样 LAB</span>
+                </div>
+              </>
+            ) : (
+              <div className="p-6 text-center space-y-2 max-w-md">
+                <Video className="w-10 h-10 mx-auto opacity-35" style={{ color: 'var(--accent)' }} />
+                <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  {remoteError || '等待连接树莓派视觉服务 (:8080)'}
+                </div>
+                <div className="text-[11px] font-mono-num" style={{ color: 'var(--text-muted)' }}>
+                  树莓派运行自研视觉脚本或 demo_opencv_streamer.py (--port 8080)；右侧「SCARA 验收」页无需视觉流也可配合离线虚拟车联调。
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 底部目标像素/物理坐标遥测条 + 抓拍快捷栏 */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num shrink-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              {target?.found ? (
+                <>
+                  <span className="wb-badge wb-badge-success">{target.label || target.mode}</span>
+                  {target.u !== undefined && (
+                    <span style={{ color: 'var(--text-primary)' }}>({target.u},{target.v})px</span>
+                  )}
+                  {target.dx_px !== undefined && (
+                    <span style={{ color: 'var(--warning)' }}>
+                      Δ({target.dx_px >= 0 ? '+' : ''}{target.dx_px},{target.dy_px! >= 0 ? '+' : ''}{target.dy_px})
+                    </span>
+                  )}
+                  {target.phys_x_mm !== null && target.phys_x_mm !== undefined && (
+                    <span style={{ color: 'var(--cyan)' }}>
+                      物理 ({target.phys_x_mm >= 0 ? '+' : ''}{target.phys_x_mm}, {target.phys_y_mm! >= 0 ? '+' : ''}{target.phys_y_mm})mm
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span style={{ color: 'var(--text-muted)' }}>
+                  {connected ? `状态机: ${health?.fsm_state ?? 'IDLE'} · 无锁定目标` : '视觉流离线'}
+                </span>
+              )}
+              {connected && health?.turntable && (
+                <span className={`wb-badge ${health.turntable.trigger_ready ? 'wb-badge-success' : 'wb-badge-cyan'}`}>
+                  ω {health.turntable.omega_deg_s >= 0 ? '+' : ''}{health.turntable.omega_deg_s.toFixed(1)}°/s ·{' '}
+                  {health.turntable.mode.toUpperCase()}
+                  {health.turntable.eta_s !== null ? ` · ETA ${health.turntable.eta_s.toFixed(2)}s` : ''}
+                </span>
+              )}
+              {connected && health?.align && (
+                <span className="wb-badge wb-badge-warning">
+                  Δθ {health.align.delta_theta_deg >= 0 ? '+' : ''}{health.align.delta_theta_deg.toFixed(2)}°
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                disabled={!connected || capturing}
+                onClick={onCaptureToPi}
+                className="wb-btn text-[10px] !py-1 !px-2"
+                title="保存原图+标注图+掩膜图至树莓派 logs/captures/"
+              >
+                <HardDriveDownload className="w-3 h-3" />
+                <span>存数据集</span>
+              </button>
+              <button
+                disabled={!connected}
+                onClick={onDownloadSnapshot}
+                className="wb-btn text-[10px] !py-1 !px-2"
+                title="下载当前画面 PNG 至本机"
+              >
+                <Download className="w-3 h-3" />
+                <span>下载帧</span>
+              </button>
+            </div>
+          </div>
+        </>
+      ) : (
+        /* 本机摄像头兼容视图 */
+        <div className="flex-1 min-h-0 flex flex-col gap-2.5">
+          {cameras.length > 1 && (
+            <select
+              value={selectedCamera}
+              disabled={isLocalOn}
+              onChange={(e) => setSelectedCamera(e.target.value)}
+              className="wb-input text-xs shrink-0"
+            >
+              {cameras.map((cam) => (
+                <option key={cam.deviceId} value={cam.deviceId}>
+                  {cam.label}
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="relative flex-1 min-h-0 rounded-2xl bg-black overflow-hidden flex items-center justify-center border" style={{ borderColor: 'var(--border-strong)' }}>
+            {localError ? (
+              <div className="text-xs px-4 text-center" style={{ color: 'var(--danger)' }}>
+                {localError}
+              </div>
+            ) : !isLocalOn ? (
+              <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                点击下方按钮打开本机 USB / 笔记本摄像头
+              </div>
+            ) : null}
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              className="w-full h-full object-contain"
+              style={{ display: isLocalOn ? 'block' : 'none' }}
+            />
+            <canvas ref={canvasRef} className="hidden" />
+          </div>
+          <div className="flex gap-2 shrink-0">
+            {!isLocalOn ? (
+              <button onClick={startLocalCamera} className="wb-btn wb-btn-primary flex-1 text-xs">
+                打开本机摄像头
+              </button>
+            ) : (
+              <>
+                <button onClick={stopLocalCamera} className="wb-btn wb-btn-danger flex-1 text-xs">
+                  停止
+                </button>
+                <button onClick={captureLocalScreenshot} className="wb-btn flex-1 text-xs">
+                  截图保存
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

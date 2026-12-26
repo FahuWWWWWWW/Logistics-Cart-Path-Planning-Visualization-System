@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { WebSocketServer } from 'ws';
+import { MOCK_H7_PORT_PATH, MockH7Device } from './mockH7Device.mjs';
 
 const execFileAsync = promisify(execFile);
 const JSON_LINE_MAX_LEN = 2048;
@@ -37,10 +38,12 @@ export class SerialBridge {
     this.currentPortPath = null;
     this.currentConfig = { baudRate: 115200, dataBits: 8, stopBits: 1, parity: 'none' };
 
-    // 底层连接句柄（二选一：serialport 实例 或 linux native fd/stream）
+    // 底层连接句柄（三选一：serialport 实例 / linux native fd / 内置 MOCK 虚拟下位机）
     this.spInstance = null;
     this.nativeFd = null;
     this.nativeReadStream = null;
+    this.mockDevice = null;
+    this.mockOptions = {};
 
     this.rxBuffer = '';
     this.writeQueue = [];
@@ -154,34 +157,66 @@ export class SerialBridge {
     };
   }
 
+  getMockState() {
+    if (!this.mockDevice) {
+      return { active: false, port: MOCK_H7_PORT_PATH };
+    }
+    return { active: true, port: MOCK_H7_PORT_PATH, ...this.mockDevice.getState() };
+  }
+
+  setMockFaults(patch = {}) {
+    if (!this.mockDevice) {
+      throw new Error(`虚拟下位机未连接，请先打开串口 ${MOCK_H7_PORT_PATH}`);
+    }
+    return { active: true, port: MOCK_H7_PORT_PATH, ...this.mockDevice.setFaults(patch) };
+  }
+
+  resetMock() {
+    if (!this.mockDevice) {
+      throw new Error(`虚拟下位机未连接，请先打开串口 ${MOCK_H7_PORT_PATH}`);
+    }
+    this.mockDevice.reset();
+    this.mockDevice.emitTelemetry();
+    return { active: true, port: MOCK_H7_PORT_PATH, ...this.mockDevice.getState() };
+  }
+
   async listPorts() {
     await this.init();
-    const appendLinuxAliases = (list) => {
-      if (process.platform !== 'linux') return list;
-      const aliases = [
-        { path: '/dev/gc_mcu', label: 'GC-2027 固定别名 (STM32H7)' },
-        { path: '/dev/gc_qr', label: 'GC-2027 固定别名 (二维码模块)' },
-      ];
-      const existing = new Set(list.map((p) => p.path));
+    const mockPortEntry = {
+      path: MOCK_H7_PORT_PATH,
+      manufacturer: '内置虚拟下位机 (免硬件全链路联调)',
+      friendlyName: 'MOCK://STM32H7 虚拟底盘/SCARA仿真器',
+      vendorId: 'MOCK',
+      productId: 'H700',
+      serialNumber: 'GC2027-MOCK',
+    };
+    const appendExtras = (list) => {
       const extras = [];
-      for (const a of aliases) {
-        if (!existing.has(a.path) && fs.existsSync(a.path)) {
-          extras.push({
-            path: a.path,
-            manufacturer: a.label,
-            friendlyName: a.path,
-            vendorId: '',
-            productId: '',
-            serialNumber: '',
-          });
+      if (process.platform === 'linux') {
+        const aliases = [
+          { path: '/dev/gc_mcu', label: 'GC-2027 固定别名 (STM32H7)' },
+          { path: '/dev/gc_qr', label: 'GC-2027 固定别名 (二维码模块)' },
+        ];
+        const existing = new Set(list.map((p) => p.path));
+        for (const a of aliases) {
+          if (!existing.has(a.path) && fs.existsSync(a.path)) {
+            extras.push({
+              path: a.path,
+              manufacturer: a.label,
+              friendlyName: a.path,
+              vendorId: '',
+              productId: '',
+              serialNumber: '',
+            });
+          }
         }
       }
-      return [...extras, ...list];
+      return [...extras, ...list, mockPortEntry];
     };
 
     if (this.driver === 'serialport' && serialportPkg) {
       const list = await serialportPkg.SerialPort.list();
-      return appendLinuxAliases(
+      return appendExtras(
         list.map((p) => ({
           path: p.path,
           manufacturer: p.manufacturer || '',
@@ -217,10 +252,10 @@ export class SerialBridge {
         const score = (p) => (p.path.includes('ttyACM') ? 0 : p.path.includes('ttyUSB') ? 1 : 2);
         return score(a) - score(b) || a.path.localeCompare(b.path);
       });
-      return appendLinuxAliases(candidates);
+      return appendExtras(candidates);
     }
 
-    return [];
+    return appendExtras([]);
   }
 
   async openPort(portPath, config = {}, opts = {}) {
@@ -246,7 +281,33 @@ export class SerialBridge {
     this.desiredPortPath = portPath;
     this.desiredConfig = cfg;
 
-    if (this.driver === 'serialport' && serialportPkg) {
+    if (portPath === MOCK_H7_PORT_PATH) {
+      const dev = new MockH7Device({
+        ...this.mockOptions,
+        ...(opts.mockOptions || {}),
+        onEmitLine: (line) => this.handleIncomingChunk(line),
+        onDisconnect: (reason) => {
+          if (this.mockDevice === dev) {
+            this.mockDevice = null;
+            this.isOpen = false;
+            this.currentPortPath = null;
+            if (this.autoReconnectEnabled) {
+              this.scheduleReconnect(reason || 'MOCK 模拟断线，正在自动重连…');
+            } else {
+              this.broadcast({ kind: 'status', ...this.getStatus(), reason: reason || 'MOCK 已断开' });
+            }
+          }
+        },
+      });
+      this.mockDevice = dev;
+      this.isOpen = true;
+      this.reconnecting = false;
+      this.autoReconnectEnabled = true;
+      this.currentPortPath = portPath;
+      this.currentConfig = cfg;
+      dev.start();
+      dev.emitTelemetry();
+    } else if (this.driver === 'serialport' && serialportPkg) {
       await new Promise((resolve, reject) => {
         const sp = new serialportPkg.SerialPort({
           path: portPath,
@@ -371,6 +432,15 @@ export class SerialBridge {
     }
     this.writeQueue = [];
     this.isWriting = false;
+
+    if (this.mockDevice) {
+      try {
+        this.mockDevice.stop();
+      } catch {
+        // ignore
+      }
+      this.mockDevice = null;
+    }
 
     if (this.spInstance) {
       const sp = this.spInstance;
@@ -501,7 +571,9 @@ export class SerialBridge {
     while (this.writeQueue.length > 0) {
       const job = this.writeQueue.shift();
       try {
-        if (this.spInstance && this.spInstance.isOpen) {
+        if (this.mockDevice) {
+          this.mockDevice.handleTxLine(job.line);
+        } else if (this.spInstance && this.spInstance.isOpen) {
           await new Promise((res, rej) => {
             this.spInstance.write(job.buf, (err) => {
               if (err) rej(err);

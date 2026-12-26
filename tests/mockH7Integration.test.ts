@@ -1,0 +1,178 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { SerialBridge } from '../server/serialBridge.mjs';
+import { QrSerialBridge } from '../server/qrBridge.mjs';
+import { MOCK_H7_PORT_PATH } from '../server/mockH7Device.mjs';
+import { parseBlackboxData, parseIncomingProtocolLine } from '../src/core/protocolSchema';
+
+describe('SerialBridge + MOCK://STM32H7 + QrSerialBridge 全链路协议集成测试', () => {
+  const bridges: SerialBridge[] = [];
+
+  async function createFastMockBridge() {
+    const bridge = new SerialBridge();
+    // 测试里关闭后台定时器，用同步 tick 精确毫秒级驱动，避免测试抖动
+    bridge.mockOptions = { telemetryIntervalMs: 0, speedScale: 2.0 };
+    bridges.push(bridge);
+    await bridge.openPort(MOCK_H7_PORT_PATH, { baudRate: 921600 });
+    return bridge;
+  }
+
+  afterEach(async () => {
+    while (bridges.length > 0) {
+      const b = bridges.pop()!;
+      await b.closePort('测试清理');
+    }
+  });
+
+  it('listPorts 始终暴露内置 MOCK://STM32H7，打开后自动上报首帧 TELEMETRY', async () => {
+    const bridge = await createFastMockBridge();
+    const ports = await bridge.listPorts();
+    expect(ports.some((p: { path: string }) => p.path === MOCK_H7_PORT_PATH)).toBe(true);
+
+    const rx = bridge.getRxSince(0);
+    expect(rx.open).toBe(true);
+    expect(rx.port).toBe(MOCK_H7_PORT_PATH);
+    expect(rx.telemetry?.data?.odom_x).toBeCloseTo(2.25, 2);
+  });
+
+  it('完整运动链路：START -> SET_PATH -> ARRIVED -> REQ_BLACKBOX -> EMERGENCY_STOP -> RESET', async () => {
+    const bridge = await createFastMockBridge();
+    const frames: Array<{ type: string; seq: number; data: Record<string, any> }> = [];
+    bridge.onRxLine((line: string) => {
+      const parsed = parseIncomingProtocolLine(line);
+      if (parsed.ok && parsed.frame) frames.push(parsed.frame);
+    });
+
+    await bridge.sendJsonFrame('START', { parking: 1, route_idx: 0 });
+    expect(frames.some((f) => f.type === 'ACK' && f.data.status === 0)).toBe(true);
+
+    await bridge.sendJsonFrame('SET_PATH', {
+      waypoints: [
+        { x: 2.0, y: 0.15 },
+        { x: 1.2, y: 0.25, theta: Math.PI },
+      ],
+      corner_radius: 0.16,
+      max_speed: 0.88,
+      step_index: 0,
+      step_name: '测试段 1',
+    });
+
+    // 驱动虚拟底盘运动直到发出 ARRIVED
+    for (let i = 0; i < 30; i++) {
+      bridge.mockDevice.tick(0.1);
+      if (frames.some((f) => f.type === 'ARRIVED')) break;
+    }
+
+    const arrived = frames.find((f) => f.type === 'ARRIVED');
+    expect(arrived).toBeDefined();
+    expect(arrived!.data.x).toBeCloseTo(1.2, 2);
+    expect(arrived!.data.y).toBeCloseTo(0.25, 2);
+
+    // 拉取黑匣子并交由前端 schema 解析
+    await bridge.sendJsonFrame('REQ_BLACKBOX', {});
+    const bbFrame = frames.find((f) => f.type === 'BLACKBOX');
+    expect(bbFrame).toBeDefined();
+    const report = parseBlackboxData(bbFrame!.data);
+    expect(report.valid).toBe(true);
+    expect(report.segs).toHaveLength(1);
+
+    // 急停与复位
+    await bridge.sendJsonFrame('EMERGENCY_STOP', {}, true);
+    expect(bridge.getMockState().matchPhase).toBe(3);
+
+    await bridge.sendJsonFrame('RESET', {});
+    expect(bridge.getMockState().matchPhase).toBe(1);
+  });
+
+  it('W25Q64 Flash 固化事务：ROUTE_BEGIN -> ROUTE_SEG -> ROUTE_COMMIT / ROUTE_CLEAR', async () => {
+    const bridge = await createFastMockBridge();
+    const acks: Array<Record<string, any>> = [];
+    bridge.onRxLine((line: string) => {
+      const p = parseIncomingProtocolLine(line);
+      if (p.ok && p.frame?.type === 'ACK') acks.push(p.frame.data);
+    });
+
+    await bridge.sendJsonFrame('ROUTE_BEGIN', {
+      name: 'Test Flash',
+      parking: 1,
+      start_x: 2.25,
+      start_y: 0.15,
+      start_yaw: Math.PI,
+      seg_count: 1,
+    });
+    await bridge.sendJsonFrame('ROUTE_SEG', {
+      idx: 0,
+      radius: 0.16,
+      max_vel: 0.88,
+      goal_yaw: Math.PI,
+      dwell_ms: 800,
+      action: 1,
+      waypoints: [{ x: 1.2, y: 0.25, theta: Math.PI }],
+    });
+    await bridge.sendJsonFrame('ROUTE_COMMIT', {});
+    expect(bridge.getMockState().hasFlashRoute).toBe(true);
+    expect(acks.every((a) => a.status === 0)).toBe(true);
+
+    await bridge.sendJsonFrame('ROUTE_CLEAR', {});
+    expect(bridge.getMockState().hasFlashRoute).toBe(false);
+  });
+
+  it('QrSerialBridge 直通 H7：推入 2027 合法任务码后自动收到 MOCK ACK 并进入 acked 态', async () => {
+    const bridge = await createFastMockBridge();
+    const qrBridge = new QrSerialBridge();
+    qrBridge.bindH7Bridge(bridge);
+
+    const badScan = qrBridge.pushExternalCode('134+341+256+652', 'test');
+    expect(badScan?.valid2027).toBe(false);
+
+    const scan = qrBridge.pushExternalCode('156+123+516+231', 'test');
+    expect(scan?.valid2027).toBe(true);
+
+    // 等待事件循环完成 enqueueTx -> MOCK ACK -> handleH7RxLine
+    await new Promise((r) => setTimeout(r, 30));
+    expect(qrBridge.h7Delivery.state).toBe('acked');
+    expect(bridge.getMockState().lastTaskCode?.code).toBe('156+123+516+231');
+    qrBridge.clearRetryTimer();
+  });
+
+  it('故障注入与 Phase 3/4 草案帧：丢 ACK、欠压、残缺帧不崩溃、SCARA/FSM/DIAG 闭环', async () => {
+    const bridge = await createFastMockBridge();
+    const rawLines: string[] = [];
+    const frames: Array<{ type: string; data: Record<string, any> }> = [];
+    bridge.onRxLine((line: string) => {
+      rawLines.push(line);
+      const p = parseIncomingProtocolLine(line);
+      if (p.ok && p.frame) frames.push(p.frame);
+    });
+
+    // 1. 欠压 + 残缺帧注入
+    bridge.setMockFaults({ lowBattery: true, corruptNextFrame: true });
+    bridge.mockDevice.emitTelemetry(); // 被篡改为残缺 JSON
+    bridge.mockDevice.emitTelemetry(); // 下一帧正常发低电压遥测
+    expect(rawLines.some((l) => l.includes('broken_json'))).toBe(true);
+    expect(frames.some((f) => f.type === 'TELEMETRY' && f.data.vol < 21.6)).toBe(true);
+
+    // 2. 丢 ACK 注入
+    const ackCountBefore = frames.filter((f) => f.type === 'ACK').length;
+    bridge.setMockFaults({ dropAck: true });
+    await bridge.sendJsonFrame('HEARTBEAT', {});
+    expect(frames.filter((f) => f.type === 'ACK').length).toBe(ackCountBefore);
+    bridge.setMockFaults({ dropAck: false });
+
+    // 3. Phase 3/4 草案帧：SCARA_MOVE / SCARA_ACTION / FSM_CMD / REQ_DIAG
+    await bridge.sendJsonFrame('SCARA_MOVE', { x_mm: 125, y_mm: 60, z_mm: 75 });
+    await bridge.sendJsonFrame('SCARA_ACTION', { cmd: 'GRIP_CLOSE' });
+    await bridge.sendJsonFrame('FSM_CMD', { cmd: 'PAUSE' });
+    await bridge.sendJsonFrame('REQ_DIAG', {});
+
+    const scaraFrame = [...frames].reverse().find((f) => f.type === 'SCARA_STATE');
+    expect(scaraFrame?.data.x_mm).toBe(125);
+    expect(scaraFrame?.data.gripper_open).toBe(false);
+
+    const fsmFrame = [...frames].reverse().find((f) => f.type === 'FSM_STATE');
+    expect(fsmFrame?.data.state).toBe('PAUSED');
+
+    const diagFrame = [...frames].reverse().find((f) => f.type === 'HW_DIAG');
+    expect(diagFrame?.data.batt_v).toBeLessThan(21.6);
+    expect(diagFrame?.data.fault_flags).toBe(1);
+  });
+});

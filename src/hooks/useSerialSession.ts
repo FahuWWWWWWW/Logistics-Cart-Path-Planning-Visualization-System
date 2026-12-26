@@ -2,20 +2,28 @@ import { useRef, useState, useEffect, useCallback } from 'react';
 import {
   AckPayload,
   BlackboxReport,
-  BlackboxSegEntry,
   BridgeMeta,
   BridgePortInfo,
   isElectronDesktop,
   LogEntry,
+  MockFaultConfig,
   ParkingId,
   ProtocolFrame,
   RouteSegmentConfig,
   SerialConfig,
   SerialTransportMode,
-  TelemetryState,
-  WorldPoint,
 } from '../types';
+import { MOCK_H7_PORT_PATH } from '../../server/mockH7Device.mjs';
 import { H7SerialClient } from '../core/serialProtocol';
+import {
+  parseAckData,
+  parseBlackboxData,
+  parseFsmStateData,
+  parseHardwareDiagData,
+  parseScaraStateData,
+  parseTelemetryData,
+} from '../core/protocolSchema';
+import { telemetryStore } from '../core/telemetryStore';
 import { dist2d } from '../core/coords';
 import { downloadTextFile } from '../core/exporter';
 import {
@@ -43,17 +51,11 @@ interface UseSerialSessionOptions {
   onToast?: (msg: string, level?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
-const INITIAL_TELEMETRY: TelemetryState = {
-  connected: false,
-  lastUpdateMs: 0,
-  busVoltage: 0,
-  matchPhase: 0,
-  picked: 0,
-  placed: 0,
-  odomX: 0,
-  odomY: 0,
-  yawDeg: 0,
-  hasPose: false,
+const DEFAULT_MOCK_FAULTS: MockFaultConfig = {
+  dropAck: false,
+  latencyMs: 0,
+  lowBattery: false,
+  corruptNextFrame: false,
 };
 
 export function useSerialSession(options: UseSerialSessionOptions) {
@@ -110,8 +112,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
   const autoAttachedOnceRef = useRef(false);
 
   const [isConnected, setIsConnected] = useState(false);
-  const [telemetry, setTelemetry] = useState<TelemetryState>(INITIAL_TELEMETRY);
-  const [telemetryTrail, setTelemetryTrail] = useState<WorldPoint[]>([]);
+  const [mockFaults, setMockFaults] = useState<MockFaultConfig>(DEFAULT_MOCK_FAULTS);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [lastAck, setLastAck] = useState<AckPayload | null>(null);
   const [flashSyncing, setFlashSyncing] = useState(false);
@@ -357,9 +358,10 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     const unsubConn = client.onConnectionChange((conn) => {
       setIsConnected(conn);
       if (conn) {
-        setTelemetry((prev) => ({ ...prev, connected: true }));
+        telemetryStore.patchTelemetry((prev) => ({ ...prev, connected: true }));
       } else {
-        setTelemetry(INITIAL_TELEMETRY);
+        telemetryStore.resetOnDisconnect();
+        setMockFaults(DEFAULT_MOCK_FAULTS);
         stopSequentialRace('串口断开，已终止联调');
         if (recordBufRef.current.active) {
           stopRecording('串口断开');
@@ -371,32 +373,17 @@ export function useSerialSession(options: UseSerialSessionOptions) {
       const d = frame.data ?? {};
       switch (frame.type) {
         case 'TELEMETRY': {
-          const x = Number(d.odom_x ?? d.x ?? 0);
-          const y = Number(d.odom_y ?? d.y ?? 0);
-          const yaw = Number(d.yaw ?? 0);
-          const vol = Number(d.vol ?? 0);
-          const phase = Number(d.match_phase ?? 0);
-          const picked = Number(d.picked ?? 0);
-          const placed = Number(d.placed ?? 0);
+          const parsedTel = parseTelemetryData(d);
+          const x = parsedTel.odomX;
+          const y = parsedTel.odomY;
+          const yaw = parsedTel.yawDeg;
+          const vol = parsedTel.busVoltage;
+          const phase = parsedTel.matchPhase;
+          const picked = parsedTel.picked;
+          const placed = parsedTel.placed;
 
-          setTelemetry({
-            connected: true,
-            lastUpdateMs: Date.now(),
-            busVoltage: vol,
-            matchPhase: phase,
-            picked,
-            placed,
-            odomX: x,
-            odomY: y,
-            yawDeg: yaw,
-            hasPose: true,
-          });
-
-          setTelemetryTrail((prev) => {
-            const last = prev[prev.length - 1];
-            if (last && dist2d(last.x, last.y, x, y) < 0.012) return prev;
-            return [...prev.slice(-499), { x, y }];
-          });
+          telemetryStore.setTelemetry(parsedTel);
+          telemetryStore.appendTrailPoint(x, y);
 
           // 以 MCU 真实 10Hz TELEMETRY 的 picked/placed 同步基础抓放分（若有精确 PLACED 帧则自动保留环数加分）
           if (picked > 0 || placed > 0) {
@@ -469,7 +456,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
           const x = Number(d.x ?? 0);
           const y = Number(d.y ?? 0);
           const yaw = Number(d.yaw ?? (d.theta !== undefined ? (Number(d.theta) * 180) / Math.PI : 0));
-          setTelemetry((prev) => ({
+          telemetryStore.patchTelemetry((prev) => ({
             ...prev,
             connected: true,
             lastUpdateMs: Date.now(),
@@ -481,42 +468,23 @@ export function useSerialSession(options: UseSerialSessionOptions) {
           break;
         }
 
+        case 'SCARA_STATE': {
+          telemetryStore.setScaraState(parseScaraStateData(d));
+          break;
+        }
+
+        case 'FSM_STATE': {
+          telemetryStore.setFsmState(parseFsmStateData(d));
+          break;
+        }
+
+        case 'HW_DIAG': {
+          telemetryStore.setHardwareDiag(parseHardwareDiagData(d));
+          break;
+        }
+
         case 'BLACKBOX': {
-          const rawSegs = Array.isArray(d.segs) ? d.segs : [];
-          const segs: BlackboxSegEntry[] = rawSegs
-            .filter((row: any) => Array.isArray(row) && row.length >= 14)
-            .map((row: any[]) => ({
-              segIdx: Number(row[0] ?? 0),
-              pathLenMm: Number(row[1] ?? 0),
-              runMs: Number(row[2] ?? 0),
-              gateMs: Number(row[3] ?? 0),
-              alignMs: Number(row[4] ?? 0),
-              pivotMs: Number(row[5] ?? 0),
-              odomXMm: Number(row[6] ?? 0),
-              odomYMm: Number(row[7] ?? 0),
-              odomYawDeg: Number(row[8] ?? 0) / 10,
-              errXMm: Number(row[9] ?? 0),
-              errYMm: Number(row[10] ?? 0),
-              yawErrDeg: Number(row[11] ?? 0) / 10,
-              maxCteMm: Number(row[12] ?? 0),
-              battMv: Number(row[13] ?? 0),
-              hwtOk: Number(row[14] ?? 1) !== 0,
-            }));
-          const report: BlackboxReport = {
-            valid: Number(d.valid ?? 0) !== 0,
-            lap: Number(d.lap ?? 0),
-            grp: Number(d.grp ?? 0),
-            grpName: String(d.grp_name ?? ''),
-            flash: Number(d.flash ?? 0) !== 0,
-            locked: Number(d.locked ?? 0) !== 0,
-            done: Number(d.done ?? segs.length),
-            planned: Number(d.planned ?? segs.length),
-            finished: Number(d.fin ?? 0) !== 0,
-            runMs: Number(d.run_ms ?? 0),
-            wallMs: Number(d.wall_ms ?? 0),
-            segs,
-            receivedAtMs: Date.now(),
-          };
+          const report = parseBlackboxData(d);
           setBlackbox(report);
           setBlackboxLoading(false);
           if (report.valid) {
@@ -531,10 +499,9 @@ export function useSerialSession(options: UseSerialSessionOptions) {
         }
 
         case 'ACK': {
-          const status = d.status !== undefined ? Number(d.status) : d.result === 'ok' ? 0 : 1;
-          const msg = String(d.msg ?? '');
-          const ok = status === 0;
-          setLastAck({ seq: frame.seq, status, msg, ok });
+          const ack = parseAckData(frame);
+          const { msg, ok } = ack;
+          setLastAck(ack);
 
           const ctx = runnerRef.current;
           if (ctx.active && ctx.phase === 'waiting_ack' && ctx.expectedAckSeq === frame.seq) {
@@ -750,12 +717,16 @@ export function useSerialSession(options: UseSerialSessionOptions) {
 
   const connect = useCallback(async () => {
     try {
-      if (transportMode === 'ws-bridge') {
+      if (transportMode === 'local-mock') {
+        await client.connectLocalMock();
+        setMockFaults(client.getLocalMockFaults() ?? DEFAULT_MOCK_FAULTS);
+        onToast?.('已连接离线虚拟下位机（纯前端仿真，无需后端服务）', 'success');
+      } else if (transportMode === 'ws-bridge') {
         const targetPort = bridgeMeta.remoteOpen && bridgeMeta.remotePort
           ? bridgeMeta.remotePort
           : selectedBridgePort;
         await client.connectBridge(bridgeUrl, targetPort, serialConfig, { attachIfOpen: true });
-        if (mcuAutoConnectOnBoot && targetPort) {
+        if (mcuAutoConnectOnBoot && targetPort && targetPort !== MOCK_H7_PORT_PATH) {
           const origin = H7SerialClient.bridgeHttpOrigin(bridgeUrl);
           fetch(`${origin}/api/serial/prefs`, {
             method: 'POST',
@@ -771,7 +742,58 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     } catch (err: any) {
       onToast?.(`串口连接失败: ${err?.message ?? err}`, 'error');
     }
-  }, [client, transportMode, bridgeUrl, selectedBridgePort, bridgeMeta, serialConfig, onToast]);
+  }, [client, transportMode, bridgeUrl, selectedBridgePort, bridgeMeta, serialConfig, mcuAutoConnectOnBoot, onToast]);
+
+  const connectLocalMock = useCallback(async () => {
+    try {
+      setTransportModeState('local-mock');
+      await client.connectLocalMock();
+      setMockFaults(client.getLocalMockFaults() ?? DEFAULT_MOCK_FAULTS);
+      onToast?.('已启动离线虚拟下位机（零后端依赖，可随时测试路径/急停/故障注入）', 'success');
+    } catch (err: any) {
+      onToast?.(`启动离线虚拟下位机失败: ${err?.message ?? err}`, 'error');
+    }
+  }, [client, onToast]);
+
+  const isMockSession =
+    isConnected &&
+    (client.getActiveMode() === 'local-mock' ||
+      (client.getActiveMode() === 'ws-bridge' &&
+        (bridgeMeta.remotePort === MOCK_H7_PORT_PATH || selectedBridgePort === MOCK_H7_PORT_PATH)));
+
+  const updateMockFaults = useCallback(
+    async (patch: Partial<MockFaultConfig> & { disconnectNow?: boolean }) => {
+      if (client.getActiveMode() === 'local-mock') {
+        const next = client.setLocalMockFaults(patch);
+        if (next) setMockFaults(next);
+        return;
+      }
+      try {
+        const origin = H7SerialClient.bridgeHttpOrigin(bridgeUrl);
+        const res = await fetch(`${origin}/api/mock/fault`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        const json = await res.json();
+        if (json?.faults) setMockFaults(json.faults);
+      } catch (err: any) {
+        onToast?.(`注入虚拟故障失败: ${err?.message ?? err}`, 'warning');
+      }
+    },
+    [client, bridgeUrl, onToast]
+  );
+
+  const resetMockDevice = useCallback(async () => {
+    if (client.getActiveMode() === 'local-mock') {
+      client.resetLocalMock();
+      setMockFaults(DEFAULT_MOCK_FAULTS);
+      return;
+    }
+    const origin = H7SerialClient.bridgeHttpOrigin(bridgeUrl);
+    await fetch(`${origin}/api/mock/reset`, { method: 'POST' });
+    setMockFaults(DEFAULT_MOCK_FAULTS);
+  }, [client, bridgeUrl]);
 
   const disconnect = useCallback(
     async (closeRemotePort = true) => {
@@ -1049,7 +1071,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     [client, onToast]
   );
 
-  const clearTrail = useCallback(() => setTelemetryTrail([]), []);
+  const clearTrail = useCallback(() => telemetryStore.clearTrail(), []);
 
   const exportLogs = useCallback(() => {
     const content = logs.map((l) => `[${l.timestamp}] ${l.direction}: ${l.raw}`).join('\n');
@@ -1078,8 +1100,11 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     serialConfig,
     setSerialConfig,
     isConnected,
-    telemetry,
-    telemetryTrail,
+    isMockSession,
+    mockFaults,
+    updateMockFaults,
+    resetMockDevice,
+    connectLocalMock,
     logs,
     lastAck,
     raceRunner,

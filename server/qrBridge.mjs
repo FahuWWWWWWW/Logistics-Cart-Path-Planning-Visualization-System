@@ -26,8 +26,8 @@ async function loadSerialPortPkg() {
 }
 
 /**
- * 从原始纯 ASCII 字符串提取并校验 2027 四组任务码（如 134+341+256+652）
- * 规则：4 组 3 位数字，全部每位 ∈ 1..6 且每组内部 3 位互不重复
+ * 从原始纯 ASCII 字符串提取并校验 2027 四组任务码（如官方示例 156+123+516+231）
+ * 规则：第 1、3 组（物块颜色）每位 ∈ 1..6 且互不重复；第 2、4 组（放置圆环位号）须为 1、2、3 全排列
  */
 export function extractQrTaskCode(rawText) {
   const cleaned = String(rawText ?? '')
@@ -53,8 +53,10 @@ export function extractQrTaskCode(rawText) {
   const digits = parts.map((p) => p.split('').map((c) => parseInt(c, 10)));
 
   let valid2027 = true;
-  for (const arr of digits) {
-    if (arr.some((d) => d < 1 || d > 6) || new Set(arr).size !== 3) {
+  for (let idx = 0; idx < digits.length; idx++) {
+    const arr = digits[idx];
+    const maxVal = idx === 1 || idx === 3 ? 3 : 6;
+    if (arr.some((d) => d < 1 || d > maxVal) || new Set(arr).size !== 3) {
       valid2027 = false;
       break;
     }
