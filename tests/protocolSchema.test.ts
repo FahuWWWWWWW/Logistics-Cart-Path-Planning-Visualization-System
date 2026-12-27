@@ -9,6 +9,7 @@ import {
   parseTelemetryData,
   validateOutgoingFrame,
 } from '../src/core/protocolSchema';
+import { resolveMcuStartRouteIdx } from '../src/core/routeAnalytics';
 
 describe('protocolSchema 协议解析与防崩溃校验', () => {
   it('能正确解析标准 JSON 帧并兼容省略 data 的扁平格式', () => {
@@ -116,5 +117,34 @@ describe('protocolSchema 协议解析与防崩溃校验', () => {
     expect(validateOutgoingFrame('ARM_OFFSET', { found: false }).ok).toBe(true);
     expect(validateOutgoingFrame('ARM_OFFSET', { found: true, dx_mm: 'bad', dy_mm: 1 }).ok).toBe(false);
     expect(validateOutgoingFrame('HEARTBEAT', {}).ok).toBe(true);
+  });
+
+  it('resolveMcuStartRouteIdx 严格对齐固件 W25Q64 Flash G0 槽位与内置组 +1 顺移规则', () => {
+    // 当前组（如第 4 组 index=3 绕障路线）已固化到 Flash -> 必须发 route_idx=0，绝不误切到内置 G3 常规路线
+    const flashHit = resolveMcuStartRouteIdx({
+      parking: 1,
+      activeGroupIndex: 3,
+      isFlashSynced: true,
+      hasAnyFlashRoute: true,
+    });
+    expect(flashHit).toEqual({ routeIdx: 0, buttonLabel: 'START Flash·G0', isFlashSlot: true });
+
+    // Flash 存着别的组，但要启动当前未固化的内置组 index=2 -> 固件内置槽顺移为 G3 (2 + 1)
+    const shiftedBuiltin = resolveMcuStartRouteIdx({
+      parking: 1,
+      activeGroupIndex: 2,
+      isFlashSynced: false,
+      hasAnyFlashRoute: true,
+    });
+    expect(shiftedBuiltin).toEqual({ routeIdx: 3, buttonLabel: 'START P1·G3', isFlashSlot: false });
+
+    // 已清 Flash（无 Flash 占位）-> 直接命中内置下标
+    const pureBuiltin = resolveMcuStartRouteIdx({
+      parking: 2,
+      activeGroupIndex: 1,
+      isFlashSynced: false,
+      hasAnyFlashRoute: false,
+    });
+    expect(pureBuiltin).toEqual({ routeIdx: 1, buttonLabel: 'START P2·G1', isFlashSlot: false });
   });
 });

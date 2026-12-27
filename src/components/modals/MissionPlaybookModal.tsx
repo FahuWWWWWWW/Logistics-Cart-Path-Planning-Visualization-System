@@ -62,7 +62,7 @@ const VISION_POLICIES: VisionCalibPolicy[] = ['off', 'hybrid_smart', 'chassis_on
 
 const GROUP_OPTIONS: Array<0 | 1 | 2 | 3 | 4> = [0, 1, 2, 3, 4];
 
-const MissionPlaybookModal: React.FC<MissionPlaybookModalProps> = ({ isOpen, onClose }) => {
+const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen, onClose }) => {
   const {
     planner,
     scaraManifest,
@@ -77,9 +77,37 @@ const MissionPlaybookModal: React.FC<MissionPlaybookModalProps> = ({ isOpen, onC
   const { segments, missionConfig } = planner;
 
   const backfillPreview = useMemo(
-    () => computeDwellBackfillPlan(segments, scaraManifest, scaraAllowFallback),
-    [segments, scaraManifest, scaraAllowFallback]
+    () => (isOpen ? computeDwellBackfillPlan(segments, scaraManifest, scaraAllowFallback) : { updates: [], matchedSegCount: 0, deltaDwellMs: 0 }),
+    [isOpen, segments, scaraManifest, scaraAllowFallback]
   );
+
+  const rowModels = useMemo(() => {
+    if (!isOpen) return [];
+    return segments.map((seg) => {
+      const profile = resolveSegmentTaskProfile(seg);
+      const scaraMatch = resolveSegmentScaraAction(seg, scaraManifest, scaraAllowFallback);
+      const dwellTooShort = scaraMatch ? isSegmentDwellTooShort(seg.dwellMs, scaraMatch.action) : false;
+      const taskWord = encodeSegmentTaskWord(seg, scaraManifest, scaraAllowFallback);
+      const toMeta = STATION_META[seg.toStation];
+      const isWorkOp = profile.op !== 'none' && profile.op !== 'scan_qr';
+      const showSlotSelect =
+        profile.op === 'place_from_tray' || profile.op === 'place_and_recover';
+      const showTurntableTiming =
+        profile.surface === 'turntable' &&
+        (profile.op === 'pick_to_tray' || profile.op === 'place_from_tray');
+      return {
+        seg,
+        profile,
+        scaraMatch,
+        dwellTooShort,
+        taskWord,
+        toMeta,
+        isWorkOp,
+        showSlotSelect,
+        showTurntableTiming,
+      };
+    });
+  }, [isOpen, segments, scaraManifest, scaraAllowFallback]);
 
   if (!isOpen) return null;
 
@@ -172,7 +200,7 @@ const MissionPlaybookModal: React.FC<MissionPlaybookModalProps> = ({ isOpen, onC
     >
       <div
         className="lucian-modal-panel wb-card hud-corners w-full max-w-[1260px] max-h-[88vh] rounded-[6px] flex flex-col overflow-hidden"
-        style={{ backgroundColor: 'var(--bg-panel)', borderColor: 'var(--border-strong)' }}
+        style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* 顶栏标题 */}
@@ -407,18 +435,18 @@ const MissionPlaybookModal: React.FC<MissionPlaybookModalProps> = ({ isOpen, onC
               </tr>
             </thead>
             <tbody>
-              {segments.map((seg, idx) => {
-                const profile = resolveSegmentTaskProfile(seg);
-                const scaraMatch = resolveSegmentScaraAction(seg, scaraManifest, scaraAllowFallback);
-                const dwellTooShort = scaraMatch ? isSegmentDwellTooShort(seg.dwellMs, scaraMatch.action) : false;
-                const taskWord = encodeSegmentTaskWord(seg, scaraManifest, scaraAllowFallback);
-                const toMeta = STATION_META[seg.toStation];
-                const isWorkOp = profile.op !== 'none' && profile.op !== 'scan_qr';
-                const showSlotSelect =
-                  profile.op === 'place_from_tray' || profile.op === 'place_and_recover';
-                const showTurntableTiming =
-                  profile.surface === 'turntable' &&
-                  (profile.op === 'pick_to_tray' || profile.op === 'place_from_tray');
+              {rowModels.map((row, idx) => {
+                const {
+                  seg,
+                  profile,
+                  scaraMatch,
+                  dwellTooShort,
+                  taskWord,
+                  toMeta,
+                  isWorkOp,
+                  showSlotSelect,
+                  showTurntableTiming,
+                } = row;
 
                 return (
                   <tr
@@ -695,4 +723,5 @@ const MissionPlaybookModal: React.FC<MissionPlaybookModalProps> = ({ isOpen, onC
   );
 };
 
+const MissionPlaybookModal = React.memo(MissionPlaybookModalInner);
 export default MissionPlaybookModal;

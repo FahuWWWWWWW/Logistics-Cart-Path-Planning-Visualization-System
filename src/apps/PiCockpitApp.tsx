@@ -137,14 +137,28 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
           onZoomIn={() => uiScale.zoomIn(0.05)}
           onZoomOut={() => uiScale.zoomOut(0.05)}
           onResetZoom={uiScale.resetZoom}
-          onSendStart={() =>
+          onSendStart={() => {
+            // Pi 端侧发车：若已固化过 W25Q64 Flash 路线则发 route_idx=0（启动 Flash G0），否则发当前内置组下标
+            let routeIdx = routeSnapshot.activeIdx;
+            try {
+              const raw = localStorage.getItem('gc2027_sync_records_v1');
+              if (raw) {
+                const recs = JSON.parse(raw);
+                if (recs && typeof recs === 'object') {
+                  const hasFlash = Object.values(recs).some((r: any) => Boolean(r?.flashFingerprint));
+                  if (hasFlash) routeIdx = 0;
+                }
+              }
+            } catch {
+              // ignore
+            }
             serial.client
               .sendStart(
                 routeSnapshot.activeGroup.startParking === 'parking1' ? 1 : 2,
-                routeSnapshot.activeIdx
+                routeIdx
               )
-              .catch((e) => pushToast(`发送 START 失败: ${e}`, 'error'))
-          }
+              .catch((e) => pushToast(`发送 START 失败: ${e}`, 'error'));
+          }}
           onRequestBlackbox={serial.requestBlackbox}
           blackboxLoading={serial.blackboxLoading}
           qrPortOpen={qrScanner.status.open}

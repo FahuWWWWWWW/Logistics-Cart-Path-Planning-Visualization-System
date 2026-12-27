@@ -26,7 +26,7 @@ import {
   generateTelemetryMarkdownReport,
   sampleRecordingAtTime,
 } from '../core/telemetryAnalysis';
-import { computeGroupFingerprint, evaluateRouteGroup } from '../core/routeAnalytics';
+import { computeGroupFingerprint, evaluateRouteGroup, resolveMcuStartRouteIdx } from '../core/routeAnalytics';
 import { useTelemetrySnapshot, useTelemetryTrail } from '../core/telemetryStore';
 import { useAppToast } from '../contexts/AppToastContext';
 import { useComm } from '../contexts/CommContext';
@@ -395,10 +395,38 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
   const isFlashSynced = Boolean(
     activeSyncRec?.flashFingerprint && activeSyncRec.flashFingerprint === activeGroupFingerprint
   );
+  const hasAnyFlashRoute = useMemo(
+    () => Object.values(syncRecords).some((r) => Boolean(r?.flashFingerprint)),
+    [syncRecords]
+  );
   const isHeaderSynced = Boolean(
     activeSyncRec?.headerFingerprint && activeSyncRec.headerFingerprint === activeGroupFingerprint
   );
   const isActiveRouteDirty = !isFlashSynced && !isHeaderSynced;
+  const anyModalOpen =
+    showMissionPlaybook ||
+    showCreateGroupModal ||
+    showBlackboxCalibModal ||
+    preflightModalTab !== null ||
+    showCommandPalette ||
+    showTaskScore ||
+    showProtocol ||
+    pendingRiskAction !== null;
+
+  const handleCloseMissionPlaybook = useCallback(() => setShowMissionPlaybook(false), []);
+
+  const handleSendStart = useCallback(() => {
+    const parkNum: 1 | 2 = planner.startParking === 'parking1' ? 1 : 2;
+    const target = resolveMcuStartRouteIdx({
+      parking: parkNum,
+      activeGroupIndex: planner.activeGroupIndex,
+      isFlashSynced,
+      hasAnyFlashRoute,
+    });
+    serial.client
+      .sendStart(parkNum, target.routeIdx)
+      .catch((e) => pushToast(`发送 START 失败: ${e}`, 'error'));
+  }, [planner.startParking, planner.activeGroupIndex, isFlashSynced, hasAnyFlashRoute, serial.client, pushToast]);
 
   const markGroupSynced = useCallback(
     (groupEntries: { id: string; fingerprint: string }[], target: 'header' | 'flash') => {
@@ -1015,11 +1043,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
             onZoomIn={() => uiScale.zoomIn(0.05)}
             onZoomOut={() => uiScale.zoomOut(0.05)}
             onResetZoom={uiScale.resetZoom}
-            onSendStart={() =>
-              serial.client
-                .sendStart(planner.startParking === 'parking1' ? 1 : 2, planner.activeGroupIndex)
-                .catch((e) => pushToast(`发送 START 失败: ${e}`, 'error'))
-            }
+            onSendStart={handleSendStart}
             onRequestBlackbox={serial.requestBlackbox}
             blackboxLoading={serial.blackboxLoading}
             qrPortOpen={qrScanner.status.open}
@@ -1207,6 +1231,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
                   scaraManifest={scaraManifest}
                   scaraAllowFallback={scaraAllowFallback}
                   activeScaraTask={activeScaraTask}
+                  pauseAmbientAnim={anyModalOpen}
                 />
               </SectionErrorBoundary>
 
@@ -1263,11 +1288,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
                   blackbox={serial.blackbox}
                   blackboxLoading={serial.blackboxLoading}
                   onRequestBlackbox={serial.requestBlackbox}
-                  onSendStart={() =>
-                    serial.client
-                      .sendStart(planner.startParking === 'parking1' ? 1 : 2, planner.activeGroupIndex)
-                      .catch((e) => pushToast(`发送 START 失败: ${e}`, 'error'))
-                  }
+                  onSendStart={handleSendStart}
                   onOpenSerialConnect={() => {
                     setMonitorMode(false);
                     setRightTab('serial');
@@ -1369,6 +1390,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
                   serialContent={
                     <SerialTelemetryTab
                       isFlashDirty={!isFlashSynced}
+                      hasAnyFlashRoute={hasAnyFlashRoute}
                       telemetryAnalysis={telemetryAnalysis}
                       onSendSingleSegment={handleSendSingleSegment}
                       onStartSequentialRace={handleStartFullRace}
@@ -1571,7 +1593,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
 
       <MissionPlaybookModal
         isOpen={showMissionPlaybook}
-        onClose={() => setShowMissionPlaybook(false)}
+        onClose={handleCloseMissionPlaybook}
       />
 
       <BlackboxCalibrationModal

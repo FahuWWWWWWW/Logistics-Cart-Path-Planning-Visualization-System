@@ -88,6 +88,8 @@ interface FieldCanvasProps {
   scaraManifest?: ScaraActionsManifest | null;
   scaraAllowFallback?: boolean;
   activeScaraTask?: ActiveScaraTaskBanner | null;
+  /** 顶部大弹窗打开时暂停背后 25fps 光粒重绘，彻底释放 GPU 给前景表单交互 */
+  pauseAmbientAnim?: boolean;
 }
 
 function pointToSegmentDistPx(
@@ -156,6 +158,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     scaraManifest = null,
     scaraAllowFallback = true,
     activeScaraTask = null,
+    pauseAmbientAnim = false,
   } = props;
 
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -208,10 +211,10 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     };
   }, [monitorMode, compactMonitor, perfLite]);
 
-  // 轻量轨迹流动光粒相位（低占用 ~25fps，省电模式自动关闭）
+  // 轻量轨迹流动光粒相位（低占用 ~25fps，省电模式或大弹窗打开时自动暂停释放 GPU）
   useEffect(() => {
-    if (perfLite) {
-      setAnimPhase(0);
+    if (perfLite || pauseAmbientAnim) {
+      if (perfLite) setAnimPhase(0);
       return;
     }
     let rafId = 0;
@@ -225,7 +228,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     };
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
-  }, [perfLite]);
+  }, [perfLite, pauseAmbientAnim]);
 
   // 主绘制
   useEffect(() => {

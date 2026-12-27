@@ -16,12 +16,14 @@ import {
   Zap,
 } from 'lucide-react';
 import { RouteSegmentConfig } from '../../../types';
+import { resolveMcuStartRouteIdx } from '../../../core/routeAnalytics';
 import { telemetryStore } from '../../../core/telemetryStore';
 import { useComm } from '../../../contexts/CommContext';
 import { usePlannerContext } from '../../../contexts/PlannerContext';
 
 interface RouteDispatchCardProps {
   isFlashDirty: boolean;
+  hasAnyFlashRoute?: boolean;
   onSendSingleSegment: (seg: RouteSegmentConfig) => void;
   onStartSequentialRace: (startIdx?: number) => void;
   onSaveRouteToFlash: () => void;
@@ -36,6 +38,7 @@ interface RouteDispatchCardProps {
  */
 export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
   isFlashDirty,
+  hasAnyFlashRoute = false,
   onSendSingleSegment,
   onStartSequentialRace,
   onSaveRouteToFlash,
@@ -142,19 +145,34 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
         )}
 
         <div className="grid grid-cols-3 gap-1.5 pt-1">
-          <button
-            onClick={() =>
-              serial.client
-                .sendStart(planner.startParking === 'parking1' ? 1 : 2, planner.activeGroupIndex)
-                .catch(() => {})
-            }
-            disabled={!isConnected}
-            className="wb-btn text-[11px]"
-            title={`下发 START {parking:${planner.startParking === 'parking1' ? 1 : 2}, route_idx:${planner.activeGroupIndex}} · 切至「${planner.activeGroup.name}」并自动重置里程计与双 IMU`}
-          >
-            <Radio className="w-3 h-3" />
-            <span>START P{planner.startParking === 'parking1' ? 1 : 2}·组{planner.activeGroupIndex}</span>
-          </button>
+          {(() => {
+            const parkNum: 1 | 2 = planner.startParking === 'parking1' ? 1 : 2;
+            const startTarget = resolveMcuStartRouteIdx({
+              parking: parkNum,
+              activeGroupIndex: planner.activeGroupIndex,
+              isFlashSynced: !isFlashDirty,
+              hasAnyFlashRoute,
+            });
+            return (
+              <button
+                onClick={() =>
+                  serial.client
+                    .sendStart(parkNum, startTarget.routeIdx)
+                    .catch(() => {})
+                }
+                disabled={!isConnected}
+                className={`wb-btn text-[11px] ${startTarget.isFlashSlot ? 'wb-btn-cyan' : ''}`}
+                title={
+                  startTarget.isFlashSlot
+                    ? `下发 START {parking:${parkNum}, route_idx:0} · 直接启动刚固化到 W25Q64 Flash G0 的「${planner.activeGroup.name}」`
+                    : `下发 START {parking:${parkNum}, route_idx:${startTarget.routeIdx}} · 启动内置槽位 G${startTarget.routeIdx}（若刚修改了障碍/路线，请先点下方「一键固化到 MCU Flash」）`
+                }
+              >
+                <Radio className="w-3 h-3" />
+                <span>{startTarget.buttonLabel}</span>
+              </button>
+            );
+          })()}
           <button
             onClick={() => serial.client.sendReqStatus().catch(() => {})}
             disabled={!isConnected}

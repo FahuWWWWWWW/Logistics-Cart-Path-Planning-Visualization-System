@@ -10,6 +10,7 @@ import { TelemetryRecordingCard } from './serial/TelemetryRecordingCard';
 
 export interface SerialTelemetryTabProps {
   isFlashDirty?: boolean;
+  hasAnyFlashRoute?: boolean;
   telemetryAnalysis: TelemetryAnalysisReport | null;
   onSendSingleSegment: (seg: RouteSegmentConfig) => void;
   onStartSequentialRace: (startIdx?: number) => void;
@@ -28,6 +29,7 @@ export interface SerialTelemetryTabProps {
  */
 const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
   isFlashDirty = false,
+  hasAnyFlashRoute = false,
   telemetryAnalysis,
   onSendSingleSegment,
   onStartSequentialRace,
@@ -56,6 +58,7 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
       <SectionErrorBoundary name="路径下发与黑匣子" compact>
         <RouteDispatchCard
           isFlashDirty={isFlashDirty}
+          hasAnyFlashRoute={hasAnyFlashRoute}
           onSendSingleSegment={onSendSingleSegment}
           onStartSequentialRace={onStartSequentialRace}
           onSaveRouteToFlash={onSaveRouteToFlash}

@@ -146,3 +146,41 @@ export function suggestRouteGroupName(spec: CreateRouteGroupSpec): string {
   const suffixStr = suffixes.length > 0 ? ` · ${suffixes.join('/')}` : '';
   return `${pTag} ${vTag} (${structTag})${suffixStr}`;
 }
+
+export interface McuStartRouteTarget {
+  /** 下发给 STM32H7 START 帧的 route_idx（与 chassis_route_runner.c 槽位号严格 1:1 对齐） */
+  routeIdx: number;
+  /** 按钮上清晰展示的目标槽位文案（例如 START Flash·G0 / START P1·组3） */
+  buttonLabel: string;
+  /** 是否指向 W25Q64 Flash 固化槽 G0 */
+  isFlashSlot: boolean;
+}
+
+/**
+ * 解析发给 STM32H7 的 START.route_idx：
+ * - 固件 chassis_route_runner.c 中，只要 W25Q64 Flash 存在有效路线（s_flash_view_ready=true），
+ *   Flash 路线固定占 G0 (route_idx=0)，所有内置 .h 路线组下标整体顺移 +1（G1=内置[0]..）。
+ * - 因此：当前组已固化到 Flash 时必须发 route_idx=0；若 Flash 存的是别的组但要跑当前未固化内置组，发 activeGroupIndex + 1；
+ *   若 Flash 为空（已清 Flash），直接发 activeGroupIndex。
+ */
+export function resolveMcuStartRouteIdx(params: {
+  parking: 1 | 2;
+  activeGroupIndex: number;
+  isFlashSynced: boolean;
+  hasAnyFlashRoute?: boolean;
+}): McuStartRouteTarget {
+  const { parking, activeGroupIndex, isFlashSynced, hasAnyFlashRoute = false } = params;
+  if (isFlashSynced) {
+    return {
+      routeIdx: 0,
+      buttonLabel: 'START Flash·G0',
+      isFlashSlot: true,
+    };
+  }
+  const routeIdx = hasAnyFlashRoute ? activeGroupIndex + 1 : activeGroupIndex;
+  return {
+    routeIdx,
+    buttonLabel: `START P${parking}·G${routeIdx}`,
+    isFlashSlot: false,
+  };
+}
