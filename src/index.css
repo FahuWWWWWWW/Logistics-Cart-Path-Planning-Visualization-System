@@ -394,8 +394,33 @@ svg.lucide {
 }
 
 .lucian-toast-out {
-  animation: p5ToastExit 240ms cubic-bezier(0.55, -0.25, 0.85, 0.5) forwards;
+  animation: p5ToastExit 210ms cubic-bezier(0.55, -0.25, 0.85, 0.5) forwards;
   pointer-events: none !important;
+}
+
+/* 丝滑补位槽：前 80ms 让卡片先蓄力弹飞，随后 210ms 平滑折叠行高让下方卡片无跳变滑上补位 */
+.p5-toast-slot {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 210ms cubic-bezier(0.22, 1, 0.36, 1) 80ms;
+}
+.p5-toast-slot.is-leaving {
+  grid-template-rows: 0fr;
+}
+.p5-toast-slot-inner {
+  overflow: visible;
+  min-height: 0;
+  padding: 2px 10px 12px 4px;
+  transition: padding 210ms cubic-bezier(0.22, 1, 0.36, 1) 80ms;
+}
+.p5-toast-slot.is-leaving .p5-toast-slot-inner {
+  overflow: hidden;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.perf-lite .p5-toast-slot,
+.perf-lite .p5-toast-slot-inner {
+  transition: none !important;
 }
 
 .con-waypoint-spotlight {

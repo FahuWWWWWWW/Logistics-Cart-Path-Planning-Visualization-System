@@ -17,7 +17,7 @@ interface AppToastContextValue {
 const AppToastContext = createContext<AppToastContextValue | null>(null);
 
 const TOAST_HOLD_MS = 3150;
-const TOAST_EXIT_MS = 250;
+const TOAST_EXIT_MS = 310;
 
 export const AppToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -65,7 +65,7 @@ export const AppToastProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     <AppToastContext.Provider value={value}>
       {children}
       {toasts.length > 0 && (
-        <div className="fixed top-14 right-5 z-[95] space-y-3 pointer-events-none max-w-[380px]">
+        <div className="fixed top-14 right-3 z-[95] flex flex-col items-end pointer-events-none max-w-[400px]">
           {toasts.map((t) => {
             const meta =
               t.level === 'error'
@@ -76,32 +76,35 @@ export const AppToastProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                     ? { tag: 'OK', tagBg: 'var(--color-poster-red)', tagFg: 'var(--color-aged-paper)', bar: 'var(--color-gold)' }
                     : { tag: 'INFO', tagBg: 'var(--color-aged-paper)', tagFg: 'var(--color-ink)', bar: 'var(--color-poster-red)' };
             return (
-              <div
-                key={t.id}
-                role="status"
-                onClick={() => !t.leaving && dismissToast(t.id)}
-                title="点击立即弹回关闭提示"
-                className={`${t.leaving ? 'lucian-toast-out' : 'lucian-toast-in'} p5-toast-card pointer-events-auto cursor-pointer overflow-hidden pl-2.5 pr-3.5 py-2 flex items-center gap-2.5 text-xs font-black select-none`}
-              >
-                <span
-                  className="px-1.5 py-0.5 font-display text-[10px] font-black tracking-widest shrink-0 border-2"
-                  style={{
-                    backgroundColor: meta.tagBg,
-                    color: meta.tagFg,
-                    borderColor: 'var(--color-ink)',
-                  }}
-                >
-                  {meta.tag}
-                </span>
-                <span className="leading-snug" style={{ color: 'var(--color-aged-paper)' }}>
-                  {t.message}
-                </span>
-                {!t.leaving && (
+              <div key={t.id} className={`p5-toast-slot w-full ${t.leaving ? 'is-leaving' : ''}`}>
+                <div className="p5-toast-slot-inner flex justify-end">
                   <div
-                    className="p5-toast-progress absolute left-0 right-0 bottom-0 h-[3px]"
-                    style={{ backgroundColor: meta.bar }}
-                  />
-                )}
+                    role="status"
+                    onClick={() => !t.leaving && dismissToast(t.id)}
+                    title="点击立即弹回关闭提示"
+                    className={`${t.leaving ? 'lucian-toast-out' : 'lucian-toast-in'} p5-toast-card pointer-events-auto cursor-pointer overflow-hidden pl-2.5 pr-3.5 py-2 flex items-center gap-2.5 text-xs font-black select-none`}
+                  >
+                    <span
+                      className="px-1.5 py-0.5 font-display text-[10px] font-black tracking-widest shrink-0 border-2"
+                      style={{
+                        backgroundColor: meta.tagBg,
+                        color: meta.tagFg,
+                        borderColor: 'var(--color-ink)',
+                      }}
+                    >
+                      {meta.tag}
+                    </span>
+                    <span className="leading-snug" style={{ color: 'var(--color-aged-paper)' }}>
+                      {t.message}
+                    </span>
+                    {!t.leaving && (
+                      <div
+                        className="p5-toast-progress absolute left-0 right-0 bottom-0 h-[3px]"
+                        style={{ backgroundColor: meta.bar }}
+                      />
+                    )}
+                  </div>
+                </div>
               </div>
             );
           })}
