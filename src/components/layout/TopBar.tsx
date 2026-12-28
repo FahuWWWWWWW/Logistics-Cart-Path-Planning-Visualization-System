@@ -32,6 +32,7 @@ import {
 import { DesktopAppMeta, isElectronDesktop, ParkingId, SerialTransportMode, TelemetryState, WorkbenchRole } from '../../types';
 import { FW_CFG } from '../../core/constants';
 import { Theme } from '../../hooks/useTheme';
+import OtaUpdateBadge from './OtaUpdateBadge';
 
 interface TopBarProps {
   workbenchRole: WorkbenchRole;
@@ -650,6 +651,7 @@ const TopBar: React.FC<TopBarProps> = ({
               </button>
             </div>
           )}
+          <OtaUpdateBadge />
           <button
             onClick={onCycleTheme}
             className="wb-icon-btn"

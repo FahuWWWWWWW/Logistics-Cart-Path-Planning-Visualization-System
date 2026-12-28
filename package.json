@@ -1,17 +1,22 @@
 {
   "name": "logistics-cart-path-planning",
   "private": true,
-  "version": "2.3.0",
+  "version": "2.3.1",
   "type": "module",
   "main": "electron/main.mjs",
+  "gcOta": {
+    "repo": "FahuWWWWWWW/Logistics-Cart-Path-Planning-Visualization-System",
+    "minShellVersion": "2.3.1"
+  },
   "scripts": {
     "dev": "vite",
     "dev:bridge": "node server/index.mjs --bridge-only",
     "dev:full": "node server/dev.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "tsc -b && vitest run && vite build",
-    "build": "tsc -b && vite build",
+    "check": "tsc -b && vitest run && vite build && node scripts/build-ota-bundle.mjs --builtin-meta-only",
+    "build": "tsc -b && vite build && node scripts/build-ota-bundle.mjs --builtin-meta-only",
+    "build:ota": "node scripts/build-ota-bundle.mjs",
     "start": "node server/index.mjs",
     "app": "node server/index.mjs --app",
     "preview": "vite preview",

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -376,6 +376,9 @@ app.whenReady().then(async () => {
       bridgeOnly: Boolean(DEV_URL),
       silent: true,
       autoBuild: false,
+      otaDir: path.join(app.getPath('userData'), 'ota'),
+      shellVersion: app.getVersion(),
+      otaFetch: (url, init) => net.fetch(url, init),
     });
   } catch (err) {
     dialog.showErrorBox(

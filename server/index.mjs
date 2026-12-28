@@ -8,6 +8,7 @@ import { execSync, spawn } from 'node:child_process';
 import { SerialBridge } from './serialBridge.mjs';
 import { QrSerialBridge } from './qrBridge.mjs';
 import { loadPortPrefs, savePortPrefs } from './portPrefs.mjs';
+import { OtaUpdater } from './otaUpdater.mjs';
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -158,6 +159,20 @@ export async function startWorkbenchServer(options = {}) {
   if (autoBuild) {
     await ensureBuiltIfNeeded(distDir, rootDir, bridgeOnly);
   }
+
+  let pkgMeta = {};
+  try {
+    pkgMeta = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+  } catch {
+    pkgMeta = {};
+  }
+  const otaUpdater = new OtaUpdater({
+    builtinDistDir: distDir,
+    otaDir: options.otaDir,
+    shellVersion: options.shellVersion || pkgMeta.version || '0.0.0',
+    repo: options.otaRepo || pkgMeta.gcOta?.repo,
+    fetchImpl: options.otaFetch,
+  });
 
   const bridge = new SerialBridge();
   const qrBridge = new QrSerialBridge();
@@ -380,6 +395,55 @@ export async function startWorkbenchServer(options = {}) {
       return;
     }
 
+    // OTA 前端双轨热更新 API（PC 便携 .exe 与树莓派共用）
+    if (pathname === '/api/ota/status' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: true, ...otaUpdater.getStatus() }));
+      return;
+    }
+
+    if (pathname === '/api/ota/confirm' && req.method === 'POST') {
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: true, ...otaUpdater.confirmHealthy() }));
+      return;
+    }
+
+    if (pathname === '/api/ota/check' && req.method === 'POST') {
+      try {
+        const result = await otaUpdater.checkForUpdate();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, ...result }));
+      } catch (err) {
+        res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+      }
+      return;
+    }
+
+    if (pathname === '/api/ota/apply' && req.method === 'POST') {
+      try {
+        const result = await otaUpdater.applyUpdate();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, ...result }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+      }
+      return;
+    }
+
+    if (pathname === '/api/ota/rollback' && req.method === 'POST') {
+      try {
+        const result = otaUpdater.rollbackToBuiltin();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, ...result }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+      }
+      return;
+    }
+
     // 兜底：任何未匹配的 /api/* 一律返回 JSON 404，杜绝落入 SPA HTML 引发解析异常
     if (pathname.startsWith('/api/')) {
       res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -393,16 +457,18 @@ export async function startWorkbenchServer(options = {}) {
       return;
     }
 
-    // 静态资源服务 + SPA fallback
+    // 静态资源服务 + SPA fallback（动态读取当前激活的 OTA 或出厂内置 dist 目录）
+    const activeDistDir = otaUpdater.getActiveDistDir();
     const safeRel = path.normalize(pathname === '/' ? '/index.html' : pathname).replace(/^(\.\.[/\\])+/, '');
-    let targetFile = path.join(distDir, safeRel);
+    let targetFile = path.join(activeDistDir, safeRel);
     if (!fs.existsSync(targetFile) || fs.statSync(targetFile).isDirectory()) {
-      targetFile = path.join(distDir, 'index.html');
+      targetFile = path.join(activeDistDir, 'index.html');
     }
 
     const ext = path.extname(targetFile).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-    const noCache = ext === '.html' || ext === '.webmanifest' || path.basename(targetFile) === 'sw.js';
+    const baseName = path.basename(targetFile);
+    const noCache = ext === '.html' || ext === '.webmanifest' || baseName === 'sw.js' || baseName === 'ota-meta.json';
 
     fs.readFile(targetFile, (err, content) => {
       if (err) {
@@ -490,7 +556,7 @@ export async function startWorkbenchServer(options = {}) {
     });
   };
 
-  return { port: boundPort, localUrl, lanUrls, driver, server, bridge, qrBridge, close };
+  return { port: boundPort, localUrl, lanUrls, driver, server, bridge, qrBridge, otaUpdater, close };
 }
 
 async function main() {

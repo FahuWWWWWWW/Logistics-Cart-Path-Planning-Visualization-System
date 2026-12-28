@@ -5,6 +5,7 @@ node_modules/
 dist/
 build/
 release/
+ota-out/
 tsconfig.tsbuildinfo
 
 # Environment
