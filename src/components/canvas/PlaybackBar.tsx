@@ -1,5 +1,13 @@
 import React, { useState } from 'react';
-import { Activity, ChevronDown, ChevronUp, GitCompareArrows, Pause, Play, RotateCcw } from 'lucide-react';
+import {
+  ConChevronDownIcon,
+  ConChevronUpIcon,
+  ConCompareIcon,
+  ConDiagIcon,
+  ConPauseIcon,
+  ConPlayIcon,
+  ConResetIcon,
+} from '../icons/ConstructivismIcons';
 import { BuiltSegmentTrajectory, RouteSegmentConfig, SegmentCollisionReport } from '../../types';
 import { DualCarSyncDelta } from '../../core/telemetryAnalysis';
 import { PlaybackPose, PlaybackScope, PlaybackSpeed } from '../../hooks/usePlayback';
@@ -85,7 +93,7 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
           className="wb-btn wb-btn-primary con-angle-neg3 !px-3.5 !py-1.5 text-[11.5px] shrink-0"
           title="播放 / 暂停物理仿真 (Space)"
         >
-          {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+          {isPlaying ? <ConPauseIcon className="w-3.5 h-3.5" /> : <ConPlayIcon className="w-3.5 h-3.5" />}
           <span>{isPlaying ? '暂停' : '物理仿真'}</span>
         </button>
 
@@ -94,7 +102,7 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
           className="wb-btn !p-1.5 shrink-0"
           title="复位时间轴至起点"
         >
-          <RotateCcw className="w-3.5 h-3.5" />
+          <ConResetIcon className="w-3.5 h-3.5" />
         </button>
 
         {/* 时间轴拖动条 */}
@@ -154,7 +162,7 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
               className={`wb-btn !px-2 !py-1 text-[10px] shrink-0 ${dualReplayEnabled ? 'wb-btn-cyan' : ''}`}
               title="开启仿真蓝车 vs 实车录包绿车同时间轴同步播放对比"
             >
-              <GitCompareArrows className="w-3 h-3" />
+              <ConCompareIcon className="w-3.5 h-3.5" />
               <span>双车同轴</span>
             </button>
             {dualReplayEnabled && onChangeDualReplayOffset && (
@@ -220,9 +228,9 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
           className={`wb-btn !px-2 !py-1 text-[10px] shrink-0 ${showChart ? 'wb-btn-active' : ''}`}
           title="展开/折叠速度与角速度物理波形剖析条"
         >
-          <Activity className="w-3 h-3" />
+          <ConDiagIcon className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">波形</span>
-          {showChart ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
+          {showChart ? <ConChevronDownIcon className="w-3 h-3" /> : <ConChevronUpIcon className="w-3 h-3" />}
         </button>
       </div>
 

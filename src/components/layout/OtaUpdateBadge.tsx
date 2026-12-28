@@ -3,12 +3,12 @@ import {
   AlertTriangle,
   ArrowUpCircle,
   CheckCircle2,
-  CloudDownload,
   ExternalLink,
   Loader2,
   RefreshCw,
   RotateCcw,
 } from 'lucide-react';
+import { ConOtaIcon } from '../icons/ConstructivismIcons';
 import { useAppToast } from '../../contexts/AppToastContext';
 
 interface OtaManifest {
@@ -277,7 +277,7 @@ const OtaUpdateBadge: React.FC = () => {
         ) : hasUpdate ? (
           <ArrowUpCircle className="w-3.5 h-3.5" />
         ) : (
-          <CloudDownload className="w-3.5 h-3.5" />
+          <ConOtaIcon className="w-4 h-4" />
         )}
         {hasUpdate && <span>{requiresShellUpgrade ? '壳升级' : '有更新'}</span>}
       </button>

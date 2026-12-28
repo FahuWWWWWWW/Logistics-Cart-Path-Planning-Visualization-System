@@ -1,5 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ChevronLeft, ChevronRight, Map, Radio, Route } from 'lucide-react';
+import {
+  ConChevronLeftIcon,
+  ConChevronRightIcon,
+  ConMapIcon,
+  ConRadioIcon,
+  ConRouteIcon,
+} from '../icons/ConstructivismIcons';
 
 export type WorkbenchTab = 'segments' | 'serial' | 'field';
 
@@ -84,19 +90,19 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
     {
       id: 'segments',
       label: '分段路线',
-      icon: Route,
+      icon: ConRouteIcon,
       dot: unsafeSegmentCount > 0 ? 'var(--danger)' : undefined,
     },
     {
       id: 'serial',
       label: '实车联调',
-      icon: Radio,
+      icon: ConRadioIcon,
       dot: isSerialConnected ? 'var(--success)' : undefined,
     },
     {
       id: 'field',
       label: '场地导出',
-      icon: Map,
+      icon: ConMapIcon,
     },
   ];
 
@@ -112,7 +118,7 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
           style={{ color: 'var(--accent)' }}
           title="展开右侧属性检查器"
         >
-          <ChevronLeft className="w-4 h-4" />
+          <ConChevronLeftIcon className="w-4 h-4" />
         </button>
         <div className="w-5 h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
         {tabs.map((t) => {
@@ -181,7 +187,7 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
                 key={t.id}
                 onClick={() => onTabChange(t.id)}
                 className={`relative flex-1 h-full inline-flex items-center justify-center gap-1.5 text-[11px] font-display font-black uppercase tracking-wide border-2 transition-all duration-100 ease-linear cursor-pointer ${
-                  isActive ? 'con-angle-neg3' : 'hover:bg-[var(--color-gold)] hover:text-[#1a1a1a]'
+                  isActive ? 'con-angle-neg3 con-on-red' : 'hover:bg-[var(--color-gold)] hover:text-[#1a1a1a]'
                 }`}
                 style={{
                   backgroundColor: isActive ? 'var(--color-poster-red)' : 'var(--bg-surface)',
@@ -211,7 +217,7 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
           className="wb-icon-btn shrink-0"
           title="收起属性检查器，最大化画布视野"
         >
-          <ChevronRight className="w-4 h-4" />
+          <ConChevronRightIcon className="w-4 h-4" />
         </button>
       </div>
 

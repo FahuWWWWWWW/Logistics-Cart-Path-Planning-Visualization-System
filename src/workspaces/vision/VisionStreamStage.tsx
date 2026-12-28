@@ -365,7 +365,7 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
               ))}
             </select>
           )}
-          <div className="relative flex-1 min-h-0 rounded-2xl bg-black overflow-hidden flex items-center justify-center border" style={{ borderColor: 'var(--border-strong)' }}>
+          <div className="relative flex-1 min-h-0 bg-[#1a1a1a] overflow-hidden flex items-center justify-center border-[3px]" style={{ borderColor: 'var(--border-strong)' }}>
             {localError ? (
               <div className="text-xs px-4 text-center" style={{ color: 'var(--danger)' }}>
                 {localError}

@@ -3,16 +3,18 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronRight,
-  ClipboardList,
   Lock,
   Plus,
   RotateCcw,
-  RotateCw,
-  ShieldAlert,
-  Trash2,
-  Upload,
   Zap,
 } from 'lucide-react';
+import {
+  ConPivotIcon,
+  ConPlaybookIcon,
+  ConShieldWarnIcon,
+  ConTrashIcon,
+  ConUploadIcon,
+} from '../icons/ConstructivismIcons';
 import ScaraArmIcon from '../icons/ScaraArmIcon';
 import {
   BuiltSegmentTrajectory,
@@ -161,7 +163,7 @@ const SegmentList: React.FC<SegmentListProps> = ({
               className="wb-btn wb-btn-cyan text-[10px] !py-0.5 !px-2"
               title="打开独立 8 行赛程工作点剧本总表（支持 3 档一键切换与决赛任意变题）"
             >
-              <ClipboardList className="w-2.5 h-2.5" />
+              <ConPlaybookIcon className="w-3 h-3" />
               <span>赛程剧本</span>
             </button>
           )}
@@ -171,7 +173,7 @@ const SegmentList: React.FC<SegmentListProps> = ({
             className="wb-btn text-[10px] !py-0.5 !px-2"
             title="导入 scara_actions_manifest.json"
           >
-            <Upload className="w-2.5 h-2.5" />
+            <ConUploadIcon className="w-3 h-3" />
             <span>{scaraManifest ? '重导' : '导入 SCARA'}</span>
           </button>
         </div>
@@ -239,7 +241,7 @@ const SegmentList: React.FC<SegmentListProps> = ({
                     style={{ backgroundColor: 'var(--color-gold)', borderColor: 'var(--border-strong)', color: '#1a1a1a' }}
                     title={`旋转允许点原地 S 曲线转身 (${traj?.pivot?.effectiveTimeS.toFixed(2)}s)`}
                   >
-                    <RotateCw className="w-2.5 h-2.5" />
+                    <ConPivotIcon className="w-3 h-3" />
                     原地转
                   </span>
                 )}
@@ -358,8 +360,8 @@ const SegmentList: React.FC<SegmentListProps> = ({
 
             <div className="shrink-0 flex items-center gap-1 font-mono-num">
               {isUnsafe ? (
-                <span className="wb-badge wb-badge-danger text-[10px]">
-                  <ShieldAlert className="w-3 h-3" />
+                <span className="wb-badge wb-badge-danger text-[10px] con-on-red">
+                  <ConShieldWarnIcon className="w-3 h-3" />
                   {col.minClearanceMm.toFixed(0)}mm
                 </span>
               ) : (
@@ -379,11 +381,10 @@ const SegmentList: React.FC<SegmentListProps> = ({
                     e.stopPropagation();
                     onRemoveSegment(idx);
                   }}
-                  className="p-1 rounded-md opacity-45 group-hover:opacity-100 hover:bg-[var(--danger-soft)] transition-opacity"
-                  style={{ color: 'var(--danger)' }}
+                  className="p-1 opacity-55 group-hover:opacity-100 hover:bg-[var(--color-gold)] transition-opacity"
                   title="删除本段（可 Ctrl+Z 撤销）"
                 >
-                  <Trash2 className="w-3 h-3" />
+                  <ConTrashIcon className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>

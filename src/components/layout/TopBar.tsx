@@ -1,34 +1,36 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  Activity,
-  ClipboardList,
-  Cpu,
   Download,
-  FileCode2,
-  FolderOpen,
-  GitCompareArrows,
-  Laptop,
   Maximize2,
   Minus,
-  Monitor,
-  Moon,
-  MoreHorizontal,
-  OctagonAlert,
   QrCode,
-  Save,
-  Search,
-  ShieldAlert,
-  ShieldCheck,
   Square,
-  Sun,
   Terminal,
   Video,
   Wifi,
   Usb,
   BookOpen,
-  AppWindow,
   X,
 } from 'lucide-react';
+import {
+  ConChipIcon,
+  ConCompareIcon,
+  ConDiagIcon,
+  ConEstopIcon,
+  ConExportCodeIcon,
+  ConFolderIcon,
+  ConInstallIcon,
+  ConMoreIcon,
+  ConPcIcon,
+  ConPlaybookIcon,
+  ConSaveIcon,
+  ConSearchIcon,
+  ConShieldOkIcon,
+  ConShieldWarnIcon,
+  ConThemeAutoIcon,
+  ConThemeMoonIcon,
+  ConThemeSunIcon,
+} from '../icons/ConstructivismIcons';
 import { DesktopAppMeta, isElectronDesktop, ParkingId, SerialTransportMode, TelemetryState, WorkbenchRole } from '../../types';
 import { FW_CFG } from '../../core/constants';
 import { Theme } from '../../hooks/useTheme';
@@ -202,14 +204,15 @@ const TopBar: React.FC<TopBarProps> = ({
   }, [moreOpen]);
 
   const isLowBatt = isSerialConnected && telemetry.busVoltage > 1 && telemetry.busVoltage < FW_CFG.LOW_BATTERY_V;
-  const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
+  const ThemeIcon = theme === 'dark' ? ConThemeMoonIcon : theme === 'light' ? ConThemeSunIcon : ConThemeAutoIcon;
 
   const showCenterSearch = collapseLevel === 0;
   const showSubtitle = collapseLevel === 0;
   const showRoleText = collapseLevel < 3;
   const showRoleFullText = collapseLevel === 0;
   const showParkingAngle = collapseLevel === 0;
-  const showBrandText = collapseLevel < 3;
+  const showBrandText = collapseLevel < 4;
+  const showFullBrandText = collapseLevel < 2;
   const foldSecondaryTools = collapseLevel >= 2;
   const showMetricPill = collapseLevel < 4;
   const showExportLabel = collapseLevel < 4;
@@ -252,8 +255,10 @@ const TopBar: React.FC<TopBarProps> = ({
           {showBrandText && (
             <div className="leading-tight whitespace-nowrap">
               <div className="flex items-center gap-1.5">
-                <span className="con-agitprop-tag text-[13px]">GC-2027 // CHASSIS</span>
-                <span className="ef-tag">{isDesktop ? 'DESKTOP' : 'HUD'}</span>
+                <span className="con-agitprop-tag text-[13px]">
+                  {showFullBrandText ? 'GC-2027 // CHASSIS' : 'GC-2027'}
+                </span>
+                {showFullBrandText && <span className="ef-tag">{isDesktop ? 'DESKTOP' : 'HUD'}</span>}
               </div>
               {showSubtitle && (
                 <div className="text-[9.5px] font-mono-num uppercase mt-0.5 pl-1" style={{ color: 'var(--text-muted)' }}>
@@ -273,7 +278,7 @@ const TopBar: React.FC<TopBarProps> = ({
             className={`wb-seg-btn !py-0.5 !px-2 ${workbenchRole === 'pc' ? 'active' : ''}`}
             title="PC 调试端：全功能路线编辑 + DAPLink 无线串口 921600 固化 Flash + 黑匣子定量表"
           >
-            <Laptop className="w-3 h-3" />
+            <ConPcIcon className="w-3.5 h-3.5" />
             {showRoleText && <span>{showRoleFullText ? 'PC 调试' : 'PC'}</span>}
           </button>
           <button
@@ -281,7 +286,7 @@ const TopBar: React.FC<TopBarProps> = ({
             className={`wb-seg-btn !py-0.5 !px-2 ${workbenchRole === 'pi' ? 'active' : ''}`}
             title="Raspberry Pi 端侧：精简高对比大屏竞赛 HUD，默认 WS 桥接与低功耗渲染"
           >
-            <Cpu className="w-3 h-3" />
+            <ConChipIcon className="w-3.5 h-3.5" />
             {showRoleText && <span>{showRoleFullText ? 'Pi 端侧' : 'Pi'}</span>}
           </button>
         </div>
@@ -317,7 +322,7 @@ const TopBar: React.FC<TopBarProps> = ({
                 {totalLengthM.toFixed(2)}<span className="text-[10px] font-normal ml-0.5" style={{ color: 'var(--text-muted)' }}>m</span>
               </span>
               <span className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--cyan)' }}>
-                <Activity className="w-3 h-3" />
+                <ConDiagIcon className="w-3.5 h-3.5" />
                 {totalTravelTimeS.toFixed(1)}s
               </span>
               <span
@@ -332,9 +337,9 @@ const TopBar: React.FC<TopBarProps> = ({
                 }}
               >
                 {unsafeSegmentCount > 0 ? (
-                  <ShieldAlert className="w-3 h-3" />
+                  <ConShieldWarnIcon className="w-3.5 h-3.5" />
                 ) : (
-                  <ShieldCheck className="w-3 h-3" />
+                  <ConShieldOkIcon className="w-3.5 h-3.5" />
                 )}
                 {unsafeSegmentCount > 0
                   ? `碰擦 ${unsafeSegmentCount}段`
@@ -358,7 +363,7 @@ const TopBar: React.FC<TopBarProps> = ({
           }}
           title="打开快速命令面板 (Ctrl+K)"
         >
-          <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-poster-red)' }} />
+          <ConSearchIcon className="w-3.5 h-3.5 shrink-0" />
           <span className="truncate">命令 / 切段 / 档位</span>
           <kbd
             className="font-mono-num text-[9.5px] px-1.5 py-px border-2 ml-1 shrink-0"
@@ -395,7 +400,7 @@ const TopBar: React.FC<TopBarProps> = ({
             className="wb-btn wb-btn-cyan text-[11px] !px-2.5 mr-0.5"
             title="将此工作台安装为独立桌面 PWA 应用"
           >
-            <AppWindow className="w-3.5 h-3.5" />
+            <ConInstallIcon className="w-3.5 h-3.5" />
             <span className="hidden md:inline">安装应用</span>
           </button>
         )}
@@ -406,14 +411,14 @@ const TopBar: React.FC<TopBarProps> = ({
           className="wb-icon-btn"
           title="导入 route_config.json"
         >
-          <FolderOpen className="w-3.5 h-3.5" />
+          <ConFolderIcon className="w-4 h-4" />
         </button>
         <button
           onClick={onExportJson}
           className="wb-icon-btn"
           title="保存 route_config.json"
         >
-          <Save className="w-3.5 h-3.5" />
+          <ConSaveIcon className="w-4 h-4" />
         </button>
         <button
           onClick={onExportHeader}
@@ -424,7 +429,7 @@ const TopBar: React.FC<TopBarProps> = ({
               : '一键导出固件 chassis_preset_route.h'
           }
         >
-          <FileCode2 className="w-3.5 h-3.5" />
+          <ConExportCodeIcon className="w-3.5 h-3.5" />
           {showExportLabel ? <span>导出 .H</span> : <Download className="w-3 h-3" />}
           {isRouteDirty && (
             <span
@@ -437,7 +442,7 @@ const TopBar: React.FC<TopBarProps> = ({
 
         <div className="wb-divider-v mx-1" />
 
-        {/* 自适应扁平功能图标组（无外框，悬停柔光） */}
+        {/* 自适应功能图标组 */}
         <div className="inline-flex items-center gap-0.5">
           {!showCenterSearch && (
             <button
@@ -445,7 +450,7 @@ const TopBar: React.FC<TopBarProps> = ({
               className="wb-icon-btn"
               title="打开快速命令面板 (Ctrl+K)"
             >
-              <Search className="w-3.5 h-3.5" />
+              <ConSearchIcon className="w-4 h-4" />
             </button>
           )}
           <button
@@ -454,11 +459,11 @@ const TopBar: React.FC<TopBarProps> = ({
             style={{ color: isRouteDirty ? 'var(--warning)' : undefined }}
             title="多路线组横向对比 · Ghost 叠画 · 赛前 3 秒一键体检"
           >
-            <GitCompareArrows className="w-3.5 h-3.5" />
+            <ConCompareIcon className="w-4 h-4" />
             {isRouteDirty && (
               <span
-                className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
-                style={{ backgroundColor: 'var(--warning)' }}
+                className="absolute top-1 right-1 w-1.5 h-1.5"
+                style={{ backgroundColor: 'var(--color-gold)', border: '1px solid #1a1a1a' }}
               />
             )}
           </button>
@@ -466,10 +471,9 @@ const TopBar: React.FC<TopBarProps> = ({
             <button
               onClick={onOpenPlaybook}
               className="wb-icon-btn"
-              style={{ color: 'var(--cyan)' }}
               title="赛程工作点剧本总表（初赛预设 / 决赛任意变题 / task_word / SCARA 联动）"
             >
-              <ClipboardList className="w-3.5 h-3.5" />
+              <ConPlaybookIcon className="w-4 h-4" />
             </button>
           )}
 
@@ -525,7 +529,7 @@ const TopBar: React.FC<TopBarProps> = ({
                 className={`wb-icon-btn relative ${moreOpen || hasSecondaryActive ? 'active' : ''}`}
                 title="更多工具（任务码 / 视觉画面 / 协议速查 / 串口日志 / 全屏监控）"
               >
-                <MoreHorizontal className="w-3.5 h-3.5" />
+                <ConMoreIcon className="w-4 h-4" />
                 {hasSecondaryActive && (
                   <span
                     className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
@@ -664,7 +668,7 @@ const TopBar: React.FC<TopBarProps> = ({
           className="wb-btn wb-btn-danger con-angle-pos3 text-[11px] !h-7 !px-2.5 font-mono-num tracking-wider"
           title="最高优先级发送 EMERGENCY_STOP 并终止联调"
         >
-          <OctagonAlert className="w-3.5 h-3.5" />
+          <ConEstopIcon className="w-4 h-4" />
           <span>E-STOP</span>
         </button>
 

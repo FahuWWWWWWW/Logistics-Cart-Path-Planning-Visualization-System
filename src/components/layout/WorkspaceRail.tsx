@@ -1,5 +1,10 @@
 import React from 'react';
-import { Activity, Camera, MonitorSmartphone, Route } from 'lucide-react';
+import {
+  ConCameraIcon,
+  ConDiagIcon,
+  ConPiScreenIcon,
+  ConRouteIcon,
+} from '../icons/ConstructivismIcons';
 
 export type PcWorkspaceId = 'planner' | 'vision_scara' | 'fsm_diag';
 
@@ -38,7 +43,7 @@ const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
       id: 'planner',
       label: '底盘路径与实车联调',
       short: '路径',
-      icon: Route,
+      icon: ConRouteIcon,
       dotColor:
         unsafeSegmentCount > 0
           ? 'var(--danger)'
@@ -53,7 +58,7 @@ const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
       id: 'vision_scara',
       label: '视觉与 SCARA 联调台',
       short: 'SCARA',
-      icon: Camera,
+      icon: ConCameraIcon,
       dotColor: visionOnline ? 'var(--success)' : undefined,
       title: '02 · 并联 SCARA 机械臂示教、视觉偏置 (ARM_OFFSET) 与串流调参（Phase 3 插槽）',
     },
@@ -61,7 +66,7 @@ const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
       id: 'fsm_diag',
       label: '整车状态与硬件诊断',
       short: '诊断',
-      icon: Activity,
+      icon: ConDiagIcon,
       dotColor: isSerialConnected ? 'var(--cyan)' : undefined,
       title: '03 · 整车赛场状态机联锁监控 (FSM_STATE) 与硬件传感器诊断 (HW_DIAG)（Phase 4 插槽）',
     },
@@ -86,7 +91,7 @@ const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
             onClick={() => onSelectWorkspace(item.id)}
             title={item.title}
             className={`relative w-11 py-2 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all duration-100 ease-linear ${
-              active ? 'con-angle-neg3' : 'hover:bg-[var(--color-gold)] hover:text-[#1a1a1a]'
+              active ? 'con-angle-neg3 con-on-red' : 'hover:bg-[var(--color-gold)] hover:text-[#1a1a1a]'
             }`}
             style={{
               backgroundColor: active ? 'var(--color-poster-red)' : 'var(--bg-elevated)',
@@ -123,7 +128,7 @@ const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
             boxShadow: '2px 2px 0 var(--border-strong)',
           }}
         >
-          <MonitorSmartphone className="w-4 h-4 shrink-0" />
+          <ConPiScreenIcon className="w-4 h-4 shrink-0" />
           <span className="text-[9.5px] font-display font-black leading-none">PI屏</span>
         </button>
       </div>

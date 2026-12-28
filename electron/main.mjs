@@ -320,7 +320,7 @@ async function createMainWindow() {
     minHeight: 700,
     frame: false,
     show: false,
-    backgroundColor: '#0b0e14',
+    backgroundColor: '#f2e8d5',
     title: 'GC-2027 自主物流底盘地面站',
     icon: fs.existsSync(ICON_PATH) ? ICON_PATH : undefined,
     webPreferences: {

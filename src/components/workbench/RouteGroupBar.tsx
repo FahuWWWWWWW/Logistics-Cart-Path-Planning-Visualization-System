@@ -1,5 +1,15 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { AlertTriangle, Check, Copy, GitCompareArrows, Layers, Pencil, Plus, RefreshCw, Trash2, Undo2, X } from 'lucide-react';
+import { AlertTriangle, Check, X } from 'lucide-react';
+import {
+  ConCompareIcon,
+  ConCopyIcon,
+  ConEditIcon,
+  ConLayersIcon,
+  ConPlusIcon,
+  ConReplanIcon,
+  ConResetIcon,
+  ConTrashIcon,
+} from '../icons/ConstructivismIcons';
 import { RouteGroup } from '../../types';
 import { hasLegacyOuterCornerCache } from '../../core/routeGroupBuilder';
 
@@ -60,7 +70,7 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
     >
       {/* 第一行：路线组选择器 + 撤销按钮 */}
       <div className="flex items-center gap-1.5">
-        <Layers className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-text)' }} />
+        <ConLayersIcon className="w-4 h-4 shrink-0" />
         {renaming ? (
           <div className="flex-1 flex items-center gap-1 min-w-0">
             <input
@@ -127,7 +137,7 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
           className="wb-btn text-[11px] !py-1 !px-2 shrink-0"
           title={canUndo ? `撤销上一步编辑 (Ctrl+Z，可撤销 ${undoCount} 步)` : '暂无可撤销操作 (Ctrl+Z)'}
         >
-          <Undo2 className="w-3 h-3" />
+          <ConResetIcon className="w-3 h-3" />
           <span className="font-mono-num">{canUndo ? undoCount : '撤销'}</span>
         </button>
       </div>
@@ -141,7 +151,7 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
             className="wb-btn wb-btn-active text-[10px] !py-0.5 !px-2"
             title="打开自定义新建路线组配置向导"
           >
-            <Plus className="w-3 h-3" />
+            <ConPlusIcon className="w-3 h-3" />
             <span>新建组</span>
           </button>
           <button
@@ -150,12 +160,12 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
             className={`wb-btn text-[10px] !py-0.5 !px-1.5 relative ${hasGhost ? 'wb-btn-active' : ''}`}
             title="多路线组横向对比、画布 Ghost 叠画与赛前 3 秒一键体检"
           >
-            <GitCompareArrows className="w-2.5 h-2.5" />
+            <ConCompareIcon className="w-3 h-3" />
             <span>对比/体检</span>
             {isDirty && (
               <span
-                className="w-1.5 h-1.5 rounded-full inline-block"
-                style={{ backgroundColor: 'var(--warning)' }}
+                className="w-1.5 h-1.5 inline-block border border-[#1a1a1a]"
+                style={{ backgroundColor: 'var(--color-gold)' }}
                 title="当前路线修改后尚未固化到 Flash 或导出 .h"
               />
             )}
@@ -169,7 +179,7 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
             className="wb-btn !p-1"
             title="一键同步所有路线组至最新国赛基准（A/C 0.290/2.110 外角 + R=0.20m + P2 0.150/180° + F 2.130，保留自定义障碍与绕障）"
           >
-            <RefreshCw className="w-3 h-3" />
+            <ConReplanIcon className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
@@ -177,7 +187,7 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
             className="wb-btn !p-1"
             title="复制当前路线组为新方案"
           >
-            <Copy className="w-3 h-3" />
+            <ConCopyIcon className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
@@ -188,17 +198,16 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
             className="wb-btn !p-1"
             title="重命名当前路线组"
           >
-            <Pencil className="w-3 h-3" />
+            <ConEditIcon className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             disabled={groups.length <= 1}
             onClick={() => onDeleteGroup(activeGroup.id)}
             className="wb-btn !p-1"
-            style={{ color: groups.length > 1 ? 'var(--danger)' : undefined }}
             title={groups.length > 1 ? '删除当前路线组' : '至少保留 1 个路线组'}
           >
-            <Trash2 className="w-3 h-3" />
+            <ConTrashIcon className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>

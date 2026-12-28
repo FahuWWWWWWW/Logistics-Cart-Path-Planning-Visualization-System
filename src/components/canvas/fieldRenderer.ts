@@ -558,7 +558,7 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
         tl.py + zh / 2,
         pal.tableText,
         pal.labelOutline,
-        "600 11px 'Inter', sans-serif"
+        "700 12px 'Smiley Sans', 'Archivo Black', sans-serif"
       );
     } else if (z.kind === 'nogo') {
       ctx.fillStyle = pal.nogoFill;
@@ -629,7 +629,7 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
         labelY,
         pal.nogoStroke,
         pal.labelOutline,
-        "600 10px 'Inter', sans-serif",
+        "700 11px 'Smiley Sans', 'Archivo Black', sans-serif",
         labelAlign
       );
     }
@@ -1124,7 +1124,7 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
         wp.py - carPx / 2 - 10,
         pal.collisionStroke,
         pal.labelOutline,
-        "700 10px 'Inter', sans-serif"
+        "700 11px 'Smiley Sans', 'Archivo Black', sans-serif"
       );
     }
     ctx.globalAlpha = 1;

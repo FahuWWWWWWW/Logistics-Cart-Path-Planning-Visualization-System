@@ -43,16 +43,19 @@ describe('otaUpdater: 双轨前端热更新与防变砖自愈引擎', () => {
     expect(compareSemver('3.0.0-alpha', '2.9.9')).toBe(1);
   });
 
-  it('打包解压严格校验 SHA-256 并拦截路径穿越', () => {
+  it('打包解压严格校验 SHA-256、支持排除内置字体目录并拦截路径穿越', () => {
     const srcDist = makeTempDir('gc-ota-src-');
     const outDir = makeTempDir('gc-ota-out-');
     writeFakeDist(srcDist, 'v2.3.2-hot');
+    fs.mkdirSync(path.join(srcDist, 'fonts'), { recursive: true });
+    fs.writeFileSync(path.join(srcDist, 'fonts', 'SmileySans.woff2'), Buffer.alloc(4096, 7));
 
     const { manifest, bundleBuffer } = packDistToOtaBundle(srcDist, {
       buildId: 'abc1234',
       appVersion: '2.3.2',
       minShellVersion: '2.3.1',
       commitTitle: '测试热更新',
+      excludePrefixes: ['fonts/'],
     });
 
     expect(manifest.fileCount).toBe(2);

@@ -1,21 +1,21 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { Zap } from 'lucide-react';
 import {
-  Ban,
-  Box,
-  Cpu,
-  Crosshair,
-  Shuffle,
-  Eraser,
-  Gauge,
-  Grid2x2,
-  Layers,
-  MousePointer2,
-  Move,
-  RefreshCw,
-  Shield,
-  Zap,
-  Trash2,
-} from 'lucide-react';
+  ConBanEdgeIcon,
+  ConChipIcon,
+  ConEraserIcon,
+  ConGridAstarIcon,
+  ConLayersIcon,
+  ConObstacleIcon,
+  ConPointerIcon,
+  ConRandomObsIcon,
+  ConReplanIcon,
+  ConShieldOkIcon,
+  ConSpeedGaugeIcon,
+  ConStartPoseIcon,
+  ConTargetIcon,
+  ConTrashIcon,
+} from '../icons/ConstructivismIcons';
 import { CanvasLayerVisibility, CanvasToolMode, PlannerEngine } from '../../types';
 import { SPEED_PRESETS } from '../../core/constants';
 
@@ -63,18 +63,18 @@ export const LeftToolDock: React.FC<
     keyHint: string;
     disabled?: boolean;
   }[] = [
-    { id: 'select', icon: MousePointer2, label: '拖拽拐点 / 双击插点 / 右键删点', keyHint: '1' },
-    { id: 'topoToggle', icon: Ban, label: '点击走廊一键切换封锁', keyHint: '2' },
-    { id: 'obstacle', icon: Box, label: '放置 φ50mm 圆柱障碍', keyHint: '3' },
-    { id: 'erase', icon: Eraser, label: '擦除动态障碍', keyHint: '4' },
+    { id: 'select', icon: ConPointerIcon, label: '拖拽拐点 / 双击插点 / 右键删点', keyHint: '1' },
+    { id: 'topoToggle', icon: ConBanEdgeIcon, label: '点击走廊一键切换封锁', keyHint: '2' },
+    { id: 'obstacle', icon: ConObstacleIcon, label: '放置 φ50mm 圆柱障碍', keyHint: '3' },
+    { id: 'erase', icon: ConEraserIcon, label: '擦除动态障碍', keyHint: '4' },
     {
       id: 'target',
-      icon: Crosshair,
+      icon: ConTargetIcon,
       label: isSerialConnected ? '单点直达 SET_TARGET' : '单点直达（需先连接串口）',
       keyHint: '5',
       disabled: !isSerialConnected,
     },
-    { id: 'startPose', icon: Move, label: '拖摆发车实际车体相对地图位姿 (dX/dY/dYaw)', keyHint: '6' },
+    { id: 'startPose', icon: ConStartPoseIcon, label: '拖摆发车实际车体相对地图位姿 (dX/dY/dYaw)', keyHint: '6' },
   ];
 
   return (
@@ -88,8 +88,8 @@ export const LeftToolDock: React.FC<
             disabled={t.disabled}
             onClick={() => onToolModeChange(t.id)}
             title={`${t.label} (${t.keyHint})`}
-            className={`relative w-8 h-8 rounded-[4px] flex items-center justify-center transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
-              active ? '' : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            className={`relative w-8 h-8 flex items-center justify-center transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+              active ? 'con-on-red' : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             }`}
             style={{
               backgroundColor: active ? 'var(--accent)' : 'transparent',
@@ -119,7 +119,7 @@ export const LeftToolDock: React.FC<
         className="w-8 h-8 rounded-[4px] flex flex-col items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
         style={{ color: 'var(--cyan)' }}
       >
-        {plannerEngine === 'topology' ? <Cpu className="w-3.5 h-3.5" /> : <Grid2x2 className="w-3.5 h-3.5" />}
+        {plannerEngine === 'topology' ? <ConChipIcon className="w-3.5 h-3.5" /> : <ConGridAstarIcon className="w-3.5 h-3.5" />}
         <span className="text-[8px] font-mono-num font-bold leading-none mt-0.5">
           {plannerEngine === 'topology' ? 'FW' : 'A*'}
         </span>
@@ -132,7 +132,7 @@ export const LeftToolDock: React.FC<
         className="w-8 h-8 rounded-[4px] flex items-center justify-center transition-colors cursor-pointer hover:bg-[var(--bg-hover)]"
         style={{ color: 'var(--text-secondary)' }}
       >
-        <RefreshCw className="w-4 h-4" />
+        <ConReplanIcon className="w-4 h-4" />
       </button>
     </div>
   );
@@ -195,7 +195,7 @@ export const TopHudPill: React.FC<
     >
       {/* 左侧：速度档位三连（构成主义硬块零圆角） */}
       <div className="inline-flex items-center gap-1.5 font-mono-num min-w-0">
-        <Gauge className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-poster-red)' }} />
+        <ConSpeedGaugeIcon className="w-4 h-4 shrink-0" />
         <div className="inline-flex items-center gap-1">
           {SPEED_PRESETS.map((preset) => {
             const isAct = currentGlobalVmax !== null && Math.abs(currentGlobalVmax - preset.vMax) < 0.005;
@@ -294,7 +294,7 @@ export const TopHudPill: React.FC<
           }}
           title="显示净空 ≥ 218mm 的安全旋转区块"
         >
-          <Shield className="w-3.5 h-3.5 shrink-0" />
+          <ConShieldOkIcon className="w-3.5 h-3.5 shrink-0" />
           <span className="stage-hide-sm">安全旋转区</span>
         </button>
 
@@ -302,14 +302,14 @@ export const TopHudPill: React.FC<
         <div className="relative">
           <button
             onClick={() => setLayersOpen((v) => !v)}
-            className="px-2 py-1 rounded-full text-[10.5px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap hover:bg-[var(--bg-hover)]"
+            className="px-2 py-1 text-[10.5px] font-black inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap hover:bg-[var(--bg-hover)]"
             style={{
               backgroundColor: layersOpen ? 'var(--accent-soft)' : 'transparent',
               color: layersOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
             }}
             title="画布可视化图层开关"
           >
-            <Layers className="w-3.5 h-3.5 shrink-0" />
+            <ConLayersIcon className="w-3.5 h-3.5 shrink-0" />
             <span className="stage-hide-xs">图层</span>
           </button>
 
@@ -412,18 +412,18 @@ export const TopHudPill: React.FC<
           style={{ color: 'var(--text-secondary)' }}
           title="随机在合法走廊生成 2 个障碍"
         >
-          <Shuffle className="w-3.5 h-3.5 shrink-0" />
+          <ConRandomObsIcon className="w-3.5 h-3.5 shrink-0" />
           <span className="stage-hide-sm">随机2障</span>
         </button>
 
         {obstacleCount > 0 && (
           <button
             onClick={onClearObstacles}
-            className="px-2 py-1 rounded-full text-[10.5px] inline-flex items-center gap-1 font-mono-num transition-colors cursor-pointer"
-            style={{ backgroundColor: 'var(--danger-soft)', color: 'var(--danger)' }}
+            className="px-2 py-1 text-[10.5px] inline-flex items-center gap-1 font-mono-num transition-colors cursor-pointer con-on-red"
+            style={{ backgroundColor: 'var(--danger-soft)', color: 'var(--color-aged-paper)' }}
             title="清除全部动态障碍"
           >
-            <Trash2 className="w-3 h-3" />
+            <ConTrashIcon className="w-3.5 h-3.5" />
             <span>{obstacleCount}</span>
           </button>
         )}

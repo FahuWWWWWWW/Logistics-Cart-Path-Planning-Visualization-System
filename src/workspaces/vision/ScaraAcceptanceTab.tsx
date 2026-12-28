@@ -209,7 +209,7 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
             </g>
           ))}
 
-          {/* 五连杆姿态简影（可达时绘制） */}
+          {/* 五连杆姿态简影（构成主义红黑金硬边机械示意） */}
           {ik.elbowL && ik.elbowR && (
             <g>
               <line
@@ -217,52 +217,53 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
                 y1={toSvgY(ik.baseL.y)}
                 x2={toSvgX(ik.elbowL.x)}
                 y2={toSvgY(ik.elbowL.y)}
-                stroke={ik.safe ? '#38bdf8' : '#ef4444'}
-                strokeWidth={2.5}
-                strokeLinecap="round"
+                stroke={ik.safe ? '#1a1a1a' : '#cc0000'}
+                strokeWidth={3}
+                strokeLinecap="square"
               />
               <line
                 x1={toSvgX(ik.baseR.x)}
                 y1={toSvgY(ik.baseR.y)}
                 x2={toSvgX(ik.elbowR.x)}
                 y2={toSvgY(ik.elbowR.y)}
-                stroke={ik.safe ? '#f59e0b' : '#ef4444'}
-                strokeWidth={2.5}
-                strokeLinecap="round"
+                stroke={ik.safe ? '#d4a843' : '#cc0000'}
+                strokeWidth={3}
+                strokeLinecap="square"
               />
               <line
                 x1={toSvgX(ik.elbowL.x)}
                 y1={toSvgY(ik.elbowL.y)}
                 x2={toSvgX(ik.ee.x)}
                 y2={toSvgY(ik.ee.y)}
-                stroke={ik.safe ? '#e2e8f0' : '#fca5a5'}
-                strokeWidth={1.8}
+                stroke={ik.safe ? '#1a1a1a' : '#cc0000'}
+                strokeWidth={2.2}
               />
               <line
                 x1={toSvgX(ik.elbowR.x)}
                 y1={toSvgY(ik.elbowR.y)}
                 x2={toSvgX(ik.ee.x)}
                 y2={toSvgY(ik.ee.y)}
-                stroke={ik.safe ? '#e2e8f0' : '#fca5a5'}
-                strokeWidth={1.8}
+                stroke={ik.safe ? '#8b4513' : '#cc0000'}
+                strokeWidth={2.2}
               />
-              <circle cx={toSvgX(ik.elbowL.x)} cy={toSvgY(ik.elbowL.y)} r={3.5} fill="#38bdf8" />
-              <circle cx={toSvgX(ik.elbowR.x)} cy={toSvgY(ik.elbowR.y)} r={3.5} fill="#f59e0b" />
+              <rect x={toSvgX(ik.elbowL.x) - 3.5} y={toSvgY(ik.elbowL.y) - 3.5} width={7} height={7} fill="#cc0000" stroke="#1a1a1a" strokeWidth={1.5} />
+              <rect x={toSvgX(ik.elbowR.x) - 3.5} y={toSvgY(ik.elbowR.y) - 3.5} width={7} height={7} fill="#d4a843" stroke="#1a1a1a" strokeWidth={1.5} />
             </g>
           )}
 
           {/* 双电机基座 M1(L) / M2(R) */}
-          <circle cx={toSvgX(ik.baseL.x)} cy={toSvgY(ik.baseL.y)} r={6} fill="#1e293b" stroke="#38bdf8" strokeWidth={1.5} />
-          <circle cx={toSvgX(ik.baseR.x)} cy={toSvgY(ik.baseR.y)} r={6} fill="#1e293b" stroke="#f59e0b" strokeWidth={1.5} />
+          <rect x={toSvgX(ik.baseL.x) - 6} y={toSvgY(ik.baseL.y) - 6} width={12} height={12} fill="#1a1a1a" stroke="#cc0000" strokeWidth={2} />
+          <rect x={toSvgX(ik.baseR.x) - 6} y={toSvgY(ik.baseR.y) - 6} width={12} height={12} fill="#1a1a1a" stroke="#d4a843" strokeWidth={2} />
 
           {/* 末端目标落点十字 */}
-          <circle
-            cx={toSvgX(targetX)}
-            cy={toSvgY(targetY)}
-            r={4.5}
-            fill={ik.safe ? '#22c55e' : '#ef4444'}
-            stroke="#ffffff"
-            strokeWidth={1.2}
+          <rect
+            x={toSvgX(targetX) - 5}
+            y={toSvgY(targetY) - 5}
+            width={10}
+            height={10}
+            fill={ik.safe ? '#d4a843' : '#cc0000'}
+            stroke="#1a1a1a"
+            strokeWidth={2}
           />
         </svg>
 

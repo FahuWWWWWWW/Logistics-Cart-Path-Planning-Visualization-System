@@ -2,6 +2,31 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ==================== 离线本地重工业字体（零断网退化） ==================== */
+@font-face {
+  font-family: 'Smiley Sans';
+  src: url('/fonts/SmileySans-Oblique.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Archivo Black';
+  src: url('/fonts/ArchivoBlack-Regular.woff2') format('woff2');
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/JetBrainsMono-ExtraBold.woff2') format('woff2');
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* ==================== 构成主义 Constructivism（默认 · 旧纸版画） ====================
  * 纪律：三色（红 #cc0000 / 黑 #1a1a1a / 旧纸 #f2e8d5）+ 小面积金 #d4a843 & 赭 #8b4513
  * 零圆角 · 粗黑边 · 硬偏移阴影 · 禁止渐变 · 禁止毛玻璃 · 三档角度(-6°/0°/+3°)
@@ -77,9 +102,10 @@
   --shadow-lg: 8px 8px 0 #1a1a1a;
 
   --ease-con: linear;
-  --font-display: 'Inter', 'Arial Black', 'Helvetica Neue', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
-  --font-sans: 'Inter', 'Arial Black', 'Helvetica Neue', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --con-accent-ink: #cc0000;
+  --font-display: 'Archivo Black', 'Smiley Sans', 'Arial Black', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  --font-sans: 'Smiley Sans', 'Archivo Black', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  --font-mono: 'JetBrains Mono', 'Smiley Sans', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 /* ==================== 构成主义反印深色版（墨黑纸 + 旧纸字 + 宣传红） ==================== */
@@ -127,6 +153,20 @@
   --shadow-sm: 3px 3px 0 #cc0000;
   --shadow-md: 4px 4px 0 #cc0000;
   --shadow-lg: 8px 8px 0 #cc0000;
+  --con-accent-ink: #cc0000;
+}
+
+/* 红底按钮/激活块内：双色版画图标的点缀块自动切为工业金 #d4a843，彻底避免红撞红 */
+.wb-btn-primary,
+.wb-btn-active,
+.wb-btn-danger,
+.wb-seg-btn.active,
+.wb-icon-btn.active,
+.con-on-red {
+  --con-accent-ink: #d4a843;
+}
+.wb-btn-cyan {
+  --con-accent-ink: #cc0000;
 }
 
 /* 树莓派省电模式 & 系统减少动态偏好：禁动效但完整保留三色硬边版画结构 */

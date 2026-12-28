@@ -60,12 +60,18 @@ export function packDistToOtaBundle(distDir, meta = {}) {
     throw new Error(`dist 目录缺少 index.html: ${distDir}`);
   }
 
+  const excludePrefixes = Array.isArray(meta.excludePrefixes)
+    ? meta.excludePrefixes.map((p) => String(p).replace(/\\/g, '/').replace(/^\/+/, ''))
+    : [];
   const files = [];
   const walk = (dir, relBase = '') => {
     const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       const fullPath = path.join(dir, entry.name);
       const relPath = relBase ? `${relBase}/${entry.name}` : entry.name;
+      if (excludePrefixes.some((prefix) => prefix && (relPath === prefix || relPath.startsWith(prefix)))) {
+        continue;
+      }
       if (entry.isDirectory()) {
         walk(fullPath, relPath);
       } else if (entry.isFile()) {

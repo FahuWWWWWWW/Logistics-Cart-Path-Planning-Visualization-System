@@ -53,7 +53,7 @@ if (writeBuiltinMetaOnly) {
   process.exit(0);
 }
 
-// 2. 打包为单文件 gzip JSON 热更包与 manifest.json
+// 2. 打包为单文件 gzip JSON 热更包与 manifest.json（跳过已内置进桌面壳的 fonts/ 离线字体，保持 ~480KB 极速热更）
 const { manifest, bundleBuffer, bundleFile } = packDistToOtaBundle(DIST_DIR, {
   buildId,
   appVersion,
@@ -61,6 +61,7 @@ const { manifest, bundleBuffer, bundleFile } = packDistToOtaBundle(DIST_DIR, {
   repo,
   commitTitle,
   publishedAt,
+  excludePrefixes: ['fonts/'],
 });
 
 fs.rmSync(outDir, { recursive: true, force: true });

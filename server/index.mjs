@@ -457,12 +457,17 @@ export async function startWorkbenchServer(options = {}) {
       return;
     }
 
-    // 静态资源服务 + SPA fallback（动态读取当前激活的 OTA 或出厂内置 dist 目录）
+    // 静态资源服务 + SPA fallback（动态读取当前激活的 OTA 目录；字体/静态附件缺失时无缝回退至出厂内置 distDir）
     const activeDistDir = otaUpdater.getActiveDistDir();
     const safeRel = path.normalize(pathname === '/' ? '/index.html' : pathname).replace(/^(\.\.[/\\])+/, '');
     let targetFile = path.join(activeDistDir, safeRel);
     if (!fs.existsSync(targetFile) || fs.statSync(targetFile).isDirectory()) {
-      targetFile = path.join(activeDistDir, 'index.html');
+      const builtinFallback = path.join(distDir, safeRel);
+      if (pathname !== '/' && activeDistDir !== distDir && fs.existsSync(builtinFallback) && !fs.statSync(builtinFallback).isDirectory()) {
+        targetFile = builtinFallback;
+      } else {
+        targetFile = path.join(activeDistDir, 'index.html');
+      }
     }
 
     const ext = path.extname(targetFile).toLowerCase();
