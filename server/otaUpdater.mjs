@@ -34,24 +34,29 @@ export function compareSemver(a, b) {
   return 0;
 }
 
-/** 构造多源容灾 URL 列表（jsDelivr 国内免梯子优先 → GitHub Raw → GitHub Release 兜底） */
+/**
+ * 构造多源容灾 URL 列表：
+ * - 拉取清单（bustCache=true，如 manifest.json）：优先 GitHub Raw → GitHub Release → jsDelivr CDN，
+ *   彻底避免 jsDelivr 对 @branch 分支映射长达 12 小时的粘滞缓存导致检不到新版本；
+ * - 下载不可变哈希包（bustCache=false，如 bundle-<sha>.json.gz）：优先 jsDelivr CDN 国内加速，
+ *   若 CDN 尚未回源（404）自动无缝降级 GitHub Raw → GitHub Release。
+ */
 export function buildOtaMirrorUrls(repo, relPath, { bustCache = false } = {}) {
   const cleanRel = String(relPath || '').replace(/^\/+/, '');
   const q = bustCache ? `?t=${Date.now()}` : '';
-  return [
-    {
-      name: 'jsDelivr CDN',
-      url: `https://cdn.jsdelivr.net/gh/${repo}@${DEFAULT_OTA_BRANCH}/${cleanRel}${q}`,
-    },
-    {
-      name: 'GitHub Raw',
-      url: `https://raw.githubusercontent.com/${repo}/${DEFAULT_OTA_BRANCH}/${cleanRel}${q}`,
-    },
-    {
-      name: 'GitHub Release',
-      url: `https://github.com/${repo}/releases/download/${DEFAULT_OTA_RELEASE_TAG}/${cleanRel}`,
-    },
-  ];
+  const jsdelivr = {
+    name: 'jsDelivr CDN',
+    url: `https://cdn.jsdelivr.net/gh/${repo}@${DEFAULT_OTA_BRANCH}/${cleanRel}${q}`,
+  };
+  const githubRaw = {
+    name: 'GitHub Raw',
+    url: `https://raw.githubusercontent.com/${repo}/${DEFAULT_OTA_BRANCH}/${cleanRel}${q}`,
+  };
+  const githubRelease = {
+    name: 'GitHub Release',
+    url: `https://github.com/${repo}/releases/download/${DEFAULT_OTA_RELEASE_TAG}/${cleanRel}${q}`,
+  };
+  return bustCache ? [githubRaw, githubRelease, jsdelivr] : [jsdelivr, githubRaw, githubRelease];
 }
 
 /** 将指定 dist 目录打包为单个 gzip JSON 热更包与 manifest（纯 Node 内置模块，零第三方依赖） */

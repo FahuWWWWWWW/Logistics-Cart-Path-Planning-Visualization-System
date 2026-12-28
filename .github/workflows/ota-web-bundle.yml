@@ -67,3 +67,9 @@ jobs:
               --notes "Rolling web OTA bundle (commit ${SHORT_SHA})" \
               --prerelease
           fi
+
+      - name: Purge jsDelivr CDN cache for ota-dist manifest
+        continue-on-error: true
+        run: |
+          curl -fsSL "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@ota-dist/manifest.json" || true
+          curl -fsSL "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@ota-dist/" || true

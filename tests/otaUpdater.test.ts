@@ -98,10 +98,10 @@ describe('otaUpdater: 双轨前端热更新与防变砖自愈引擎', () => {
       commitTitle: 'feat: v3.0 FlightHub UI',
     });
 
-    // 模拟 jsDelivr 503 故障 → 自动降级到 GitHub Raw 成功
-    let calls = 0;
+    // 模拟 jsDelivr 503 故障 → manifest 直连 GitHub Raw 零缓存首中，bundle 经 jsDelivr 降级至 GitHub Raw
+    const calledUrls: string[] = [];
     const mockFetch = async (url: string) => {
-      calls += 1;
+      calledUrls.push(url);
       if (url.includes('cdn.jsdelivr.net')) {
         return { ok: false, status: 503 } as Response;
       }
@@ -133,7 +133,10 @@ describe('otaUpdater: 双轨前端热更新与防变砖自愈引擎', () => {
     expect(applied.source).toBe('ota');
     expect(applied.activeBuildId).toBe('222bbbb');
     expect(applied.mirrorName).toBe('GitHub Raw');
-    expect(calls).toBeGreaterThanOrEqual(4); // manifest(失败+成功) + bundle(失败+成功)
+    expect(calledUrls[0]).toContain('raw.githubusercontent.com');
+    expect(calledUrls[0]).toContain('manifest.json');
+    expect(calledUrls.some((u) => u.includes('cdn.jsdelivr.net') && u.includes(manifest.bundleFile))).toBe(true);
+    expect(calledUrls.length).toBe(3); // manifest(Raw直连) + bundle(jsDelivr失败+Raw成功)
     expect(fs.readFileSync(path.join(updater.getActiveDistDir(), 'index.html'), 'utf8')).toContain('ota-3.0.0-ui');
 
     // 模拟热更新后页面白屏崩溃：未调用 confirmHealthy() 就重启两次 → 第二次重启自动回退内置出厂版
