@@ -16,8 +16,10 @@ import {
   Zap,
 } from 'lucide-react';
 import { RouteSegmentConfig } from '../../../types';
+import { buildMissionPresetPatches } from '../../../core/missionPlaybook';
 import { resolveMcuStartRouteIdx } from '../../../core/routeAnalytics';
 import { telemetryStore } from '../../../core/telemetryStore';
+import { useAppToast } from '../../../contexts/AppToastContext';
 import { useComm } from '../../../contexts/CommContext';
 import { usePlannerContext } from '../../../contexts/PlannerContext';
 
@@ -48,7 +50,26 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
   onSelectSegment,
 }) => {
   const { serial, resetLiveSession } = useComm();
-  const { planner } = usePlannerContext();
+  const { planner, scaraManifest, scaraAllowFallback } = usePlannerContext();
+  const { pushToast } = useAppToast();
+  const isChassisBenchMode = planner.missionConfig.mode === 'chassis_only';
+
+  const handleToggleChassisBenchMode = () => {
+    const nextMode = isChassisBenchMode ? 'national_auto' : 'chassis_only';
+    const patches = buildMissionPresetPatches(
+      planner.segments,
+      nextMode,
+      scaraManifest,
+      scaraAllowFallback
+    );
+    planner.applyMissionBatchPatches(patches, nextMode);
+    pushToast(
+      nextMode === 'chassis_only'
+        ? '已切至「纯底盘桌测」：关闭视觉等待与扫码门禁（6站共省 7.2s），点下方一键固化到 Flash 即刻生效'
+        : '已切回「国赛全自动」：恢复混合智能视觉校准与扫码门禁',
+      'success'
+    );
+  };
 
   const [targetX, setTargetX] = useState(1.2);
   const [targetY, setTargetY] = useState(1.2);
@@ -222,6 +243,34 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
             <span>重置本轮联调现场（保留已编辑路线）</span>
           </button>
         )}
+
+        {/* 纯底盘桌测快捷档：无树莓派视觉时一键关视觉校准与扫码门禁，省 6站×1.2s = 7.2s 空等 */}
+        <div
+          className="px-2.5 py-1.5 rounded-[4px] border flex items-center justify-between gap-2 text-[10.5px]"
+          style={{
+            backgroundColor: isChassisBenchMode ? 'var(--cyan-soft)' : 'var(--bg-surface)',
+            borderColor: isChassisBenchMode ? 'var(--cyan-border)' : 'var(--border-subtle)',
+          }}
+        >
+          <div className="min-w-0">
+            <div className="font-semibold truncate" style={{ color: isChassisBenchMode ? 'var(--cyan)' : 'var(--text-primary)' }}>
+              {isChassisBenchMode ? '纯底盘桌测 · 视觉OFF (省7.2s)' : '工作点门禁 · 视觉校准开启'}
+            </div>
+            <div className="text-[9.5px] truncate" style={{ color: 'var(--text-muted)' }}>
+              {isChassisBenchMode
+                ? 'vision=OFF · qr_strict=false，固化后不空等 ARM_OFFSET'
+                : '无树莓派视觉时每站会等 1.2s 超时，可一键切纯底盘桌测'}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleToggleChassisBenchMode}
+            className={`wb-chip-btn shrink-0 ${isChassisBenchMode ? 'active' : ''}`}
+            title="一键切换当前路线组所有工作点为纯底盘桌测模式（vision=OFF, qr_strict=false，支持 Ctrl+Z 撤销）"
+          >
+            {isChassisBenchMode ? '恢复视觉' : '纯底盘桌测'}
+          </button>
+        </div>
 
         {/* 赛场 5 秒免编译换图：写入 STM32 W25Q64 Flash */}
         <div className="pt-2 mt-1 border-t space-y-1.5" style={{ borderColor: 'var(--border-subtle)' }}>

@@ -6,6 +6,11 @@ import { buildSegmentTrajectory } from '../src/core/trajectory';
 import { checkSegmentCollision, evaluatePoseClearance } from '../src/core/collision';
 import { generatePresetRouteHeader } from '../src/core/exporter';
 import { buildStationCalibrationPreview } from '../src/core/blackboxCalibration';
+import {
+  createBuiltinRouteGroups,
+  hasLegacyOuterCornerCache,
+  migrateGroupToLatestBaseline,
+} from '../src/core/routeGroupBuilder';
 import { parseTaskCode } from '../src/utils/taskCode';
 import { BlackboxReport, RouteSegmentConfig } from '../src/types';
 
@@ -154,5 +159,32 @@ describe('核心算法回归护栏（任务码 / 拓扑与A* / 物理轨迹 / SA
     }).find((p) => p.stationId === 'qrcode')!;
     expect(clamped.proposed.dxMm).toBe(-50);
     expect(clamped.clamped).toBe(true);
+  });
+
+  it('旧版 localStorage A/C 外角缓存检测与一键迁移至 A(0.290,2.110)/C(2.110,2.110) + R=0.20m', () => {
+    const fresh = createBuiltinRouteGroups()[0];
+    expect(hasLegacyOuterCornerCache(fresh)).toBe(false);
+
+    // 模拟旧版 schemaVersion=5 缓存：S4 (粗加工->暂存) 经过旧 A(0.320, 2.080) 且圆角仍为 0.16m
+    const legacyGroup = {
+      ...fresh,
+      segments: fresh.segments.map((s, idx) =>
+        idx === 3
+          ? {
+              ...s,
+              cornerRadiusM: 0.16,
+              waypoints: s.waypoints.map((w) =>
+                Math.hypot(w.x - 0.29, w.y - 2.11) < 0.02 ? { x: 0.32, y: 2.08 } : w
+              ),
+            }
+          : s
+      ),
+    };
+    expect(hasLegacyOuterCornerCache(legacyGroup)).toBe(true);
+
+    const migrated = migrateGroupToLatestBaseline(legacyGroup);
+    expect(hasLegacyOuterCornerCache(migrated)).toBe(false);
+    expect(migrated.segments[3].cornerRadiusM).toBeCloseTo(0.2, 3);
+    expect(migrated.segments[3].waypoints.some((w) => Math.hypot(w.x - 0.29, w.y - 2.11) < 0.005)).toBe(true);
   });
 });

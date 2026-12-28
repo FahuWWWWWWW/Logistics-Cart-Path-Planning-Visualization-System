@@ -43,8 +43,9 @@ export interface EvaluatedTelemetryPoint {
   refY: number;
   refYawDeg: number;
   segIdx: number;
-  cteMm: number;       // 到规划轨迹的最近空间偏移 (mm)
-  yawErrDeg: number;   // 有符号航向误差 (°)
+  cteMm: number;             // 到规划轨迹的最近空间偏移 (mm)
+  yawErrDeg: number;         // 有符号航向误差 (°)
+  isPivotTransition?: boolean; // 原地 180° 甩头过渡帧（同坐标旋转，不计入巡航航向误报）
 }
 
 /** 逐段实测 vs 仿真误差统计 */
@@ -53,6 +54,7 @@ export interface SegmentTelemetrySummary {
   segName: string;
   frameCount: number;
   actualDurationS: number;
+  movingDurationS: number;   // 剔除站点停留与完赛静置后的实测纯动耗时 (s)
   simTravelTimeS: number;
   maxCteMm: number;
   rmsCteMm: number;
@@ -64,11 +66,13 @@ export interface SegmentTelemetrySummary {
 export interface TelemetryAnalysisReport {
   frameCount: number;
   durationS: number;
+  movingDurationS: number;   // 全圈实测纯动耗时 (s，含原地转身，剔除站点停留与静置)
   simTotalTravelTimeS: number;
   maxCteMm: number;
   rmsCteMm: number;
   maxAbsYawErrDeg: number;
   rmsYawErrDeg: number;
+  pivotSkippedYawFrames: number;
   minVoltageV: number;
   worstPoint: EvaluatedTelemetryPoint | null;
   points: EvaluatedTelemetryPoint[];
@@ -152,12 +156,15 @@ export function analyzeTelemetryRecording(
     return null;
   };
 
-  // 3. 逐帧计算空间最近点 CTE 与航向偏差
+  // 3. 逐帧计算空间最近点 CTE 与航向偏差（过滤原地 Pivot 甩头伪影 + 分离纯动耗时）
   const points: EvaluatedTelemetryPoint[] = [];
   let sumCte2 = 0;
   let maxCteMm = 0;
   let sumYaw2 = 0;
+  let yawCount = 0;
   let maxAbsYawErrDeg = 0;
+  let pivotSkippedYawFrames = 0;
+  let totalMovingDurationS = 0;
   let minVoltageV = Infinity;
   let worstPoint: EvaluatedTelemetryPoint | null = null;
 
@@ -169,11 +176,15 @@ export function analyzeTelemetryRecording(
     count: 0,
     tMin: Infinity,
     tMax: -Infinity,
+    movingDurationS: 0,
     sumCte2: 0,
     maxCteMm: 0,
     sumYaw2: 0,
+    yawCount: 0,
     maxAbsYawErrDeg: 0,
   }));
+
+  let prevFr: TelemetryRecordFrame | null = null;
 
   for (const fr of recording.frames) {
     if (fr.vol > 0.5 && fr.vol < minVoltageV) {
@@ -200,6 +211,27 @@ export function analyzeTelemetryRecording(
     const yawErrDeg = wrapDeg(fr.yawDeg - bestRef.yawDeg);
     const absYawErr = Math.abs(yawErrDeg);
 
+    // 若该段存在原地 180° Pivot 旋转允许点，且车体位于 Pivot 中心 100mm 半径内，
+    // 空间最近点仅保存旋转前/后单一静态参考角，旋转过渡期间不计入巡航航向误差（避免 ~179° 假警报）
+    const pivot = trajectories[bestRef.segIdx]?.pivot ?? null;
+    const isPivotTransition =
+      pivot !== null && Math.hypot(fr.x - pivot.x, fr.y - pivot.y) <= 0.10;
+
+    // 帧间位移/角速度判定纯运动时间窗（线速 >= 30mm/s 或角速 >= 5°/s 计入纯动，自动剔除停留与完赛静置）
+    let frameMovingDtS = 0;
+    if (prevFr !== null) {
+      const dtS = (fr.tMs - prevFr.tMs) / 1000;
+      if (dtS > 0 && dtS <= 0.5) {
+        const speedMps = Math.hypot(fr.x - prevFr.x, fr.y - prevFr.y) / dtS;
+        const yawRateDps = Math.abs(wrapDeg(fr.yawDeg - prevFr.yawDeg)) / dtS;
+        if (speedMps >= 0.03 || yawRateDps >= 5.0) {
+          frameMovingDtS = dtS;
+          totalMovingDurationS += dtS;
+        }
+      }
+    }
+    prevFr = fr;
+
     const pt: EvaluatedTelemetryPoint = {
       tMs: fr.tMs,
       x: fr.x,
@@ -211,17 +243,23 @@ export function analyzeTelemetryRecording(
       segIdx: bestRef.segIdx,
       cteMm,
       yawErrDeg,
+      ...(isPivotTransition ? { isPivotTransition: true } : {}),
     };
     points.push(pt);
 
     sumCte2 += cteMm * cteMm;
-    sumYaw2 += yawErrDeg * yawErrDeg;
     if (cteMm >= maxCteMm) {
       maxCteMm = cteMm;
       worstPoint = pt;
     }
-    if (absYawErr > maxAbsYawErrDeg) {
-      maxAbsYawErrDeg = absYawErr;
+    if (isPivotTransition) {
+      pivotSkippedYawFrames++;
+    } else {
+      sumYaw2 += yawErrDeg * yawErrDeg;
+      yawCount++;
+      if (absYawErr > maxAbsYawErrDeg) {
+        maxAbsYawErrDeg = absYawErr;
+      }
     }
 
     const b = buckets[bestRef.segIdx];
@@ -229,10 +267,14 @@ export function analyzeTelemetryRecording(
       b.count++;
       if (fr.tMs < b.tMin) b.tMin = fr.tMs;
       if (fr.tMs > b.tMax) b.tMax = fr.tMs;
+      b.movingDurationS += frameMovingDtS;
       b.sumCte2 += cteMm * cteMm;
       if (cteMm > b.maxCteMm) b.maxCteMm = cteMm;
-      b.sumYaw2 += yawErrDeg * yawErrDeg;
-      if (absYawErr > b.maxAbsYawErrDeg) b.maxAbsYawErrDeg = absYawErr;
+      if (!isPivotTransition) {
+        b.sumYaw2 += yawErrDeg * yawErrDeg;
+        b.yawCount++;
+        if (absYawErr > b.maxAbsYawErrDeg) b.maxAbsYawErrDeg = absYawErr;
+      }
     }
   }
 
@@ -248,21 +290,24 @@ export function analyzeTelemetryRecording(
       segName: b.segName,
       frameCount: b.count,
       actualDurationS: b.tMax > b.tMin ? (b.tMax - b.tMin) / 1000 : 0,
+      movingDurationS: b.movingDurationS,
       simTravelTimeS: b.simTravelTimeS,
       maxCteMm: b.maxCteMm,
       rmsCteMm: Math.sqrt(b.sumCte2 / b.count),
       maxAbsYawErrDeg: b.maxAbsYawErrDeg,
-      rmsYawErrDeg: Math.sqrt(b.sumYaw2 / b.count),
+      rmsYawErrDeg: b.yawCount > 0 ? Math.sqrt(b.sumYaw2 / b.yawCount) : 0,
     }));
 
   return {
     frameCount: n,
     durationS,
+    movingDurationS: totalMovingDurationS,
     simTotalTravelTimeS,
     maxCteMm,
     rmsCteMm: Math.sqrt(sumCte2 / n),
     maxAbsYawErrDeg,
-    rmsYawErrDeg: Math.sqrt(sumYaw2 / n),
+    rmsYawErrDeg: yawCount > 0 ? Math.sqrt(sumYaw2 / yawCount) : 0,
+    pivotSkippedYawFrames,
     minVoltageV: Number.isFinite(minVoltageV) ? minVoltageV : 0,
     worstPoint,
     points,
@@ -394,10 +439,10 @@ export function generateTelemetryMarkdownReport(
     '',
     `- **录制时间**：${recording.recordedAt}`,
     `- **发车区**：${recording.startParking === 'parking1' ? '启停区 1 (右下 180°)' : '启停区 2 (左下 180°)'}`,
-    `- **有效采样帧数**：${report.frameCount} 帧（实测时长 **${report.durationS.toFixed(2)}s** / 仿真纯动预估 ${report.simTotalTravelTimeS.toFixed(2)}s）`,
+    `- **有效采样帧数**：${report.frameCount} 帧（实测纯动 **${report.movingDurationS.toFixed(2)}s** / 含停留总时长 ${report.durationS.toFixed(2)}s / 仿真纯动预估 ${report.simTotalTravelTimeS.toFixed(2)}s）`,
     `- **全圈最大横向偏差 (Max CTE)**：**${report.maxCteMm.toFixed(1)} mm**`,
     `- **全圈均方根偏差 (RMS CTE)**：**${report.rmsCteMm.toFixed(1)} mm**`,
-    `- **航向跟踪误差**：最大 ${report.maxAbsYawErrDeg.toFixed(1)}° / RMS ${report.rmsYawErrDeg.toFixed(1)}°`,
+    `- **巡航航向跟踪误差**：最大 ${report.maxAbsYawErrDeg.toFixed(1)}° / RMS ${report.rmsYawErrDeg.toFixed(1)}°${report.pivotSkippedYawFrames > 0 ? `（已自动过滤 ${report.pivotSkippedYawFrames} 帧原地 Pivot 旋转过渡）` : ''}`,
     `- **全程最低总线电压**：${report.minVoltageV > 0 ? `${report.minVoltageV.toFixed(2)} V` : '--'}`,
   ];
 
@@ -412,13 +457,13 @@ export function generateTelemetryMarkdownReport(
     '',
     '## 逐段误差与耗时对比',
     '',
-    '| 段号 | 赛程名称 | 采样帧 | 实测耗时(s) | 仿真纯动(s) | Max CTE(mm) | RMS CTE(mm) | 最大航向差(°) |',
-    '| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |'
+    '| 段号 | 赛程名称 | 采样帧 | 实测纯动(s) | 含停留总时(s) | 仿真纯动(s) | Max CTE(mm) | RMS CTE(mm) | 巡航最大航向差(°) |',
+    '| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |'
   );
 
   for (const s of report.perSegment) {
     lines.push(
-      `| S${s.segIdx + 1} | ${s.segName} | ${s.frameCount} | ${s.actualDurationS.toFixed(2)} | ${s.simTravelTimeS.toFixed(2)} | ${s.maxCteMm.toFixed(1)} | ${s.rmsCteMm.toFixed(1)} | ${s.maxAbsYawErrDeg.toFixed(1)} |`
+      `| S${s.segIdx + 1} | ${s.segName} | ${s.frameCount} | ${s.movingDurationS.toFixed(2)} | ${s.actualDurationS.toFixed(2)} | ${s.simTravelTimeS.toFixed(2)} | ${s.maxCteMm.toFixed(1)} | ${s.rmsCteMm.toFixed(1)} | ${s.maxAbsYawErrDeg.toFixed(1)} |`
     );
   }
 

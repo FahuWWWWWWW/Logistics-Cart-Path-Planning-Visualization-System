@@ -36,7 +36,7 @@ import {
 import { buildDilatedOccupancyGrid, planAStarSegment } from './astar';
 
 export const ROUTE_GROUPS_STORAGE_KEY = 'gc2027_route_groups_v1';
-export const ROUTE_GROUPS_SCHEMA_VERSION = 5;
+export const ROUTE_GROUPS_SCHEMA_VERSION = 6;
 
 export interface PersistedGroupsStore {
   schemaVersion?: number;
@@ -227,13 +227,11 @@ export function createBuiltinRouteGroups(): RouteGroup[] {
       id: 'grp-p1-sweet',
       name: 'P1 STD (8段)',
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
-      cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
     }),
     buildGroupFromTemplate('full8_p2', {
       id: 'grp-p2-sweet',
       name: 'P2 STD (8段)',
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
-      cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
     }),
     buildGroupFromTemplate('full8_p1', {
       id: 'grp-p1-race',
@@ -245,7 +243,6 @@ export function createBuiltinRouteGroups(): RouteGroup[] {
       id: 'grp-p1-dg-hi',
       name: 'P1 STD · 绕障(DG-HI)',
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
-      cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
       blockedEdges: ['D-G', 'H-I'],
     }),
   ];
@@ -558,11 +555,42 @@ export function replanGroupSegments(
   return { ...g, segments: nextSegments };
 }
 
+function isOuterCornerSegment(seg: RouteSegmentConfig): boolean {
+  if (seg.topoNodes && (seg.topoNodes.includes('A') || seg.topoNodes.includes('C'))) {
+    return true;
+  }
+  return (
+    (seg.fromStation === 'roughProcess' && seg.toStation === 'tempStorage') ||
+    (seg.fromStation === 'tempStorage' &&
+      (seg.toStation === 'material' || seg.toStation === 'parking1' || seg.toStation === 'parking2'))
+  );
+}
+
+/**
+ * 检测路线组是否仍包含旧版外角缓存：
+ * - 任意段航点仍命中旧 A(0.320, 2.080) 或旧 C(2.080, 2.080)（偏差 < 12mm）
+ * - 或未手动锁定的 A/C 外环段圆角仍停留在旧默认 0.16m（应为 0.20m 防切内角）
+ */
+export function hasLegacyOuterCornerCache(g: RouteGroup): boolean {
+  for (const seg of g.segments) {
+    for (const wp of seg.waypoints) {
+      const nearOldA = Math.hypot(wp.x - 0.32, wp.y - 2.08) < 0.012;
+      const nearOldC = Math.hypot(wp.x - 2.08, wp.y - 2.08) < 0.012;
+      if (nearOldA || nearOldC) return true;
+    }
+    if (!seg.isManualLocked && isOuterCornerSegment(seg) && seg.cornerRadiusM <= 0.165) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function migrateGroupToLatestBaseline(g: RouteGroup): RouteGroup {
   const initYaw = getStartYawDeg(g.startParking);
   const patched: RouteGroup = {
     ...g,
     segments: g.segments.map((seg, idx) => {
+      let next = seg;
       const isP2OldScan =
         g.startParking === 'parking2' &&
         idx === 0 &&
@@ -573,9 +601,13 @@ export function migrateGroupToLatestBaseline(g: RouteGroup): RouteGroup {
         (seg.toStation === 'parking2' || seg.action === 'PRESET_ACT_RETURN_PARK') &&
         Math.abs(seg.goalYawDeg) < 1;
       if (!seg.isManualLocked && (isP2OldScan || isP2OldReturn)) {
-        return { ...seg, goalYawDeg: initYaw };
+        next = { ...next, goalYawDeg: initYaw };
       }
-      return seg;
+      // 同步新版 A/C 外环 90° 大弯专用圆角 0.20m（仅对未锁定且仍用旧默认 0.16m 的外环段平滑升级）
+      if (!seg.isManualLocked && isOuterCornerSegment(seg) && seg.cornerRadiusM <= 0.165) {
+        next = { ...next, cornerRadiusM: FW_CFG.OUTER_CORNER_RADIUS_M };
+      }
+      return next;
     }),
   };
   return replanGroupSegments(patched);

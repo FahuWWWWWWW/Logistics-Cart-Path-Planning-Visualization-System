@@ -37,6 +37,7 @@ export const FW_CFG = {
   MAX_SAMPLES: 512,
   SAMPLE_STEP_M: 0.02,
   DEFAULT_RADIUS_M: 0.16,        // CM_PATH_DEFAULT_RADIUS (160mm 黄金抓地圆角，兼顾过弯与防打滑)
+  OUTER_CORNER_RADIUS_M: 0.20,   // A/C 外环 90° 大弯专用圆角 (200mm，显著缓解 0.88m/s 切内角擦边)
   DEFAULT_VMAX_MPS: 0.88,        // CM_PATH_DEFAULT_VMAX (黄金抓地甜点档 ~168RPM)
   MIN_V_MPS: 0.08,               // CM_PATH_MIN_V_MPS (克服麦轮静摩擦快速收口)
   MAX_ACCEL_MPS2: 0.85,          // CM_PATH_MAX_ACCEL_MPS2 (起步/出弯防打滑甜点加速度)
@@ -111,13 +112,13 @@ export const WORLD_ZONES: WorldZone[] = [
 ];
 
 // ==================== 9 节点拓扑路网（标准 3×3 顺序，顺时针旋转 90° + 0.32/2.08 外环拉直） ====================
-// 四角路口 A/C/G/I 取 0.320/2.080（底行 y=0.250 与二维码口 H 笔直对齐），
-// 既与工位 0.350/2.050 仅差 3cm 近乎笔直，又距加工台保持 230mm >= 218mm 保留宽安全旋转区；
+// 上行两外角 A/C 微外移至 0.290/2.110（距外墙仍留 290mm > 218mm 旋转净空，同时给左上/右上加工台角多留 +30mm 防切内角余量）；
+// 下行 G/I 保持 0.320/2.080（y=0.250 与二维码口 H 笔直对齐）；
 // F 原料区口对齐 2027 国赛贴边抓取点 x=2.130（车前缘距伸入 85mm 的 Ø300 圆盘留 +35mm 物理间隙，四轮全在灰道内）
 export const TOPO_NODES: TopoNodeDef[] = [
-  { id: 'A', x: 0.320, y: 2.080, label: 'A 左上路口' },
+  { id: 'A', x: 0.290, y: 2.110, label: 'A 左上路口' },
   { id: 'B', x: 1.235, y: 2.050, label: 'B 暂存区口', station: 'tempStorage' },
-  { id: 'C', x: 2.080, y: 2.080, label: 'C 右上路口' },
+  { id: 'C', x: 2.110, y: 2.110, label: 'C 右上路口' },
   { id: 'D', x: 0.350, y: 1.185, label: 'D 粗加工口', station: 'roughProcess' },
   { id: 'E', x: 1.200, y: 1.200, label: 'E 中央十字' },
   { id: 'F', x: 2.130, y: 1.200, label: 'F 原料区口', station: 'material' },
@@ -466,7 +467,7 @@ export function createDefaultSegmentsTemplate(startParking: ParkingId): Omit<Rou
       fromStation: 'roughProcess',
       toStation: 'tempStorage',
       color: SEGMENT_COLORS[3],
-      cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
+      cornerRadiusM: FW_CFG.OUTER_CORNER_RADIUS_M,
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
       goalYawDeg: 90, // 面向顶墙暂存区
       dwellMs: 2500,
@@ -480,7 +481,7 @@ export function createDefaultSegmentsTemplate(startParking: ParkingId): Omit<Rou
       fromStation: 'tempStorage',
       toStation: 'material',
       color: SEGMENT_COLORS[4],
-      cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
+      cornerRadiusM: FW_CFG.OUTER_CORNER_RADIUS_M,
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
       goalYawDeg: 0, // 面向右墙原料区
       dwellMs: 2500,
@@ -508,7 +509,7 @@ export function createDefaultSegmentsTemplate(startParking: ParkingId): Omit<Rou
       fromStation: 'roughProcess',
       toStation: 'tempStorage',
       color: SEGMENT_COLORS[6],
-      cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
+      cornerRadiusM: FW_CFG.OUTER_CORNER_RADIUS_M,
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
       goalYawDeg: 90, // 面向顶墙暂存区
       dwellMs: 2500,
@@ -522,7 +523,7 @@ export function createDefaultSegmentsTemplate(startParking: ParkingId): Omit<Rou
       fromStation: 'tempStorage',
       toStation: startParking,
       color: SEGMENT_COLORS[7],
-      cornerRadiusM: FW_CFG.DEFAULT_RADIUS_M,
+      cornerRadiusM: FW_CFG.OUTER_CORNER_RADIUS_M,
       maxVelMps: FW_CFG.DEFAULT_VMAX_MPS,
       goalYawDeg: initYaw, // 返航回初始朝向
       dwellMs: 0,

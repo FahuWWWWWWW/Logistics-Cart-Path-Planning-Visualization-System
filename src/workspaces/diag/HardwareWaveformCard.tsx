@@ -161,10 +161,41 @@ export const HardwareWaveformCard: React.FC = () => {
         </div>
       </div>
 
+      {/* 四轮实时相电流 (ZDT 0x27 S_CPHA) 关键汇总条：总电流 / 单轮峰值 / 四轮均衡差 */}
+      {mode === 'current' && latest && (() => {
+        const absVals = latest.wheelCurrMa.map((v) => Math.abs(v));
+        const sumMa = absVals.reduce((a, b) => a + b, 0);
+        const maxMa = Math.max(...absVals);
+        const minMa = Math.min(...absVals);
+        const diffMa = maxMa - minMa;
+        const peakColor =
+          maxMa >= 2800 ? 'var(--danger)' : maxMa >= 1800 ? 'var(--warning)' : 'var(--success)';
+        const diffColor = diffMa >= 800 ? 'var(--warning)' : 'var(--text-secondary)';
+        return (
+          <div
+            className="px-2.5 py-1.5 rounded-[4px] border flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono-num"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          >
+            <span style={{ color: 'var(--text-muted)' }}>
+              ZDT 0x27 相电流 · Σ{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>{(sumMa / 1000).toFixed(2)} A</strong>
+            </span>
+            <div className="inline-flex items-center gap-3">
+              <span style={{ color: 'var(--text-muted)' }}>
+                PEAK <strong style={{ color: peakColor }}>{maxMa.toFixed(0)} mA</strong>
+              </span>
+              <span style={{ color: 'var(--text-muted)' }}>
+                Δ均衡 <strong style={{ color: diffColor }}>{diffMa.toFixed(0)} mA</strong>
+              </span>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* 纯 SVG 多通道波形画布 */}
       <div
-        className="rounded-xl border overflow-hidden"
-        style={{ backgroundColor: '#070a10', borderColor: 'var(--border-subtle)' }}
+        className="rounded-[4px] border overflow-hidden"
+        style={{ backgroundColor: '#000000', borderColor: 'var(--border-strong)' }}
       >
         <svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="w-full h-[200px] block">
           {/* 4 条水平参考网格线 */}
@@ -253,21 +284,44 @@ export const HardwareWaveformCard: React.FC = () => {
         </svg>
       </div>
 
-      {/* 底部通道图例与实时读数 */}
+      {/* 底部通道图例与实时读数（电流模式自动按 1800mA 预警 / 2800mA 堵转红警高亮） */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono-num">
         {channels.map((ch) => {
           const val = latest ? ch.extract(latest) : null;
+          const absVal = val !== null ? Math.abs(val) : 0;
+          const isCurrFail = mode === 'current' && absVal >= 2800;
+          const isCurrWarn = mode === 'current' && !isCurrFail && absVal >= 1800;
           return (
             <div
               key={ch.key}
-              className="px-2.5 py-1.5 rounded-xl border flex items-center justify-between gap-1"
-              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+              className="px-2.5 py-1.5 rounded-[4px] border flex items-center justify-between gap-1"
+              style={{
+                backgroundColor: isCurrFail
+                  ? 'var(--danger-soft)'
+                  : isCurrWarn
+                    ? 'var(--warning-soft)'
+                    : 'var(--bg-surface)',
+                borderColor: isCurrFail
+                  ? 'var(--danger)'
+                  : isCurrWarn
+                    ? 'var(--warning)'
+                    : 'var(--border-subtle)',
+              }}
             >
               <span className="inline-flex items-center gap-1.5 text-[10px] font-sans" style={{ color: 'var(--text-secondary)' }}>
                 <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: ch.color }} />
                 {ch.label}
               </span>
-              <strong className="text-[11px]" style={{ color: 'var(--text-primary)' }}>
+              <strong
+                className="text-[11px]"
+                style={{
+                  color: isCurrFail
+                    ? 'var(--danger)'
+                    : isCurrWarn
+                      ? 'var(--warning)'
+                      : 'var(--text-primary)',
+                }}
+              >
                 {val !== null ? `${mode === 'power_temp' ? val.toFixed(1) : val.toFixed(0)} ${ch.unit}` : '--'}
               </strong>
             </div>

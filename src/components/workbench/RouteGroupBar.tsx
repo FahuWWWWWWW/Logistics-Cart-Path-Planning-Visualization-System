@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { Check, Copy, GitCompareArrows, Layers, Pencil, Plus, RefreshCw, Trash2, Undo2, X } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { AlertTriangle, Check, Copy, GitCompareArrows, Layers, Pencil, Plus, RefreshCw, Trash2, Undo2, X } from 'lucide-react';
 import { RouteGroup } from '../../types';
+import { hasLegacyOuterCornerCache } from '../../core/routeGroupBuilder';
 
 interface RouteGroupBarProps {
   groups: RouteGroup[];
@@ -37,6 +38,7 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
 }) => {
   const [renaming, setRenaming] = useState(false);
   const [draftName, setDraftName] = useState(activeGroup.name);
+  const hasLegacyOuterCorners = useMemo(() => hasLegacyOuterCornerCache(activeGroup), [activeGroup]);
 
   useEffect(() => {
     setDraftName(activeGroup.name);
@@ -165,7 +167,7 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
             type="button"
             onClick={onSyncLatestBaseline}
             className="wb-btn !p-1"
-            title="一键同步所有路线组至最新国赛基准（P2 0.150/180° + F 2.130 + 3工位精校，保留自定义障碍与绕障）"
+            title="一键同步所有路线组至最新国赛基准（A/C 0.290/2.110 外角 + R=0.20m + P2 0.150/180° + F 2.130，保留自定义障碍与绕障）"
           >
             <RefreshCw className="w-3 h-3" />
           </button>
@@ -200,6 +202,31 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
           </button>
         </div>
       </div>
+
+      {/* 旧版 A/C (0.320/2.080, R=0.16m) 缓存告警条：防止固化 Flash 时将旧外角坐标写回单片机 */}
+      {hasLegacyOuterCorners && (
+        <div
+          className="px-2 py-1 rounded-[4px] border flex items-center justify-between gap-2 text-[10px]"
+          style={{
+            backgroundColor: 'var(--warning-soft)',
+            borderColor: 'var(--warning)',
+            color: 'var(--warning)',
+          }}
+        >
+          <span className="inline-flex items-center gap-1 min-w-0 truncate" title="检测到当前路线组仍残留旧版 A/C (0.320/2.080) 节点或 R=0.16m 外角，建议先一键升级再固化 Flash">
+            <AlertTriangle className="w-3 h-3 shrink-0" />
+            <span className="truncate">检测到旧 A/C 外角缓存，建议升级至 0.29/2.11 · R=0.20m</span>
+          </span>
+          <button
+            type="button"
+            onClick={onSyncLatestBaseline}
+            className="wb-chip-btn shrink-0 !border-[var(--warning)]"
+            style={{ color: 'var(--warning)' }}
+          >
+            一键升级
+          </button>
+        </div>
+      )}
     </div>
   );
 };

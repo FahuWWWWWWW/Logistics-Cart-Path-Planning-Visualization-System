@@ -47,8 +47,11 @@ export const TelemetryRecordingCard: React.FC<TelemetryRecordingCardProps> = ({
             REC · {recordingFrameCount}帧
           </span>
         ) : telemetryAnalysis ? (
-          <span className="wb-badge wb-badge-cyan font-mono-num">
-            {telemetryAnalysis.frameCount}帧 · {telemetryAnalysis.durationS.toFixed(1)}s
+          <span
+            className="wb-badge wb-badge-cyan font-mono-num"
+            title={`实测纯动 ${telemetryAnalysis.movingDurationS.toFixed(1)}s · 含停留总时 ${telemetryAnalysis.durationS.toFixed(1)}s · 仿真纯动 ${telemetryAnalysis.simTotalTravelTimeS.toFixed(1)}s`}
+          >
+            {telemetryAnalysis.frameCount}帧 · 纯动 {telemetryAnalysis.movingDurationS.toFixed(1)}s
           </span>
         ) : (
           <span className="text-[10px] font-mono-num" style={{ color: 'var(--text-muted)' }}>
@@ -58,7 +61,7 @@ export const TelemetryRecordingCard: React.FC<TelemetryRecordingCardProps> = ({
       </div>
 
       <label
-        className="flex items-center justify-between px-2.5 py-1.5 rounded-xl border cursor-pointer text-[11px]"
+        className="flex items-center justify-between px-2.5 py-1.5 rounded-[4px] border cursor-pointer text-[11px]"
         style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
       >
         <span>进入运行态 (RUNNING) 自动录包</span>
@@ -92,7 +95,7 @@ export const TelemetryRecordingCard: React.FC<TelemetryRecordingCardProps> = ({
         <div className="space-y-2.5 pt-1">
           <div className="grid grid-cols-2 gap-1.5 font-mono-num">
             <div
-              className="p-2 rounded-xl border"
+              className="p-2 rounded-[4px] border"
               style={{
                 backgroundColor:
                   telemetryAnalysis.maxCteMm > 35
@@ -122,7 +125,7 @@ export const TelemetryRecordingCard: React.FC<TelemetryRecordingCardProps> = ({
             </div>
 
             <div
-              className="p-2 rounded-xl border"
+              className="p-2 rounded-[4px] border"
               style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
             >
               <div className="text-[10px] font-sans" style={{ color: 'var(--text-muted)' }}>
@@ -134,11 +137,24 @@ export const TelemetryRecordingCard: React.FC<TelemetryRecordingCardProps> = ({
             </div>
 
             <div
-              className="p-2 rounded-xl border"
+              className="p-2 rounded-[4px] border"
               style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+              title={
+                telemetryAnalysis.pivotSkippedYawFrames > 0
+                  ? `已自动滤除 ${telemetryAnalysis.pivotSkippedYawFrames} 帧原地 Pivot 180° 甩头过渡帧，避免巡航航向差假警报`
+                  : '全段巡航最大 / RMS 航向误差'
+              }
             >
-              <div className="text-[10px] font-sans" style={{ color: 'var(--text-muted)' }}>
-                最大 / RMS 航向差
+              <div className="text-[10px] font-sans flex items-center justify-between gap-1" style={{ color: 'var(--text-muted)' }}>
+                <span>最大 / RMS 航向差</span>
+                {telemetryAnalysis.pivotSkippedYawFrames > 0 && (
+                  <span
+                    className="font-mono-num text-[9px] px-1 rounded-[3px]"
+                    style={{ backgroundColor: 'var(--cyan-soft)', color: 'var(--cyan)' }}
+                  >
+                    滤{telemetryAnalysis.pivotSkippedYawFrames}甩头
+                  </span>
+                )}
               </div>
               <div className="text-xs font-bold mt-0.5" style={{ color: 'var(--cyan)' }}>
                 {telemetryAnalysis.maxAbsYawErrDeg.toFixed(1)}° / {telemetryAnalysis.rmsYawErrDeg.toFixed(1)}°
@@ -146,31 +162,37 @@ export const TelemetryRecordingCard: React.FC<TelemetryRecordingCardProps> = ({
             </div>
 
             <div
-              className="p-2 rounded-xl border"
+              className="p-2 rounded-[4px] border"
               style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+              title={`实测纯动 ${telemetryAnalysis.movingDurationS.toFixed(2)}s（剔除停留与静置） · 含停留总时 ${telemetryAnalysis.durationS.toFixed(1)}s · 仿真纯动 ${telemetryAnalysis.simTotalTravelTimeS.toFixed(2)}s`}
             >
               <div className="text-[10px] font-sans" style={{ color: 'var(--text-muted)' }}>
-                实测 / 仿真耗时
+                纯动 / 仿真（总时）
               </div>
               <div className="text-xs font-bold mt-0.5" style={{ color: 'var(--text-primary)' }}>
-                {telemetryAnalysis.durationS.toFixed(1)}s / {telemetryAnalysis.simTotalTravelTimeS.toFixed(1)}s
+                <span style={{ color: 'var(--success)' }}>{telemetryAnalysis.movingDurationS.toFixed(1)}s</span>
+                <span style={{ color: 'var(--text-muted)' }}> / </span>
+                <span>{telemetryAnalysis.simTotalTravelTimeS.toFixed(1)}s</span>
+                <span className="text-[9.5px] font-normal ml-1" style={{ color: 'var(--text-muted)' }}>
+                  ({telemetryAnalysis.durationS.toFixed(0)}s)
+                </span>
               </div>
             </div>
           </div>
 
           {telemetryAnalysis.perSegment.length > 0 && (
             <div
-              className="rounded-xl border overflow-hidden"
+              className="rounded-[4px] border overflow-hidden"
               style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
             >
               <div
-                className="grid grid-cols-[44px_1fr_54px_54px] px-2 py-1 text-[10px] font-mono-num border-b"
+                className="grid grid-cols-[36px_1fr_48px_72px] px-2 py-1 text-[10px] font-mono-num border-b"
                 style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
               >
                 <span>段号</span>
                 <span>Max / RMS</span>
                 <span className="text-right">航向差</span>
-                <span className="text-right">耗时</span>
+                <span className="text-right">纯动/总</span>
               </div>
               <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                 {telemetryAnalysis.perSegment.map((seg) => {
@@ -180,8 +202,8 @@ export const TelemetryRecordingCard: React.FC<TelemetryRecordingCardProps> = ({
                     <button
                       key={seg.segIdx}
                       onClick={() => onSelectSegment(seg.segIdx)}
-                      className="w-full grid grid-cols-[44px_1fr_54px_54px] px-2 py-1.5 text-[10px] font-mono-num text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-                      title={`点击定位到段 ${seg.segIdx + 1}: ${seg.segName}（仿真纯动 ${seg.simTravelTimeS.toFixed(1)}s）`}
+                      className="w-full grid grid-cols-[36px_1fr_48px_72px] px-2 py-1.5 text-[10px] font-mono-num text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
+                      title={`点击定位到段 ${seg.segIdx + 1}: ${seg.segName} · 实测纯动 ${seg.movingDurationS.toFixed(2)}s / 含停留 ${seg.actualDurationS.toFixed(1)}s / 仿真纯动 ${seg.simTravelTimeS.toFixed(2)}s`}
                     >
                       <span className="font-bold" style={{ color: 'var(--accent)' }}>
                         S{seg.segIdx + 1}
@@ -193,7 +215,8 @@ export const TelemetryRecordingCard: React.FC<TelemetryRecordingCardProps> = ({
                         {seg.maxAbsYawErrDeg.toFixed(1)}°
                       </span>
                       <span className="text-right" style={{ color: 'var(--text-secondary)' }}>
-                        {seg.actualDurationS.toFixed(1)}s
+                        <strong style={{ color: 'var(--text-primary)' }}>{seg.movingDurationS.toFixed(1)}</strong>
+                        <span style={{ color: 'var(--text-muted)' }}>/{seg.actualDurationS.toFixed(0)}s</span>
                       </span>
                     </button>
                   );
