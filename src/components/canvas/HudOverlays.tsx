@@ -203,7 +203,7 @@ export const AttitudeCompassHud: React.FC<AttitudeCompassHudProps> = ({
   );
 };
 
-/** 紧凑单行姿态胶囊（嵌入底部状态栏，取代原先悬浮在地图右下角、高缩放时会压住启停区的罗盘大卡片） */
+/** 高可读双行等宽姿态仪表舱（嵌入底部仪表面板，所有读数格与状态方章严格锁死定宽，彻底根治仿真时横向抖动） */
 export const AttitudeCompactChip: React.FC<AttitudeCompassHudProps> = ({
   playbackPose,
   telemetry,
@@ -215,65 +215,91 @@ export const AttitudeCompactChip: React.FC<AttitudeCompassHudProps> = ({
   const vel = hasRealPose ? null : (playbackPose?.vRef ?? 0);
 
   let modeLabel = 'SIM 待命';
-  let modeStyle: React.CSSProperties = { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' };
+  let modeStyle: React.CSSProperties = {
+    backgroundColor: 'var(--bg-elevated)',
+    color: 'var(--text-primary)',
+  };
   if (activeScaraTask) {
     modeLabel =
       activeScaraTask.remainS !== undefined
-        ? `SCARA 作业 ${activeScaraTask.remainS.toFixed(1)}s`
-        : 'SCARA 作业中';
-    modeStyle = { backgroundColor: 'var(--cyan-soft)', color: 'var(--cyan)' };
+        ? `SCARA ${activeScaraTask.remainS.toFixed(1)}s`
+        : 'SCARA 作业';
+    modeStyle = { backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)' };
   } else if (hasRealPose) {
     modeLabel = 'LIVE MCU';
-    modeStyle = { backgroundColor: 'var(--success-soft)', color: 'var(--success)' };
+    modeStyle = { backgroundColor: 'var(--color-ink)', color: 'var(--color-gold)' };
   } else if (playbackPose?.isPivoting) {
-    modeLabel = 'SIM 原地转身';
-    modeStyle = { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' };
+    modeLabel = 'SIM 原地转';
+    modeStyle = { backgroundColor: 'var(--color-gold)', color: 'var(--color-ink)' };
   } else if (playbackPose?.isMovingRotate) {
-    modeLabel = 'SIM 边走边转';
-    modeStyle = { backgroundColor: 'var(--cyan-soft)', color: 'var(--cyan)' };
+    modeLabel = 'SIM 边走转';
+    modeStyle = { backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)' };
   } else if (playbackPose?.isDwelling) {
-    modeLabel = `SIM 作业 ${playbackPose.dwellRemainingS.toFixed(1)}s`;
-    modeStyle = { backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' };
+    modeLabel = `SIM 停 ${playbackPose.dwellRemainingS.toFixed(1)}s`;
+    modeStyle = { backgroundColor: 'var(--color-gold)', color: 'var(--color-ink)' };
   } else if (playbackPose && playbackPose.vRef > 0.01) {
     modeLabel = 'SIM 锁角直行';
-    modeStyle = { backgroundColor: 'var(--success-soft)', color: 'var(--success)' };
+    modeStyle = { backgroundColor: 'var(--color-ink)', color: 'var(--color-aged-paper)' };
   }
 
   const needleColor = hasRealPose
     ? 'var(--success)'
     : playbackPose?.isPivoting
-      ? 'var(--warning)'
-      : 'var(--accent)';
+      ? 'var(--color-gold)'
+      : 'var(--color-poster-red)';
 
   return (
     <div
-      className="inline-flex items-center gap-2 pl-1 pr-2 py-0.5 rounded-full border text-[10px] font-mono-num select-none shrink-0 whitespace-nowrap"
-      style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+      className="con-meter-deck font-mono-num select-none shrink-0"
       title={hasRealPose ? '当前显示 STM32H7 MCU 真实 10Hz 融合姿态' : '当前显示物理仿真器位姿与动力学'}
     >
-      <CompassDialSvg yawDeg={yawDeg} needleColor={needleColor} size={26} />
-      <span>
-        YAW{' '}
-        <strong style={{ color: 'var(--text-primary)' }}>
+      {/* 航空罗盘格（固定宽） */}
+      <div
+        className="w-[38px] shrink-0 flex items-center justify-center border-r-2"
+        style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
+      >
+        <CompassDialSvg yawDeg={yawDeg} needleColor={needleColor} size={30} />
+      </div>
+
+      {/* YAW 固定宽读数格 */}
+      <div className="con-meter-cell w-[68px] shrink-0 text-right">
+        <span className="text-[8.5px] uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+          YAW
+        </span>
+        <strong className="text-[11.5px] font-black whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
           {yawDeg >= 0 ? '+' : ''}
           {yawDeg.toFixed(1)}°
         </strong>
-      </span>
+      </div>
+
+      {/* VEL 或 ODOM XY 固定宽读数格 */}
       {hasRealPose ? (
-        <span>
-          XY{' '}
-          <strong style={{ color: 'var(--cyan)' }}>
+        <div className="con-meter-cell w-[96px] shrink-0 text-right">
+          <span className="text-[8.5px] uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+            ODOM XY
+          </span>
+          <strong className="text-[11px] font-black whitespace-nowrap" style={{ color: 'var(--accent-text)' }}>
             {telemetry.odomX.toFixed(2)},{telemetry.odomY.toFixed(2)}
           </strong>
-        </span>
+        </div>
       ) : (
-        <span>
-          VEL <strong style={{ color: 'var(--cyan)' }}>{(vel ?? 0).toFixed(2)}</strong>
-        </span>
+        <div className="con-meter-cell w-[64px] shrink-0 text-right">
+          <span className="text-[8.5px] uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+            VEL M/S
+          </span>
+          <strong className="text-[11.5px] font-black whitespace-nowrap" style={{ color: 'var(--accent-text)' }}>
+            {(vel ?? 0).toFixed(2)}
+          </strong>
+        </div>
       )}
-      <span className="px-1.5 py-px rounded-full font-sans font-semibold whitespace-nowrap" style={modeStyle}>
+
+      {/* 状态印章格（严格锁死 w-[96px] 居中，彻底不随文字长度伸缩） */}
+      <div
+        className="w-[96px] shrink-0 px-1.5 flex items-center justify-center font-sans text-[10.5px] font-black tracking-wide whitespace-nowrap"
+        style={modeStyle}
+      >
         {modeLabel}
-      </span>
+      </div>
     </div>
   );
 };

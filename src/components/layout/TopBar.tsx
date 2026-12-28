@@ -379,16 +379,16 @@ const TopBar: React.FC<TopBarProps> = ({
         </button>
       )}
 
-      {/* 右侧：连接状态 + 扁平化导出与工具键 + 常驻 E-STOP（彻底去掉多层嵌套圆壳） */}
-      <div ref={rightRef} className="flex items-center gap-1 shrink-0">
+      {/* 右侧：连接状态 + 组合工具条 + 导出 .H + 常驻 E-STOP（拉足呼吸间距，彻底杜绝黑影互踩） */}
+      <div ref={rightRef} className="flex items-center gap-2 shrink-0">
         {isSerialConnected && (
           <span
-            className={`wb-badge font-mono-num mr-1 ${isLowBatt ? 'wb-badge-danger' : 'wb-badge-success'}`}
+            className={`wb-badge font-mono-num ${isLowBatt ? 'wb-badge-danger' : 'wb-badge-success'}`}
             title={transportMode === 'ws-bridge' ? '通过远程 WS 串口桥连接 STM32H7' : '本机 USB-CDC 连接 STM32H7'}
           >
             <span
-              className="w-1.5 h-1.5 rounded-full hud-pulse-dot"
-              style={{ backgroundColor: isLowBatt ? 'var(--danger)' : 'var(--success)' }}
+              className="w-1.5 h-1.5 hud-pulse-dot"
+              style={{ backgroundColor: isLowBatt ? 'var(--color-gold)' : 'var(--color-gold)' }}
             />
             {transportMode === 'ws-bridge' ? <Wifi className="w-3 h-3" /> : <Usb className="w-3 h-3" />}
             {telemetry.busVoltage > 0 ? `${telemetry.busVoltage.toFixed(2)}V` : '在线'}
@@ -398,7 +398,7 @@ const TopBar: React.FC<TopBarProps> = ({
         {!isDesktop && canInstallPwa && onInstallPwa && (
           <button
             onClick={onInstallPwa}
-            className="wb-btn wb-btn-cyan text-[11px] !px-2.5 mr-0.5"
+            className="wb-btn wb-btn-cyan text-[11px] !px-2.5"
             title="将此工作台安装为独立桌面 PWA 应用"
           >
             <ConInstallIcon className="w-3.5 h-3.5" />
@@ -406,24 +406,26 @@ const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
 
-        {/* JSON / .h 扁平导出组 */}
-        <button
-          onClick={onImportJsonClick}
-          className="wb-icon-btn"
-          title="导入 route_config.json"
-        >
-          <ConFolderIcon className="w-4 h-4" />
-        </button>
-        <button
-          onClick={onExportJson}
-          className="wb-icon-btn"
-          title="保存 route_config.json"
-        >
-          <ConSaveIcon className="w-4 h-4" />
-        </button>
+        {/* JSON 导入/保存 合并进统一 3px 黑边组合工具条（消除双小钮黑影互踩） */}
+        <div className="con-tool-strip">
+          <button
+            onClick={onImportJsonClick}
+            className="con-tool-cell"
+            title="导入 route_config.json"
+          >
+            <ConFolderIcon className="w-4 h-4" />
+          </button>
+          <button
+            onClick={onExportJson}
+            className="con-tool-cell"
+            title="保存 route_config.json"
+          >
+            <ConSaveIcon className="w-4 h-4" />
+          </button>
+        </div>
         <button
           onClick={onExportHeader}
-          className="wb-btn wb-btn-primary con-angle-neg3 text-[11px] !h-7 !px-2.5 relative whitespace-nowrap"
+          className="wb-btn wb-btn-primary con-angle-neg3 text-[11px] !h-8 !px-2.5 relative whitespace-nowrap"
           title={
             isRouteDirty
               ? '当前路线自上次固化 Flash / 导出 .h 后已改动（未同步）· 点击一键导出 chassis_preset_route.h'
@@ -441,183 +443,183 @@ const TopBar: React.FC<TopBarProps> = ({
           )}
         </button>
 
-        <div className="wb-divider-v mx-1" />
-
-        {/* 自适应功能图标组 */}
-        <div className="inline-flex items-center gap-0.5">
-          {!showCenterSearch && (
-            <button
-              onClick={onOpenCommandPalette}
-              className="wb-icon-btn"
-              title="打开快速命令面板 (Ctrl+K)"
-            >
-              <ConSearchIcon className="w-4 h-4" />
-            </button>
-          )}
-          <button
-            onClick={onOpenPreflight}
-            className="wb-icon-btn relative"
-            style={{ color: isRouteDirty ? 'var(--warning)' : undefined }}
-            title="多路线组横向对比 · Ghost 叠画 · 赛前 3 秒一键体检"
-          >
-            <ConCompareIcon className="w-4 h-4" />
-            {isRouteDirty && (
-              <span
-                className="absolute top-1 right-1 w-1.5 h-1.5"
-                style={{ backgroundColor: 'var(--color-gold)', border: '1px solid #1a1a1a' }}
-              />
+        {/* 自适应功能图标组：统一收拢进 .con-tool-strip，彻底告别 4~8 个小方框阴影叠成一坨黑 */}
+        <div className="inline-flex items-center gap-2">
+          <div className="con-tool-strip">
+            {!showCenterSearch && (
+              <button
+                onClick={onOpenCommandPalette}
+                className="con-tool-cell"
+                title="打开快速命令面板 (Ctrl+K)"
+              >
+                <ConSearchIcon className="w-4 h-4" />
+              </button>
             )}
-          </button>
-          {onOpenPlaybook && (
             <button
-              onClick={onOpenPlaybook}
-              className="wb-icon-btn"
-              title="赛程工作点剧本总表（初赛预设 / 决赛任意变题 / task_word / SCARA 联动）"
+              onClick={onOpenPreflight}
+              className="con-tool-cell"
+              style={{ color: isRouteDirty ? 'var(--warning)' : undefined }}
+              title="多路线组横向对比 · Ghost 叠画 · 赛前 3 秒一键体检"
             >
-              <ConPlaybookIcon className="w-4 h-4" />
-            </button>
-          )}
-
-          {!foldSecondaryTools ? (
-            <>
-              <button
-                onClick={onOpenTaskScore}
-                className="wb-icon-btn"
-                title="任务码解析与计分"
-              >
-                <QrCode className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={onOpenVideo}
-                className={`wb-icon-btn ${showVideo ? 'active' : ''}`}
-                title="视觉处理画面与远程 LAB/圆环调参"
-              >
-                <Video className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={onOpenProtocol}
-                className="wb-icon-btn"
-                title="STM32H7 JSON 协议速查"
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={onToggleLogs}
-                className={`wb-icon-btn relative ${showLogs ? 'active' : ''}`}
-                title="展开/折叠底部串口日志 (L)"
-              >
-                <Terminal className="w-3.5 h-3.5" />
-                {logCount > 0 && (
-                  <span
-                    className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
-                    style={{ backgroundColor: 'var(--cyan)' }}
-                  />
-                )}
-              </button>
-              <button
-                onClick={onEnterMonitorMode}
-                className="wb-icon-btn"
-                title="进入全屏比赛监控 HUD 模式 (F)"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
-            </>
-          ) : (
-            <div ref={moreMenuRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setMoreOpen((v) => !v)}
-                className={`wb-icon-btn relative ${moreOpen || hasSecondaryActive ? 'active' : ''}`}
-                title="更多工具（任务码 / 视觉画面 / 协议速查 / 串口日志 / 全屏监控）"
-              >
-                <ConMoreIcon className="w-4 h-4" />
-                {hasSecondaryActive && (
-                  <span
-                    className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
-                    style={{ backgroundColor: 'var(--cyan)' }}
-                  />
-                )}
-              </button>
-
-              {moreOpen && (
-                <div
-                  className="app-no-drag hud-dock absolute right-0 top-9 w-48 rounded-[4px] p-1 space-y-0.5 text-xs z-50 border"
-                  style={{ borderColor: 'var(--border-strong)' }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      onOpenTaskScore();
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2 hover:bg-[var(--bg-hover)] transition-colors"
-                    style={{ color: 'var(--text-primary)' }}
-                  >
-                    <QrCode className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
-                    <span>任务码与计分</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      onOpenVideo();
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-xl flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors"
-                    style={{ color: showVideo ? 'var(--accent-text)' : 'var(--text-primary)' }}
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Video className="w-3.5 h-3.5" />
-                      <span>视觉画面与调参</span>
-                    </span>
-                    {showVideo && <span className="text-[10px] font-mono-num">ON</span>}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      onOpenProtocol();
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2 hover:bg-[var(--bg-hover)] transition-colors"
-                    style={{ color: 'var(--text-primary)' }}
-                  >
-                    <BookOpen className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
-                    <span>JSON 协议速查</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      onToggleLogs();
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-xl flex items-center justify-between hover:bg-[var(--bg-hover)] transition-colors"
-                    style={{ color: showLogs ? 'var(--accent-text)' : 'var(--text-primary)' }}
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Terminal className="w-3.5 h-3.5" />
-                      <span>底部串口日志</span>
-                    </span>
-                    {logCount > 0 && (
-                      <span className="text-[10px] font-mono-num px-1.5 py-0.5 rounded-full" style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--cyan)' }}>
-                        {logCount}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      onEnterMonitorMode();
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2 hover:bg-[var(--bg-hover)] transition-colors"
-                    style={{ color: 'var(--text-primary)' }}
-                  >
-                    <Maximize2 className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
-                    <span>全屏监控模式 (F)</span>
-                  </button>
-                </div>
+              <ConCompareIcon className="w-4 h-4" />
+              {isRouteDirty && (
+                <span
+                  className="absolute top-0.5 right-0.5 w-1.5 h-1.5"
+                  style={{ backgroundColor: 'var(--color-gold)', border: '1px solid #1a1a1a' }}
+                />
               )}
-            </div>
-          )}
+            </button>
+            {onOpenPlaybook && (
+              <button
+                onClick={onOpenPlaybook}
+                className="con-tool-cell"
+                title="赛程工作点剧本总表（初赛预设 / 决赛任意变题 / task_word / SCARA 联动）"
+              >
+                <ConPlaybookIcon className="w-4 h-4" />
+              </button>
+            )}
+
+            {!foldSecondaryTools ? (
+              <>
+                <button
+                  onClick={onOpenTaskScore}
+                  className="con-tool-cell"
+                  title="任务码解析与计分"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={onOpenVideo}
+                  className={`con-tool-cell ${showVideo ? 'active' : ''}`}
+                  title="视觉处理画面与远程 LAB/圆环调参"
+                >
+                  <Video className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={onOpenProtocol}
+                  className="con-tool-cell"
+                  title="STM32H7 JSON 协议速查"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={onToggleLogs}
+                  className={`con-tool-cell ${showLogs ? 'active' : ''}`}
+                  title="展开/折叠底部串口日志 (L)"
+                >
+                  <Terminal className="w-3.5 h-3.5" />
+                  {logCount > 0 && (
+                    <span
+                      className="absolute top-0.5 right-0.5 w-1.5 h-1.5"
+                      style={{ backgroundColor: 'var(--color-poster-red)' }}
+                    />
+                  )}
+                </button>
+                <button
+                  onClick={onEnterMonitorMode}
+                  className="con-tool-cell"
+                  title="进入全屏比赛监控 HUD 模式 (F)"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                </button>
+              </>
+            ) : (
+              <div ref={moreMenuRef} className="relative flex items-stretch">
+                <button
+                  type="button"
+                  onClick={() => setMoreOpen((v) => !v)}
+                  className={`con-tool-cell ${moreOpen || hasSecondaryActive ? 'active' : ''}`}
+                  title="更多工具（任务码 / 视觉画面 / 协议速查 / 串口日志 / 全屏监控）"
+                >
+                  <ConMoreIcon className="w-4 h-4" />
+                  {hasSecondaryActive && (
+                    <span
+                      className="absolute top-0.5 right-0.5 w-1.5 h-1.5"
+                      style={{ backgroundColor: 'var(--color-gold)' }}
+                    />
+                  )}
+                </button>
+
+                {moreOpen && (
+                  <div
+                    className="app-no-drag hud-dock absolute right-0 top-9 w-48 p-1 space-y-0.5 text-xs z-50 border"
+                    style={{ borderColor: 'var(--border-strong)' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onOpenTaskScore();
+                      }}
+                      className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] hover:text-[#1a1a1a] transition-colors"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <QrCode className="w-3.5 h-3.5" />
+                      <span>任务码与计分</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onOpenVideo();
+                      }}
+                      className="w-full px-2.5 py-1.5 flex items-center justify-between hover:bg-[var(--bg-hover)] hover:text-[#1a1a1a] transition-colors"
+                      style={{ color: showVideo ? 'var(--accent-text)' : 'var(--text-primary)' }}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Video className="w-3.5 h-3.5" />
+                        <span>视觉画面与调参</span>
+                      </span>
+                      {showVideo && <span className="text-[10px] font-mono-num">ON</span>}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onOpenProtocol();
+                      }}
+                      className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] hover:text-[#1a1a1a] transition-colors"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>JSON 协议速查</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onToggleLogs();
+                      }}
+                      className="w-full px-2.5 py-1.5 flex items-center justify-between hover:bg-[var(--bg-hover)] hover:text-[#1a1a1a] transition-colors"
+                      style={{ color: showLogs ? 'var(--accent-text)' : 'var(--text-primary)' }}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Terminal className="w-3.5 h-3.5" />
+                        <span>底部串口日志</span>
+                      </span>
+                      {logCount > 0 && (
+                        <span className="text-[10px] font-mono-num px-1.5 py-0.5 border border-[var(--border-strong)]" style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--accent-text)' }}>
+                          {logCount}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onEnterMonitorMode();
+                      }}
+                      className="w-full px-2.5 py-1.5 flex items-center gap-2 hover:bg-[var(--bg-hover)] hover:text-[#1a1a1a] transition-colors"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span>全屏监控模式 (F)</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
           {onZoomIn && onZoomOut && onResetZoom && (
             <div
               className="inline-flex items-center px-1 mx-0.5 border-x gap-0.5 font-mono-num text-[10px]"

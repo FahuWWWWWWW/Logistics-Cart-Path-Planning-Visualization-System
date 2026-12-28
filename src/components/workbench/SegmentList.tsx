@@ -118,11 +118,11 @@ const SegmentList: React.FC<SegmentListProps> = ({
   };
 
   return (
-    <div className="space-y-1.5">
-      {/* 极简无框 SCARA 动作组快捷联动条（底部分隔线取代厚卡片） */}
+    <div className="space-y-2.5 pr-1">
+      {/* 极简无框 SCARA 动作组快捷联动条（底部分隔线取代厚卡片，按钮留足 4px 硬影间距） */}
       <div
-        className="pb-2 mb-1 border-b flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]"
-        style={{ borderColor: 'var(--border-subtle)' }}
+        className="pb-2.5 mb-0.5 border-b-2 flex flex-wrap items-center justify-between gap-2 text-[10.5px]"
+        style={{ borderColor: 'var(--border-strong)' }}
       >
         <input
           ref={scaraInputRef}
@@ -144,7 +144,7 @@ const SegmentList: React.FC<SegmentListProps> = ({
             </span>
           )}
         </div>
-        <div className="inline-flex items-center gap-1 shrink-0">
+        <div className="inline-flex items-center gap-2 shrink-0">
           {scaraManifest && backfillPreview.matchedSegCount > 0 && (
             <button
               type="button"

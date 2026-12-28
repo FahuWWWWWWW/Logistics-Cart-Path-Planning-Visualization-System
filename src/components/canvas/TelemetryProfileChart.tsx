@@ -174,7 +174,7 @@ const TelemetryProfileChart: React.FC<TelemetryProfileChartProps> = ({
 
   return (
     <div
-      className="relative w-full h-[74px] border-[3px] overflow-hidden select-none cursor-ew-resize"
+      className="relative w-full h-[66px] border-[3px] overflow-hidden select-none cursor-ew-resize"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-strong)',

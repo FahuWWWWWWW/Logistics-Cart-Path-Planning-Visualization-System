@@ -78,7 +78,7 @@ export const LeftToolDock: React.FC<
   ];
 
   return (
-    <div className="hud-dock pointer-events-auto absolute left-3 top-1/2 -translate-y-1/2 z-20 rounded-[4px] p-1 flex flex-col items-center gap-0.5 select-none">
+    <div className="hud-dock pointer-events-auto absolute left-4 top-1/2 -translate-y-1/2 z-20 p-1 flex flex-col items-center gap-1 select-none">
       {tools.map((t) => {
         const Icon = t.icon;
         const active = toolMode === t.id;
@@ -193,25 +193,17 @@ export const TopHudPill: React.FC<
         borderColor: 'var(--border-strong)',
       }}
     >
-      {/* 左侧：速度档位三连（构成主义硬块零圆角） */}
-      <div className="inline-flex items-center gap-1.5 font-mono-num min-w-0">
+      {/* 左侧：速度档位三连（收拢进统一构成主义分段盒，消除三框黑边挤在一起） */}
+      <div className="inline-flex items-center gap-2 font-mono-num min-w-0">
         <ConSpeedGaugeIcon className="w-4 h-4 shrink-0" />
-        <div className="inline-flex items-center gap-1">
+        <div className="wb-segmented">
           {SPEED_PRESETS.map((preset) => {
             const isAct = currentGlobalVmax !== null && Math.abs(currentGlobalVmax - preset.vMax) < 0.005;
             return (
               <button
                 key={preset.id}
                 onClick={() => onApplySpeedPreset(preset.vMax)}
-                className={`px-2 py-0.5 text-[10.5px] font-black uppercase border-2 transition-all duration-100 ease-linear cursor-pointer whitespace-nowrap ${
-                  isAct ? 'con-angle-neg3' : 'hover:bg-[var(--color-gold)] hover:text-[#1a1a1a]'
-                }`}
-                style={{
-                  backgroundColor: isAct ? 'var(--color-poster-red)' : 'var(--bg-surface)',
-                  color: isAct ? 'var(--color-aged-paper)' : 'var(--text-primary)',
-                  borderColor: 'var(--border-strong)',
-                  boxShadow: isAct ? '3px 3px 0 var(--border-strong)' : 'none',
-                }}
+                className={`wb-seg-btn !py-0.5 !px-2 !text-[10.5px] ${isAct ? 'active' : ''}`}
                 title={`切换当前路线组所有路段巡航速度为 ${preset.vMax.toFixed(2)} m/s`}
               >
                 <span className="stage-hide-sm">{preset.label} </span>

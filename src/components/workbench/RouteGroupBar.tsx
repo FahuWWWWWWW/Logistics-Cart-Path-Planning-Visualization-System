@@ -65,11 +65,11 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
 
   return (
     <div
-      className="px-3 py-2 border-b space-y-1.5 shrink-0 select-none"
-      style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+      className="px-3 py-2.5 border-b-[3px] space-y-2.5 shrink-0 select-none"
+      style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}
     >
       {/* 第一行：路线组选择器 + 撤销按钮 */}
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-2">
         <ConLayersIcon className="w-4 h-4 shrink-0" />
         {renaming ? (
           <div className="flex-1 flex items-center gap-1 min-w-0">
@@ -142,13 +142,13 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
         </button>
       </div>
 
-      {/* 第二行：新建自定义组 / 对比体检 / 同步基准 / 复制 / 改名 / 删除 */}
-      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
-        <div className="flex flex-wrap items-center gap-1">
+      {/* 第二行：新建自定义组 / 对比体检 + 4 格组合工具条（消除 4 个散框阴影互踩成一坨黑） */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onOpenCreateModal}
-            className="wb-btn wb-btn-active text-[10px] !py-0.5 !px-2"
+            className="wb-btn wb-btn-active text-[10px] !py-1 !px-2"
             title="打开自定义新建路线组配置向导"
           >
             <ConPlusIcon className="w-3 h-3" />
@@ -157,7 +157,7 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
           <button
             type="button"
             onClick={onOpenCompareModal}
-            className={`wb-btn text-[10px] !py-0.5 !px-1.5 relative ${hasGhost ? 'wb-btn-active' : ''}`}
+            className={`wb-btn text-[10px] !py-1 !px-2 relative ${hasGhost ? 'wb-btn-active' : ''}`}
             title="多路线组横向对比、画布 Ghost 叠画与赛前 3 秒一键体检"
           >
             <ConCompareIcon className="w-3 h-3" />
@@ -172,11 +172,11 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1">
+        <div className="con-tool-strip">
           <button
             type="button"
             onClick={onSyncLatestBaseline}
-            className="wb-btn !p-1"
+            className="con-tool-cell !h-[24px] !min-w-[26px]"
             title="一键同步所有路线组至最新国赛基准（A/C 0.290/2.110 外角 + R=0.20m + P2 0.150/180° + F 2.130，保留自定义障碍与绕障）"
           >
             <ConReplanIcon className="w-3.5 h-3.5" />
@@ -184,7 +184,7 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
           <button
             type="button"
             onClick={onDuplicateGroup}
-            className="wb-btn !p-1"
+            className="con-tool-cell !h-[24px] !min-w-[26px]"
             title="复制当前路线组为新方案"
           >
             <ConCopyIcon className="w-3.5 h-3.5" />
@@ -195,7 +195,7 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
               setDraftName(activeGroup.name);
               setRenaming(true);
             }}
-            className="wb-btn !p-1"
+            className="con-tool-cell !h-[24px] !min-w-[26px]"
             title="重命名当前路线组"
           >
             <ConEditIcon className="w-3.5 h-3.5" />
@@ -204,7 +204,7 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
             type="button"
             disabled={groups.length <= 1}
             onClick={() => onDeleteGroup(activeGroup.id)}
-            className="wb-btn !p-1"
+            className="con-tool-cell !h-[24px] !min-w-[26px]"
             title={groups.length > 1 ? '删除当前路线组' : '至少保留 1 个路线组'}
           >
             <ConTrashIcon className="w-3.5 h-3.5" />

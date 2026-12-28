@@ -385,7 +385,7 @@ svg.lucide {
     background-color: var(--color-poster-red);
   }
 
-  /* 3. Number Stamp：超大 900 字重半透明编号大印章（一屏最多两处） */
+  /* 3. Number Stamp：超大 900 字重半透明编号大印章（调柔透明度防抢画布外框视觉） */
   .con-number-stamp {
     position: absolute;
     pointer-events: none;
@@ -394,7 +394,7 @@ svg.lucide {
     font-weight: 900;
     line-height: 0.84;
     letter-spacing: -0.05em;
-    opacity: 0.22;
+    opacity: 0.14;
     z-index: 0;
   }
 
@@ -512,6 +512,67 @@ svg.lucide {
     letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--text-primary);
+  }
+
+  /* 构成主义组合工具条：将密集小图标并入统一 3px 黑边 + 4px 硬影外壳，彻底杜绝阴影互踩 */
+  .con-tool-strip {
+    display: inline-flex;
+    align-items: stretch;
+    background-color: var(--bg-surface);
+    border: 3px solid var(--border-strong);
+    box-shadow: 4px 4px 0 var(--border-strong);
+    flex-shrink: 0;
+  }
+  .con-tool-cell {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px;
+    height: 26px;
+    padding: 0 5px;
+    background-color: transparent;
+    color: var(--text-primary);
+    border-right: 2px solid var(--border-strong);
+    cursor: pointer;
+    transition: background-color 100ms linear, color 100ms linear;
+  }
+  .con-tool-cell:last-child {
+    border-right: none;
+  }
+  .con-tool-cell:hover:not(:disabled):not(.active) {
+    background-color: var(--color-gold);
+    color: var(--color-ink);
+  }
+  .con-tool-cell.active {
+    background-color: var(--color-poster-red);
+    color: var(--color-aged-paper);
+    --con-accent-ink: var(--color-gold);
+  }
+  .con-tool-cell:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  /* 底部高可读等宽仪表舱：3px 粗黑外框 + 3px 硬影，内部严格竖线分隔零抖动 */
+  .con-meter-deck {
+    display: inline-flex;
+    align-items: stretch;
+    background-color: var(--bg-surface);
+    border: 3px solid var(--border-strong);
+    box-shadow: 3px 3px 0 var(--border-strong);
+    overflow: hidden;
+  }
+  .con-meter-cell {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 2px 7px;
+    border-right: 2px solid var(--border-strong);
+    line-height: 1.1;
+  }
+  .con-meter-cell:last-child {
+    border-right: none;
   }
 
   .wb-icon-btn {
