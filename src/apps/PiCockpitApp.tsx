@@ -180,10 +180,10 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
         </div>
 
         <div
-          className="w-[40%] min-w-[280px] h-full border-l flex flex-col overflow-hidden"
-          style={{ borderColor: 'var(--border-subtle)' }}
+          className="w-[40%] min-w-[280px] h-full border-l-4 flex flex-col overflow-hidden"
+          style={{ borderColor: 'var(--border-strong)' }}
         >
-          {/* 右上 60%：实时视觉流 + 顶部 24px 切换条 + 底部 26px 极窄结果信息条 */}
+          {/* 右上 60%：实时视觉流 + 顶部切换条 + 底部极窄结果信息条 */}
           <div className="h-[60%] min-h-0 flex flex-col overflow-hidden">
             <SectionErrorBoundary name="SCARA 实时视觉画面">
               <PiVisionLivePane
@@ -196,8 +196,8 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
 
           {/* 右下 40%：左严格 1:1 全高正方形地图 + 右赛场核心数据仪表卡 */}
           <div
-            className="flex-1 min-h-0 border-t flex overflow-hidden"
-            style={{ borderColor: 'var(--border-subtle)' }}
+            className="flex-1 min-h-0 border-t-4 flex overflow-hidden"
+            style={{ borderColor: 'var(--border-strong)' }}
           >
             <div className="aspect-square h-full max-w-[58%] shrink-0 flex flex-col overflow-hidden">
               <SectionErrorBoundary name="实时定位地图">

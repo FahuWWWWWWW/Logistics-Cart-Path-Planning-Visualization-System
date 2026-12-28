@@ -339,11 +339,23 @@ const VisionScaraWorkspace: React.FC = () => {
         />
       </SectionErrorBoundary>
 
-      {/* 右侧 340px 结构化 4 分页调参 & 2.1 SCARA 验收栏 */}
+      {/* 右侧 348px 构成主义 4 分页调参 & 2.1 SCARA 验收栏 */}
       <aside
-        className="w-full lg:w-[348px] shrink-0 border-t lg:border-t-0 lg:border-l p-3 flex flex-col gap-2.5 overflow-hidden text-xs"
-        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+        className="w-full lg:w-[348px] shrink-0 border-t-4 lg:border-t-0 lg:border-l-4 p-3 flex flex-col gap-3 overflow-hidden text-xs"
+        style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}
       >
+        <div className="flex items-center justify-between gap-2 shrink-0 pb-2 border-b-[3px]" style={{ borderColor: 'var(--border-strong)' }}>
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="con-agitprop-tag text-[10px] !py-0.5 !px-1.5">WS-02</span>
+            <span className="font-display font-black text-xs tracking-wide truncate" style={{ color: 'var(--text-primary)' }}>
+              SCARA &amp; 视觉联调
+            </span>
+          </div>
+          <span className={`wb-badge text-[10px] ${connected ? 'wb-badge-success' : 'wb-badge-warning'}`}>
+            {connected ? 'ONLINE' : 'STANDBY'}
+          </span>
+        </div>
+
         <div className="wb-segmented grid grid-cols-4 w-full shrink-0">
           <button
             onClick={() => {

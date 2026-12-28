@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Layers, Plus, Trash2 } from 'lucide-react';
 import { LabColorRange, SampleLabResponse } from '../../core/visionClient';
+import ConSelect from '../../components/ui/ConSelect';
 
 interface LabColorTunerTabProps {
   connected: boolean;
@@ -49,19 +50,20 @@ export const LabColorTunerTab: React.FC<LabColorTunerTabProps> = ({
 
   return (
     <div className="space-y-2.5">
-      <div className="flex items-center gap-1.5">
-        <select
+      <div className="flex items-center gap-2">
+        <ConSelect
           value={selectedColor}
           disabled={!connected || colorKeys.length === 0}
-          onChange={(e) => onSelectColor(e.target.value)}
-          className="wb-input font-mono-num text-[11px]"
-        >
-          {colorKeys.map((k) => (
-            <option key={k} value={k}>
-              {k}
-            </option>
-          ))}
-        </select>
+          onChange={onSelectColor}
+          size="sm"
+          className="flex-1 min-w-0 font-mono-num"
+          ariaLabel="选择LAB颜色配置项"
+          options={
+            colorKeys.length > 0
+              ? colorKeys.map((k) => ({ value: k, badge: 'LAB', label: k }))
+              : [{ value: '', label: '未连接视觉服务' }]
+          }
+        />
         <button
           disabled={!connected}
           onClick={onEnsureSixColors}

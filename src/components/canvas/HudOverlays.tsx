@@ -2,23 +2,15 @@ import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   Activity,
   Compass,
-  Cpu,
   Database,
-  Laptop,
   Minimize2,
-  Minus,
-  Monitor,
-  Moon,
   MoreHorizontal,
-  OctagonAlert,
   Play,
   Plug,
   QrCode,
   Radio,
   RefreshCw,
   ShieldCheck,
-  Square,
-  Sun,
   Target,
   Usb,
   Video,
@@ -26,6 +18,18 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import {
+  ConChipIcon,
+  ConEstopIcon,
+  ConPcIcon,
+  ConThemeAutoIcon,
+  ConThemeMoonIcon,
+  ConThemeSunIcon,
+  ConWinCloseIcon,
+  ConWinMaxIcon,
+  ConWinMinIcon,
+  ConWinRestoreIcon,
+} from '../icons/ConstructivismIcons';
 import { BlackboxReport, isElectronDesktop, MATCH_PHASE_LABELS, SerialTransportMode, TelemetryState, WorkbenchRole } from '../../types';
 import { FW_CFG } from '../../core/constants';
 import { getVisionStreamUrl, VisionHealthResponse, VisionViewType } from '../../core/visionClient';
@@ -377,11 +381,18 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
   const isPiMode = workbenchRole === 'pi';
   const hasRealVoltage = isSerialConnected && telemetry.busVoltage > 0.5;
   const isLowBatt = hasRealVoltage && telemetry.busVoltage < FW_CFG.LOW_BATTERY_V;
-  const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
+  const ThemeIcon = theme === 'dark' ? ConThemeMoonIcon : theme === 'light' ? ConThemeSunIcon : ConThemeAutoIcon;
 
+  const [isMaximized, setIsMaximized] = useState(false);
   const [collapseLevel, setCollapseLevel] = useState<0 | 1 | 2 | 3 | 4>(0);
   const [measureTick, setMeasureTick] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isDesktop || !window.gcDesktop) return;
+    window.gcDesktop.isMaximized().then(setIsMaximized).catch(() => {});
+    return window.gcDesktop.onMaximizedChange(setIsMaximized);
+  }, [isDesktop]);
 
   const headerRef = useRef<HTMLElement>(null);
   const leftRef = useRef<HTMLDivElement>(null);
@@ -460,10 +471,10 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
   return (
     <header
       ref={headerRef}
-      className={`${isPiMode ? 'h-10' : 'h-12'} shrink-0 px-2.5 sm:px-3 border-b flex items-center justify-between gap-2 select-none z-30 ${isDesktop ? 'app-drag' : ''}`}
+      className={`${isPiMode ? 'h-11' : 'h-12'} shrink-0 px-2.5 sm:px-3 border-b-4 flex items-center justify-between gap-2 select-none z-30 ${isDesktop ? 'app-drag' : ''}`}
       style={{
-        backgroundColor: 'var(--bg-surface)',
-        borderColor: 'var(--border-subtle)',
+        backgroundColor: 'var(--bg-panel)',
+        borderColor: 'var(--border-strong)',
       }}
     >
       {/* 左侧：品牌标识 + 双端模式切换 + MCU 实时连接/电压状态 */}
@@ -500,7 +511,7 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
             className={`wb-seg-btn !py-0.5 !px-2 text-[11px] ${workbenchRole === 'pc' ? 'active' : ''}`}
             title="切回 PC 调试端（完整路线编辑/串口固化/黑匣子详表）"
           >
-            <Laptop className="w-3 h-3" />
+            <ConPcIcon className="w-3.5 h-3.5" />
             {showRoleText && <span>{collapseLevel === 0 ? 'PC 调试' : 'PC'}</span>}
           </button>
           <button
@@ -508,7 +519,7 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
             className={`wb-seg-btn !py-0.5 !px-2 text-[11px] ${workbenchRole === 'pi' ? 'active' : ''}`}
             title="保持 Raspberry Pi 端侧零触控赛场驾驶舱"
           >
-            <Cpu className="w-3 h-3" />
+            <ConChipIcon className="w-3.5 h-3.5" />
             {showRoleText && <span>{collapseLevel === 0 ? 'Pi 端侧' : 'Pi'}</span>}
           </button>
         </div>
@@ -579,38 +590,39 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
         )}
       </div>
 
-      {/* 中间：PC 监控模式专用图例 + 路线净空校验（空间不足自动隐藏，不挤压两侧） */}
+      {/* 中间：PC 监控模式专用图例 + 路线净空校验（构成主义三色硬分段块，零彩虹渐变） */}
       {showCenterLegend && (
         <div
-          className="flex items-center gap-2.5 px-2.5 py-1 rounded-full border text-[11px] font-mono-num whitespace-nowrap shrink-0"
+          className="flex items-center gap-2.5 px-2.5 py-1 border-2 text-[11px] font-mono-num whitespace-nowrap shrink-0"
           style={{
             backgroundColor: 'var(--bg-elevated)',
-            borderColor: 'var(--border-subtle)',
-            color: 'var(--text-secondary)',
+            borderColor: 'var(--border-strong)',
+            color: 'var(--text-primary)',
           }}
         >
           <span className="inline-flex items-center gap-1.5">
             <span>0.08</span>
-            <span
-              className="inline-block w-9 h-1.5 rounded-full"
-              style={{ background: 'linear-gradient(90deg, #f59e0b 0%, #22d3ee 50%, #10b981 100%)' }}
-            />
-            <span>Vmax</span>
+            <span className="inline-flex items-center border border-[#1a1a1a] h-2 w-9">
+              <span className="flex-1 h-full bg-[#1a1a1a]" />
+              <span className="flex-1 h-full bg-[#d4a843]" />
+              <span className="flex-1 h-full bg-[#cc0000]" />
+            </span>
+            <span>VMAX</span>
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--cyan)' }} />
+            <span className="inline-block w-2 h-2 border border-[#1a1a1a]" style={{ backgroundColor: 'var(--color-poster-red)' }} />
             <span className="font-sans">边走边转</span>
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--warning)' }} />
+            <span className="inline-block w-2 h-2 border border-[#1a1a1a]" style={{ backgroundColor: 'var(--color-gold)' }} />
             <span className="font-sans">原地转身</span>
           </span>
           {hasCteOverlay && (
-            <span className="inline-flex items-center gap-1 pl-2 border-l" style={{ borderColor: 'var(--border-strong)' }}>
+            <span className="inline-flex items-center gap-1 pl-2 border-l-2" style={{ borderColor: 'var(--border-strong)' }}>
               <span>CTE</span>
-              <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full bg-[#10b981]" />&lt;15</span>
-              <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full bg-[#f59e0b]" />35</span>
-              <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 rounded-full bg-[#f43f5e]" />&gt;35</span>
+              <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 bg-[#1a1a1a]" />&lt;15</span>
+              <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 bg-[#d4a843]" />35</span>
+              <span className="inline-flex items-center gap-0.5"><span className="w-2 h-2 bg-[#cc0000]" />&gt;35</span>
             </span>
           )}
           <span
@@ -803,14 +815,14 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
 
         {showZoomInline && onZoomIn && onZoomOut && onResetZoom && (
           <div
-            className="inline-flex items-center px-1 py-0.5 rounded-full border gap-0.5 font-mono-num text-[10px]"
-            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
+            className="inline-flex items-center px-1 py-0.5 border-2 gap-0.5 font-mono-num text-[10px]"
+            style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)' }}
             title="全局界面缩放（Ctrl+滚轮 / Ctrl+= / Ctrl+- / Ctrl+0）"
           >
             <button
               type="button"
               onClick={onZoomOut}
-              className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)]"
+              className="w-5 h-5 flex items-center justify-center hover:bg-[var(--bg-hover)] hover:text-[#1a1a1a]"
               title="缩小界面"
             >
               -
@@ -818,8 +830,8 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
             <button
               type="button"
               onClick={onResetZoom}
-              className="px-1 rounded hover:bg-[var(--bg-hover)] min-w-[32px] text-center"
-              style={{ color: uiScalePercent !== 100 ? 'var(--accent-text)' : 'var(--text-secondary)' }}
+              className="px-1 hover:bg-[var(--bg-hover)] hover:text-[#1a1a1a] min-w-[32px] text-center font-black"
+              style={{ color: uiScalePercent !== 100 ? 'var(--accent-text)' : 'var(--text-primary)' }}
               title="重置为 100%"
             >
               {uiScalePercent}%
@@ -827,7 +839,7 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
             <button
               type="button"
               onClick={onZoomIn}
-              className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)]"
+              className="w-5 h-5 flex items-center justify-center hover:bg-[var(--bg-hover)] hover:text-[#1a1a1a]"
               title="放大界面"
             >
               +
@@ -836,10 +848,11 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
               <button
                 type="button"
                 onClick={onCycleTheme}
-                className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] ml-0.5"
+                className="w-5 h-5 flex items-center justify-center border-l-2 hover:bg-[var(--bg-hover)] hover:text-[#1a1a1a] ml-0.5 pl-0.5"
+                style={{ borderColor: 'var(--border-strong)' }}
                 title="切换深/浅色主题"
               >
-                <ThemeIcon className="w-3 h-3" />
+                <ThemeIcon className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
@@ -847,44 +860,44 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
 
         <button
           onClick={onEmergencyStop}
-          className={`wb-btn wb-btn-danger ${isPiMode ? 'text-[11px] !py-1 !px-2.5' : 'text-xs !px-3'} font-mono-num whitespace-nowrap`}
+          className={`wb-btn wb-btn-danger con-angle-pos3 ${isPiMode ? 'text-[11px] !py-1 !px-2.5' : 'text-xs !px-3'} font-mono-num whitespace-nowrap`}
           title="紧急制动 E-STOP（最高优先级）"
         >
-          <OctagonAlert className="w-3.5 h-3.5" />
+          <ConEstopIcon className="w-4 h-4" />
           <span>E-STOP</span>
         </button>
 
         {isDesktop && window.gcDesktop && (
           <div
-            className="app-no-drag inline-flex items-center ml-0.5 pl-1.5 border-l gap-0.5"
-            style={{ borderColor: 'var(--border-subtle)' }}
+            className="app-no-drag inline-flex items-center ml-0.5 pl-1.5 border-l-2 gap-0.5"
+            style={{ borderColor: 'var(--border-strong)' }}
           >
             <button
               type="button"
               onClick={() => window.gcDesktop?.minimize()}
-              className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
-              style={{ color: 'var(--text-secondary)' }}
+              className="w-7 h-7 flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--color-ink)]"
+              style={{ color: 'var(--text-primary)' }}
               title="最小化"
             >
-              <Minus className="w-3.5 h-3.5" />
+              <ConWinMinIcon className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
-              onClick={() => window.gcDesktop?.toggleMaximize()}
-              className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
-              style={{ color: 'var(--text-secondary)' }}
-              title="最大化 / 还原"
+              onClick={() => window.gcDesktop?.toggleMaximize().then(setIsMaximized)}
+              className="w-7 h-7 flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--color-ink)]"
+              style={{ color: 'var(--text-primary)' }}
+              title={isMaximized ? '向下还原窗口' : '最大化窗口'}
             >
-              <Square className="w-3 h-3" />
+              {isMaximized ? <ConWinRestoreIcon className="w-3.5 h-3.5" /> : <ConWinMaxIcon className="w-3.5 h-3.5" />}
             </button>
             <button
               type="button"
               onClick={() => window.gcDesktop?.close()}
-              className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors hover:bg-[#e11d48] hover:text-white"
-              style={{ color: 'var(--text-secondary)' }}
+              className="w-7 h-7 flex items-center justify-center transition-colors hover:bg-[var(--color-poster-red)] hover:text-[var(--color-aged-paper)]"
+              style={{ color: 'var(--text-primary)' }}
               title="关闭桌面客户端"
             >
-              <X className="w-3.5 h-3.5" />
+              <ConWinCloseIcon className="w-3.5 h-3.5" />
             </button>
           </div>
         )}

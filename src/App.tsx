@@ -1,4 +1,4 @@
-import React, { Suspense, useCallback, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { WorkbenchRole } from './types';
 import { AppToastProvider, useAppToast } from './contexts/AppToastContext';
 import { CommProvider } from './contexts/CommContext';
@@ -11,6 +11,31 @@ const PiCockpitApp = React.lazy(() => import('./apps/PiCockpitApp'));
 const PcStudioApp = React.lazy(() => import('./apps/PcStudioApp'));
 
 const WORKBENCH_ROLE_KEY = 'gc2027_workbench_role_v1';
+const PERF_LITE_KEY = 'gc2027_perf_lite_v1';
+
+/** 仅在真正低配 ARM Linux 树莓派硬件或显式 ?perf=lite 时默认开启省电静音，PC 端预览 PI 保留全部 P5 动效 */
+function isLowPowerPiHardware(): boolean {
+  try {
+    if (new URLSearchParams(window.location.search).get('perf') === 'lite') return true;
+    const ua = navigator.userAgent || '';
+    return /linux/i.test(ua) && /(arm|aarch64|raspberry)/i.test(ua);
+  } catch {
+    return false;
+  }
+}
+
+function syncPerfLiteForRole(role: WorkbenchRole) {
+  try {
+    if (role === 'pi') {
+      document.documentElement.classList.toggle('perf-lite', isLowPowerPiHardware());
+    } else {
+      const userSavedLite = localStorage.getItem(PERF_LITE_KEY) === '1';
+      document.documentElement.classList.toggle('perf-lite', userSavedLite);
+    }
+  } catch {
+    // ignore
+  }
+}
 
 function getInitialWorkbenchRole(): WorkbenchRole {
   try {
@@ -28,8 +53,13 @@ const RoleRouter: React.FC = () => {
   const { pushToast } = useAppToast();
   const [role, setRole] = useState<WorkbenchRole>(getInitialWorkbenchRole);
 
+  useEffect(() => {
+    syncPerfLiteForRole(role);
+  }, [role]);
+
   const handleSwitchRole = useCallback(
     (nextRole: WorkbenchRole) => {
+      syncPerfLiteForRole(nextRole);
       setRole(nextRole);
       try {
         localStorage.setItem(WORKBENCH_ROLE_KEY, nextRole);
@@ -37,8 +67,7 @@ const RoleRouter: React.FC = () => {
         // ignore
       }
       if (nextRole === 'pi') {
-        document.documentElement.classList.add('perf-lite');
-        pushToast('已切入「Raspberry Pi 7 寸零触控赛场轻壳」（已隔离 PC 调试模块）', 'info');
+        pushToast('已切入「Raspberry Pi 7 寸零触控赛场驾驶舱」', 'info');
       } else {
         pushToast('已切入「PC 工程调试工作台」', 'info');
       }

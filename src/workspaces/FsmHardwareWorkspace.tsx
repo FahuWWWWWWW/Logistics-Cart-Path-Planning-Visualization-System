@@ -47,12 +47,15 @@ const FsmHardwareWorkspace: React.FC = () => {
       style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' }}
     >
       <div className="max-w-7xl mx-auto space-y-3.5">
-        {/* 顶部栏：工作台标识 + 自动轮询开关 + 拉取/离线虚拟车入口 */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        {/* 顶部构成主义重工业报头：工作台标识 + 自动轮询开关 + 拉取/离线虚拟车入口 */}
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b-4"
+          style={{ borderColor: 'var(--border-strong)' }}
+        >
           <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="ef-tag">WS-03</span>
-              <h2 className="text-base font-bold">整车状态机联锁与硬件传感器诊断台</h2>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="con-agitprop-tag text-[11px]">WS-03</span>
+              <h2 className="text-base font-black tracking-wide">整车状态机联锁与硬件传感器诊断台</h2>
               <span
                 className={`wb-badge text-[10px] ${
                   serial.isConnected
@@ -83,20 +86,20 @@ const FsmHardwareWorkspace: React.FC = () => {
             )}
 
             <label
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[4px] border text-xs cursor-pointer select-none"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border-[3px] text-xs font-black cursor-pointer select-none"
               style={{
-                backgroundColor: autoPoll && serial.isConnected ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                borderColor: autoPoll && serial.isConnected ? 'var(--accent)' : 'var(--border-subtle)',
-                color: 'var(--text-primary)',
+                backgroundColor: autoPoll && serial.isConnected ? 'var(--color-gold)' : 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+                color: autoPoll && serial.isConnected ? 'var(--color-ink)' : 'var(--text-primary)',
+                boxShadow: '3px 3px 0 var(--border-strong)',
               }}
             >
               <input
                 type="checkbox"
                 checked={autoPoll}
                 onChange={(e) => setAutoPoll(e.target.checked)}
-                className="accent-[var(--accent)]"
               />
-              <Radio className="w-3.5 h-3.5" style={{ color: autoPoll && serial.isConnected ? 'var(--accent)' : 'var(--text-muted)' }} />
+              <Radio className="w-3.5 h-3.5" />
               <span>2Hz 自动采样</span>
             </label>
 
@@ -114,14 +117,18 @@ const FsmHardwareWorkspace: React.FC = () => {
         {/* 虚拟下位机专属硬件故障注入验测条（一键验出红警波形与自检阻断） */}
         {serial.isMockSession && (
           <div
-            className="px-3 py-2 rounded-[4px] border flex flex-wrap items-center justify-between gap-2 text-xs"
-            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--cyan)' }}
+            className="px-3 py-2.5 border-[3px] flex flex-wrap items-center justify-between gap-2.5 text-xs"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: '4px 4px 0 var(--color-poster-red)',
+            }}
           >
-            <span className="font-semibold flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--cyan)' }}>
+            <span className="font-black flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--accent-text)' }}>
               <Wrench className="w-3.5 h-3.5" />
               <span>虚拟硬件故障注入（实时验证示波器警戒线与自检阻断）：</span>
             </span>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => serial.updateMockFaults({ lowBattery: !serial.mockFaults.lowBattery })}
