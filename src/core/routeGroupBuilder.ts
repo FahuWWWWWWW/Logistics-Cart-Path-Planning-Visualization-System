@@ -36,7 +36,7 @@ import {
 import { buildDilatedOccupancyGrid, planAStarSegment } from './astar';
 
 export const ROUTE_GROUPS_STORAGE_KEY = 'gc2027_route_groups_v1';
-export const ROUTE_GROUPS_SCHEMA_VERSION = 6;
+export const ROUTE_GROUPS_SCHEMA_VERSION = 7;
 
 export interface PersistedGroupsStore {
   schemaVersion?: number;

@@ -187,4 +187,18 @@ describe('核心算法回归护栏（任务码 / 拓扑与A* / 物理轨迹 / SA
     expect(migrated.segments[3].cornerRadiusM).toBeCloseTo(0.2, 3);
     expect(migrated.segments[3].waypoints.some((w) => Math.hypot(w.x - 0.29, w.y - 2.11) < 0.005)).toBe(true);
   });
+
+  it('全部内置路线组（含 P1 STD / P2 STD / P1 MAX / 绕障组）全 8 段 0 碰撞（消除 P2 返航擦粗加工区）', () => {
+    const groups = createBuiltinRouteGroups();
+    expect(groups.length).toBeGreaterThanOrEqual(4);
+    for (const g of groups) {
+      let prevYaw = g.startParking === 'parking2' ? 180 : 180;
+      for (const seg of g.segments) {
+        const traj = buildSegmentTrajectory(seg, prevYaw, g.obstacles);
+        const col = checkSegmentCollision(traj, g.obstacles);
+        expect(col.isSafe, `${g.name} SEG${seg.index + 1} (${seg.name}) 碰擦 ${col.worstSample?.blockerName}`).toBe(true);
+        prevYaw = seg.goalYawDeg;
+      }
+    }
+  });
 });

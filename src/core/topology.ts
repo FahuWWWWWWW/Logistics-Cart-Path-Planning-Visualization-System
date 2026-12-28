@@ -192,7 +192,7 @@ export function findBestTopoNodePath(
   return nodes;
 }
 
-/** 合并共线中间点，保持最短且干净的稀疏拐点序列 */
+/** 合并共线中间点，保持最短且干净的稀疏拐点序列（严格以 12mm 垂距为门限，避免误删安全中轴过境点） */
 function pruneCollinearWorldPoints(pts: WorldPoint[]): WorldPoint[] {
   if (pts.length <= 2) return pts;
   const out: WorldPoint[] = [pts[0]];
@@ -204,9 +204,12 @@ function pruneCollinearWorldPoints(pts: WorldPoint[]): WorldPoint[] {
     const d2 = dist2d(b.x, b.y, c.x, c.y);
     if (d1 < 0.015) continue;
     if (d2 < 0.015) continue;
+    const chord = dist2d(a.x, a.y, c.x, c.y);
+    const crossArea2 = Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+    const perpDist = chord > 1e-6 ? crossArea2 / chord : Infinity;
     const cross = Math.abs(((b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)) / (d1 * d2));
     const dot = ((b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y)) / (d1 * d2);
-    if (cross < 0.08 && dot > 0.99) {
+    if (perpDist < 0.012 && cross < 0.08 && dot > 0.99) {
       continue;
     }
     out.push(b);
@@ -220,11 +223,12 @@ function pruneCollinearWorldPoints(pts: WorldPoint[]): WorldPoint[] {
   return out;
 }
 
-/** 中间过境工位节点（非本段起止停靠点）拐入/拐出中央窄道时的外环标准正交中轴交点，避免绕向贴边抓取点 */
+/** 中间过境工位节点（非本段起止停靠点）拐入/拐出外环与中央窄道时的绝对安全中轴交点
+ *  注：左外环粗加工区 xMax=0.150 与禁区1/3 xMin=0.550 的严格正中轴为 x=0.350（两侧各留 +50mm 裕量） */
 const TRANSIT_AXIS_NODE: Partial<Record<TopoNodeId, WorldPoint>> = {
   F: { x: 2.080, y: 1.200 },
-  D: { x: 0.320, y: 1.200 },
-  B: { x: 1.200, y: 2.080 },
+  D: { x: 0.350, y: 1.200 },
+  B: { x: 1.200, y: 2.050 },
   H: { x: 1.200, y: 0.250 },
 };
 
@@ -259,14 +263,13 @@ export function planTopologySegment(
   const rawPts: WorldPoint[] = [startPt];
   for (let i = 0; i < nodePath.length; i++) {
     const nid = nodePath[i];
-    // 外环直穿路过侧边工位口 (C-F-I / A-D-G / A-B-C) 时省略过境工位节点，保持外环笔直不蛇形
+    // 仅右外环 C-F-I（原料区圆盘仅伸入 85mm，净空充足）直穿省略 F 保持笔直；
+    // 左外环 A-D-G（粗加工区伸入 150mm）与顶外环 A-B-C（暂存区伸入 150mm）必须保留安全中轴过境点 D/B，防止 A/C 外移后弦线擦碰功能区
     if (i > 0 && i < nodePath.length - 1) {
       const prev = nodePath[i - 1];
       const next = nodePath[i + 1];
       const isOuterBypass =
-        (nid === 'F' && ((prev === 'C' && next === 'I') || (prev === 'I' && next === 'C'))) ||
-        (nid === 'D' && ((prev === 'A' && next === 'G') || (prev === 'G' && next === 'A'))) ||
-        (nid === 'B' && ((prev === 'A' && next === 'C') || (prev === 'C' && next === 'A')));
+        nid === 'F' && ((prev === 'C' && next === 'I') || (prev === 'I' && next === 'C'));
       if (isOuterBypass) continue;
     }
     const n = effectiveNodeMap[nid];
