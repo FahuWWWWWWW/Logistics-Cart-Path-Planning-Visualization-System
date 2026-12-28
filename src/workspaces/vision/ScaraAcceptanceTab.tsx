@@ -51,7 +51,7 @@ function toSvgY(yMm: number): number {
 }
 
 /**
- * ④ 2.1 SCARA 落点可达性雷达 & 视觉→执行验收子页
+ * ④ 2.1 SCARA 末端可达性图 & 视觉→执行验收子页
  * 职责严格聚焦赛场验收：核验落点是否在 2.1 工作空间内、转发视觉偏置 ARM_OFFSET、查看执行结果流水
  * （电机 MIT PID / 2EC 写零点保留在独立 Tools/scara_sim 实验室工装，避免赛场误触）
  */
@@ -137,7 +137,7 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
 
   return (
     <div className="space-y-2.5 text-[11px]">
-      {/* 2.1 SCARA 2D 落点可达性雷达 */}
+      {/* 2.1 SCARA 2D 末端可达性图 */}
       <div
         className="p-2.5 rounded-xl border space-y-2"
         style={{ backgroundColor: 'var(--bg-elevated)', borderColor: ik.safe ? 'var(--border-subtle)' : 'var(--danger)' }}
@@ -149,7 +149,7 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
             ) : (
               <AlertTriangle className="w-3.5 h-3.5" style={{ color: 'var(--danger)' }} />
             )}
-            <span>2.1 落点可达性雷达</span>
+            <span>2.1 末端可达性图</span>
           </span>
           <span className="text-[10px] font-mono-num font-bold" style={{ color: statusColor }}>
             {ik.safe ? `安全 · μ=${ik.muMinDeg.toFixed(0)}°` : ik.status}
