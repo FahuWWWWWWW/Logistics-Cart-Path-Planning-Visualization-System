@@ -203,29 +203,26 @@ const SegmentList: React.FC<SegmentListProps> = ({
                 onSelect(idx);
               }
             }}
-            className="group relative w-full text-left px-2.5 py-1.5 rounded-[4px] border transition-colors flex items-center gap-2.5 cursor-pointer overflow-hidden hover:bg-[var(--bg-hover)]"
+            className="group relative w-full text-left px-2.5 py-2 border-[3px] transition-all duration-100 ease-linear flex items-center gap-2.5 cursor-pointer overflow-hidden hover:bg-[var(--color-gold)] hover:text-[#1a1a1a]"
             style={{
-              backgroundColor: isSelected ? 'var(--bg-elevated)' : 'transparent',
+              backgroundColor: isSelected ? 'var(--bg-elevated)' : 'var(--bg-surface)',
               borderColor: isSelected
-                ? 'var(--border-accent)'
+                ? 'var(--color-poster-red)'
                 : isUnsafe
-                  ? 'var(--danger)'
-                  : 'transparent',
+                  ? 'var(--color-poster-red)'
+                  : 'var(--border-strong)',
+              boxShadow: isSelected ? '4px 4px 0 var(--color-poster-red)' : '2px 2px 0 var(--border-strong)',
             }}
           >
-            {isSelected && (
-              <span
-                className="absolute left-0 top-1 bottom-1 w-[2px]"
-                style={{ backgroundColor: seg.color }}
-              />
-            )}
-            {/* 精密序号 */}
+            {/* 构成主义斜切编号印章 (-3°) */}
             <div
-              className="w-5 h-5 rounded-[3px] font-mono-num text-[10px] font-bold flex items-center justify-center shrink-0"
+              className={`w-6 h-6 font-mono-num text-[11px] font-black flex items-center justify-center shrink-0 border-2 ${
+                isSelected ? 'con-angle-neg3' : ''
+              }`}
               style={{
-                backgroundColor: isSelected ? 'var(--accent)' : 'var(--bg-elevated)',
-                color: isSelected ? 'var(--accent-fg)' : seg.color,
-                border: isSelected ? 'none' : `1px solid ${seg.color}44`,
+                backgroundColor: isSelected ? 'var(--color-poster-red)' : 'var(--color-ink)',
+                color: 'var(--color-aged-paper)',
+                borderColor: 'var(--border-strong)',
               }}
             >
               {String(idx + 1).padStart(2, '0')}
@@ -233,13 +230,13 @@ const SegmentList: React.FC<SegmentListProps> = ({
 
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-xs font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                <span className="text-xs font-black truncate uppercase" style={{ color: 'var(--text-primary)' }}>
                   {seg.name}
                 </span>
                 {hasPivot && (
                   <span
-                    className="inline-flex items-center gap-0.5 text-[9px] px-1.5 py-0.5 rounded-full font-semibold shrink-0"
-                    style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
+                    className="inline-flex items-center gap-0.5 text-[9px] px-1.5 py-0.5 border-2 font-black uppercase shrink-0 con-angle-pos3"
+                    style={{ backgroundColor: 'var(--color-gold)', borderColor: 'var(--border-strong)', color: '#1a1a1a' }}
                     title={`旋转允许点原地 S 曲线转身 (${traj?.pivot?.effectiveTimeS.toFixed(2)}s)`}
                   >
                     <RotateCw className="w-2.5 h-2.5" />
@@ -248,8 +245,8 @@ const SegmentList: React.FC<SegmentListProps> = ({
                 )}
                 {!hasPivot && hasMovingRot && (
                   <span
-                    className="text-[9px] px-1.5 py-0.5 rounded-full font-semibold shrink-0"
-                    style={{ backgroundColor: 'var(--cyan-soft)', color: 'var(--cyan)' }}
+                    className="text-[9px] px-1.5 py-0.5 border-2 font-black uppercase shrink-0"
+                    style={{ backgroundColor: 'var(--color-ink)', borderColor: 'var(--border-strong)', color: 'var(--color-aged-paper)' }}
                     title="宽安全区连续边走边转不停车"
                   >
                     边走边转

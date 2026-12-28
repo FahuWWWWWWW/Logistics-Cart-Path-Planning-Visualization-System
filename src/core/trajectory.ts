@@ -778,19 +778,19 @@ export function buildSegmentTrajectory(
   };
 }
 
-/** 速度映射热力色（低速琥珀/红 -> 中速青 -> 高速翠绿） */
+/** 速度映射热力色（构成主义三色纪律：低速墨黑 #1a1a1a -> 中速工业金 #d4a843 -> 高速宣传红 #cc0000） */
 export function velocityToColor(v: number, vMax: number): string {
   const ratio = clamp(vMax > 1e-3 ? v / vMax : 0, 0, 1);
   if (ratio < 0.5) {
     const t = ratio / 0.5;
-    const r = Math.round(245 + (6 - 245) * t);
-    const g = Math.round(158 + (182 - 158) * t);
-    const b = Math.round(11 + (212 - 11) * t);
+    const r = Math.round(26 + (212 - 26) * t);
+    const g = Math.round(26 + (168 - 26) * t);
+    const b = Math.round(26 + (67 - 26) * t);
     return `rgb(${r},${g},${b})`;
   }
   const t = (ratio - 0.5) / 0.5;
-  const r = Math.round(6 + (34 - 6) * t);
-  const g = Math.round(182 + (197 - 182) * t);
-  const b = Math.round(212 + (94 - 212) * t);
+  const r = Math.round(212 + (204 - 212) * t);
+  const g = Math.round(168 + (0 - 168) * t);
+  const b = Math.round(67 + (0 - 67) * t);
   return `rgb(${r},${g},${b})`;
 }

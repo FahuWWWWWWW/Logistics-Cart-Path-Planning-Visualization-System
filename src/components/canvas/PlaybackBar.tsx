@@ -58,11 +58,10 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
 
   return (
     <div
-      className="relative px-3 py-2 border-t flex flex-col gap-2 shrink-0 select-none z-20"
+      className="relative px-3 py-2 border-t-4 flex flex-col gap-2 shrink-0 select-none z-20"
       style={{
-        borderColor: 'var(--border-subtle)',
+        borderColor: 'var(--border-strong)',
         backgroundColor: 'var(--bg-panel)',
-        backdropFilter: 'var(--dock-blur)',
       }}
     >
       {/* 可折叠交互式物理波形剖析条 */}
@@ -83,7 +82,7 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
       <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={onTogglePlay}
-          className="wb-btn wb-btn-primary !px-3 !py-1.5 text-[11px] shrink-0"
+          className="wb-btn wb-btn-primary con-angle-neg3 !px-3.5 !py-1.5 text-[11.5px] shrink-0"
           title="播放 / 暂停物理仿真 (Space)"
         >
           {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}

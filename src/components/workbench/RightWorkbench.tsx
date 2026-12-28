@@ -148,11 +148,11 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
 
   return (
     <aside
-      className="relative shrink-0 border-l flex flex-col overflow-hidden"
+      className="relative shrink-0 border-l-4 flex flex-col overflow-hidden"
       style={{
         width,
         backgroundColor: 'var(--bg-surface)',
-        borderColor: 'var(--border-subtle)',
+        borderColor: 'var(--border-strong)',
       }}
     >
       {/* 可拖拽左边缘分隔条（支持双击一键恢复 400px 默认宽） */}
@@ -164,15 +164,15 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
         }}
         onDoubleClick={() => setWidth(clampInspectorWidth(DEFAULT_INSPECTOR_W))}
         title="左右拖拽调整属性检查器宽度 · 双击恢复默认 400px"
-        className="absolute left-0 top-0 bottom-0 w-1.5 z-20 cursor-col-resize hover:bg-[var(--cyan-border)] transition-colors"
+        className="absolute left-0 top-0 bottom-0 w-2 z-20 cursor-col-resize hover:bg-[var(--color-poster-red)] transition-colors"
       />
 
-      {/* Linear / Foxglove 极简下划线三页签 + 收起按钮（彻底去掉厚重胶囊框） */}
+      {/* 构成主义硬派三页签栏（4px 粗黑底分隔 + 红黑反转选中块） */}
       <div
-        className="px-3 h-10 border-b flex items-center justify-between gap-2 shrink-0 select-none"
-        style={{ borderColor: 'var(--border-subtle)' }}
+        className="px-2 h-12 border-b-4 flex items-center justify-between gap-1.5 shrink-0 select-none"
+        style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-elevated)' }}
       >
-        <div className="flex-1 flex items-center gap-1 h-full">
+        <div className="flex-1 flex items-center gap-1.5 h-7">
           {tabs.map((t) => {
             const Icon = t.icon;
             const isActive = activeTab === t.id;
@@ -180,24 +180,25 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
               <button
                 key={t.id}
                 onClick={() => onTabChange(t.id)}
-                className="relative flex-1 h-full inline-flex items-center justify-center gap-1.5 text-[11.5px] transition-colors cursor-pointer"
+                className={`relative flex-1 h-full inline-flex items-center justify-center gap-1.5 text-[11px] font-display font-black uppercase tracking-wide border-2 transition-all duration-100 ease-linear cursor-pointer ${
+                  isActive ? 'con-angle-neg3' : 'hover:bg-[var(--color-gold)] hover:text-[#1a1a1a]'
+                }`}
                 style={{
-                  color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
-                  fontWeight: isActive ? 600 : 500,
+                  backgroundColor: isActive ? 'var(--color-poster-red)' : 'var(--bg-surface)',
+                  color: isActive ? 'var(--color-aged-paper)' : 'var(--text-primary)',
+                  borderColor: 'var(--border-strong)',
+                  boxShadow: isActive ? '3px 3px 0 var(--border-strong)' : 'none',
                 }}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">{t.label}</span>
                 {t.dot && (
                   <span
-                    className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
-                    style={{ backgroundColor: t.dot }}
-                  />
-                )}
-                {isActive && (
-                  <span
-                    className="absolute bottom-0 left-2 right-2 h-[2px] rounded-t-full"
-                    style={{ backgroundColor: 'var(--accent)' }}
+                    className="inline-block w-2 h-2 shrink-0"
+                    style={{
+                      backgroundColor: isActive ? 'var(--color-gold)' : t.dot,
+                      border: '1px solid var(--border-strong)',
+                    }}
                   />
                 )}
               </button>

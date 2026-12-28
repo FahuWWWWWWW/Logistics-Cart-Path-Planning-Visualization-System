@@ -1,25 +1,32 @@
 <!doctype html>
-<html lang="zh-CN" class="dark">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#000000" />
+    <meta name="theme-color" content="#f2e8d5" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>GC-2027 自主物流底盘 · 路径规划与遥测 HUD 工作台</title>
+    <title>GC-2027 自主物流底盘 · 构成主义工业路径与遥测工作台</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@700;900&family=JetBrains+Mono:wght@700;800&display=swap"
       rel="stylesheet"
     />
     <script>
       (function () {
-        var theme = localStorage.getItem('workbench-theme') || 'dark';
+        var MIGRATION_KEY = 'gc2027_theme_constructivism_v1';
+        if (!localStorage.getItem(MIGRATION_KEY)) {
+          localStorage.setItem('workbench-theme', 'light');
+          localStorage.setItem(MIGRATION_KEY, '1');
+        }
+        var theme = localStorage.getItem('workbench-theme') || 'light';
         var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
         var isDark = theme === 'dark' || (theme === 'system' && prefersDark);
         document.documentElement.classList.toggle('dark', isDark);
         document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+        var metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) metaTheme.setAttribute('content', isDark ? '#1a1a1a' : '#f2e8d5');
       })();
     </script>
   </head>

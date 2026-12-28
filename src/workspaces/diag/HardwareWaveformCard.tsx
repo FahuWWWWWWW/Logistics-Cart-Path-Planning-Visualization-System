@@ -14,23 +14,23 @@ interface ChannelDef {
 }
 
 const WHEEL_CURR_CHANNELS: ChannelDef[] = [
-  { key: 'fl', label: 'FL 左前', color: '#38bdf8', unit: 'mA', extract: (s) => s.wheelCurrMa[0] },
-  { key: 'fr', label: 'FR 右前', color: '#ffd01f', unit: 'mA', extract: (s) => s.wheelCurrMa[1] },
-  { key: 'rl', label: 'RL 左后', color: '#4ade80', unit: 'mA', extract: (s) => s.wheelCurrMa[2] },
-  { key: 'rr', label: 'RR 右后', color: '#f472b6', unit: 'mA', extract: (s) => s.wheelCurrMa[3] },
+  { key: 'fl', label: 'FL 左前', color: '#cc0000', unit: 'mA', extract: (s) => s.wheelCurrMa[0] },
+  { key: 'fr', label: 'FR 右前', color: '#1a1a1a', unit: 'mA', extract: (s) => s.wheelCurrMa[1] },
+  { key: 'rl', label: 'RL 左后', color: '#d4a843', unit: 'mA', extract: (s) => s.wheelCurrMa[2] },
+  { key: 'rr', label: 'RR 右后', color: '#8b4513', unit: 'mA', extract: (s) => s.wheelCurrMa[3] },
 ];
 
 const WHEEL_RPM_CHANNELS: ChannelDef[] = [
-  { key: 'fl', label: 'FL 左前', color: '#38bdf8', unit: 'RPM', extract: (s) => s.wheelRpm[0] },
-  { key: 'fr', label: 'FR 右前', color: '#ffd01f', unit: 'RPM', extract: (s) => s.wheelRpm[1] },
-  { key: 'rl', label: 'RL 左后', color: '#4ade80', unit: 'RPM', extract: (s) => s.wheelRpm[2] },
-  { key: 'rr', label: 'RR 右后', color: '#f472b6', unit: 'RPM', extract: (s) => s.wheelRpm[3] },
+  { key: 'fl', label: 'FL 左前', color: '#cc0000', unit: 'RPM', extract: (s) => s.wheelRpm[0] },
+  { key: 'fr', label: 'FR 右前', color: '#1a1a1a', unit: 'RPM', extract: (s) => s.wheelRpm[1] },
+  { key: 'rl', label: 'RL 左后', color: '#d4a843', unit: 'RPM', extract: (s) => s.wheelRpm[2] },
+  { key: 'rr', label: 'RR 右后', color: '#8b4513', unit: 'RPM', extract: (s) => s.wheelRpm[3] },
 ];
 
 const POWER_TEMP_CHANNELS: ChannelDef[] = [
-  { key: 'batt', label: '总线电压', color: '#22d3ee', unit: 'V', extract: (s) => s.battV },
-  { key: 'imu', label: 'IMU 温度', color: '#fb923c', unit: '°C', extract: (s) => s.imuTempC },
-  { key: 'arm', label: '机械臂温度', color: '#a78bfa', unit: '°C', extract: (s) => s.armTempC },
+  { key: 'batt', label: '总线电压', color: '#cc0000', unit: 'V', extract: (s) => s.battV },
+  { key: 'imu', label: 'IMU 温度', color: '#1a1a1a', unit: '°C', extract: (s) => s.imuTempC },
+  { key: 'arm', label: '机械臂温度', color: '#d4a843', unit: '°C', extract: (s) => s.armTempC },
 ];
 
 const SVG_W = 560;
@@ -192,10 +192,10 @@ export const HardwareWaveformCard: React.FC = () => {
         );
       })()}
 
-      {/* 纯 SVG 多通道波形画布 */}
+      {/* 纯 SVG 多通道波形画布（构成主义旧纸版画示波器） */}
       <div
-        className="rounded-[4px] border overflow-hidden"
-        style={{ backgroundColor: '#000000', borderColor: 'var(--border-strong)' }}
+        className="border-[3px] overflow-hidden"
+        style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
       >
         <svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="w-full h-[200px] block">
           {/* 4 条水平参考网格线 */}
@@ -209,15 +209,17 @@ export const HardwareWaveformCard: React.FC = () => {
                   y1={y}
                   x2={SVG_W - PAD_R}
                   y2={y}
-                  stroke="rgba(148, 163, 184, 0.14)"
-                  strokeWidth={1}
+                  stroke="var(--border-strong)"
+                  strokeOpacity={0.22}
+                  strokeWidth={1.2}
                 />
                 <text
                   x={PAD_L - 6}
                   y={y + 3}
                   textAnchor="end"
-                  fill="rgba(148, 163, 184, 0.7)"
+                  fill="var(--text-primary)"
                   fontSize={9}
+                  fontWeight={800}
                   fontFamily="monospace"
                 >
                   {val.toFixed(0)}
@@ -234,16 +236,17 @@ export const HardwareWaveformCard: React.FC = () => {
                 y1={toY(warnLine)}
                 x2={SVG_W - PAD_R}
                 y2={toY(warnLine)}
-                stroke={mode === 'rpm' ? 'rgba(148,163,184,0.4)' : 'rgba(239,68,68,0.65)'}
-                strokeDasharray="4 3"
-                strokeWidth={1.2}
+                stroke={mode === 'rpm' ? 'var(--text-primary)' : '#cc0000'}
+                strokeDasharray="6 3"
+                strokeWidth={2}
               />
               <text
                 x={SVG_W - PAD_R - 4}
                 y={toY(warnLine) - 4}
                 textAnchor="end"
-                fill={mode === 'rpm' ? 'rgba(148,163,184,0.65)' : '#f87171'}
-                fontSize={9}
+                fill={mode === 'rpm' ? 'var(--text-primary)' : '#cc0000'}
+                fontSize={9.5}
+                fontWeight={900}
                 fontFamily="monospace"
               >
                 {warnLabel}

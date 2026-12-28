@@ -174,10 +174,11 @@ const TelemetryProfileChart: React.FC<TelemetryProfileChartProps> = ({
 
   return (
     <div
-      className="relative w-full h-[74px] rounded-xl border overflow-hidden select-none cursor-ew-resize"
+      className="relative w-full h-[74px] border-[3px] overflow-hidden select-none cursor-ew-resize"
       style={{
-        backgroundColor: 'var(--bg-elevated)',
-        borderColor: 'var(--border-subtle)',
+        backgroundColor: 'var(--bg-surface)',
+        borderColor: 'var(--border-strong)',
+        boxShadow: 'var(--shadow-hard-sm)',
       }}
       onPointerDown={(e) => {
         draggingRef.current = true;
@@ -231,41 +232,42 @@ const TelemetryProfileChart: React.FC<TelemetryProfileChartProps> = ({
           />
         ))}
 
-        {/* 线速度 V(t) 填充 + 折线 */}
-        {velAreaD && <path d={velAreaD} fill="var(--cyan)" fillOpacity="0.16" />}
-        {velLineD && <path d={velLineD} fill="none" stroke="var(--cyan)" strokeWidth="1.8" />}
+        {/* 线速度 V(t) 实色版画填充 + 宣传红粗折线 */}
+        {velAreaD && <path d={velAreaD} fill="var(--color-poster-red)" fillOpacity="0.18" />}
+        {velLineD && <path d={velLineD} fill="none" stroke="var(--color-poster-red)" strokeWidth="2.4" />}
 
-        {/* 角速度 |ω(t)| 折线 */}
-        {omgLineD && <path d={omgLineD} fill="none" stroke="var(--accent)" strokeWidth="1.6" strokeOpacity="0.92" />}
+        {/* 角速度 |ω(t)| 墨黑粗折线 */}
+        {omgLineD && <path d={omgLineD} fill="none" stroke="var(--text-primary)" strokeWidth="2" />}
 
-        {/* 同步播放游标 */}
-        <line x1={cursorX} y1={0} x2={cursorX} y2={VIEW_H} stroke="var(--text-primary)" strokeWidth="1.6" />
-        <circle cx={cursorX} cy={PAD_TOP} r="3" fill="var(--accent)" />
+        {/* 同步播放游标（零圆角方块标） */}
+        <line x1={cursorX} y1={0} x2={cursorX} y2={VIEW_H} stroke="var(--text-primary)" strokeWidth="2.2" />
+        <rect x={cursorX - 4} y={PAD_TOP - 4} width="8" height="8" fill="var(--color-poster-red)" stroke="var(--text-primary)" strokeWidth="1.5" />
       </svg>
 
       {/* 顶部合并单行图例 + 实时动力学包络（flex 防重叠） */}
-      <div className="pointer-events-none absolute top-1 left-2.5 right-2.5 flex items-center justify-between gap-2 text-[10px] font-mono-num">
+      <div className="pointer-events-none absolute top-1 left-2.5 right-2.5 flex items-center justify-between gap-2 text-[10px] font-mono-num uppercase">
         <div className="flex items-center gap-2.5 shrink-0">
-          <span className="inline-flex items-center gap-1" style={{ color: 'var(--cyan)' }}>
-            <span className="w-2 h-0.5 inline-block" style={{ backgroundColor: 'var(--cyan)' }} />
+          <span className="inline-flex items-center gap-1" style={{ color: 'var(--color-poster-red)' }}>
+            <span className="w-2.5 h-1 inline-block" style={{ backgroundColor: 'var(--color-poster-red)' }} />
             V≤{maxV.toFixed(2)}
           </span>
-          <span className="inline-flex items-center gap-1" style={{ color: 'var(--accent)' }}>
-            <span className="w-2 h-0.5 inline-block" style={{ backgroundColor: 'var(--accent)' }} />
+          <span className="inline-flex items-center gap-1" style={{ color: 'var(--text-primary)' }}>
+            <span className="w-2.5 h-1 inline-block" style={{ backgroundColor: 'var(--text-primary)' }} />
             |ω|≤{maxOmg.toFixed(2)}
           </span>
           {pivotBands.length > 0 && (
-            <span style={{ color: 'var(--warning)' }}>■ 原地S</span>
+            <span className="px-1" style={{ backgroundColor: 'var(--color-gold)', color: '#1a1a1a' }}>■ 原地S</span>
           )}
         </div>
         <div
           className="flex items-center gap-1.5 min-w-0"
-          style={{ color: effKin.isBoosted ? 'var(--accent-text)' : 'var(--text-muted)' }}
+          style={{ color: effKin.isBoosted ? 'var(--color-poster-red)' : 'var(--text-muted)' }}
         >
           <span
-            className="hidden sm:inline px-1.5 rounded-full truncate"
+            className="hidden sm:inline px-1.5 truncate"
             style={{
-              backgroundColor: effKin.isBoosted ? 'var(--accent-soft)' : 'transparent',
+              backgroundColor: effKin.isBoosted ? 'var(--color-gold)' : 'transparent',
+              color: effKin.isBoosted ? '#1a1a1a' : undefined,
             }}
           >
             {effKin.isBoosted ? '⚡MAX' : 'STD'} {effKin.accelMps2.toFixed(2)}/{effKin.decelMps2.toFixed(2)}/{effKin.latAccelMps2.toFixed(2)}/ω{effKin.yawRateRadps.toFixed(2)} · 8cm稳角

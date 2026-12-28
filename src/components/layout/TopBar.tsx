@@ -218,15 +218,14 @@ const TopBar: React.FC<TopBarProps> = ({
   return (
     <header
       ref={headerRef}
-      className={`h-12 shrink-0 px-3 border-b flex items-center justify-between gap-2 select-none z-30 ${isDesktop ? 'app-drag' : ''}`}
+      className={`h-[56px] shrink-0 px-3 border-b-4 flex items-center justify-between gap-2 select-none z-30 ${isDesktop ? 'app-drag' : ''}`}
       style={{
         backgroundColor: 'var(--bg-panel)',
-        borderColor: 'var(--border-subtle)',
-        backdropFilter: 'var(--dock-blur)',
+        borderColor: 'var(--border-strong)',
       }}
     >
-      {/* 左侧：品牌标识 + 双端模式 + 启停区切换 + 关键物理遥测胶囊 */}
-      <div ref={leftRef} className="flex items-center gap-2 min-w-0 overflow-hidden">
+      {/* 左侧：构成主义斜切品牌标语块 + 双端模式 + 启停区切换 + 核心遥测 */}
+      <div ref={leftRef} className="flex items-center gap-2.5 min-w-0 overflow-visible py-1">
         <div
           className="flex items-center gap-2 shrink-0"
           title={
@@ -236,36 +235,31 @@ const TopBar: React.FC<TopBarProps> = ({
           }
         >
           <div
-            className="h-8 px-2 rounded-[4px] border flex items-center justify-center transition-colors"
+            className="h-8 px-2 border-[3px] flex items-center justify-center con-angle-neg3"
             style={{
-              backgroundColor: 'var(--bg-elevated)',
+              backgroundColor: 'var(--color-ink)',
               borderColor: 'var(--border-strong)',
+              boxShadow: '3px 3px 0 var(--color-poster-red)',
             }}
           >
             <img
               src="/studio-logo-gold.png"
               alt="工创 SZTU"
               draggable={false}
-              className="hidden dark:block h-[21px] w-auto select-none"
-            />
-            <img
-              src="/studio-logo-blue.png"
-              alt="工创 SZTU"
-              draggable={false}
-              className="block dark:hidden h-[21px] w-auto select-none"
+              className="h-[20px] w-auto select-none"
             />
           </div>
           {showBrandText && (
             <div className="leading-tight whitespace-nowrap">
-              <div className="font-display text-[13.5px] font-bold tracking-[0.12em] uppercase flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
-                <span>GC-2027 // CHASSIS</span>
+              <div className="flex items-center gap-1.5">
+                <span className="con-agitprop-tag text-[13px]">GC-2027 // CHASSIS</span>
                 <span className="ef-tag">{isDesktop ? 'DESKTOP' : 'HUD'}</span>
               </div>
               {showSubtitle && (
-                <div className="text-[10px] font-mono-num" style={{ color: 'var(--text-muted)' }}>
+                <div className="text-[9.5px] font-mono-num uppercase mt-0.5 pl-1" style={{ color: 'var(--text-muted)' }}>
                   {desktopMeta && desktopMeta.lanUrls.length > 0
                     ? `LAN ${desktopMeta.lanUrls[0].replace(/^https?:\/\//, '')}`
-                    : '2.40m · 右手系 · S曲线+PP'}
+                    : '2.40M · 右手系 · S曲线+PP'}
                 </div>
               )}
             </div>
@@ -351,26 +345,27 @@ const TopBar: React.FC<TopBarProps> = ({
         )}
       </div>
 
-      {/* 中部：SpaceX 发丝线搜索触发框 */}
+      {/* 中部：构成主义硬边命令搜索触发框 */}
       {showCenterSearch && (
         <button
           onClick={onOpenCommandPalette}
-          className="lucian-spotlight flex items-center gap-2 px-2.5 h-7 rounded-[4px] border text-[11px] cursor-pointer max-w-[220px] shrink-0 whitespace-nowrap"
+          className="lucian-spotlight flex items-center gap-2 px-2.5 h-8 border-[3px] text-[11px] font-display cursor-pointer max-w-[220px] shrink-0 whitespace-nowrap"
           style={{
-            backgroundColor: '#000000',
+            backgroundColor: 'var(--bg-elevated)',
             borderColor: 'var(--border-strong)',
-            color: 'var(--text-muted)',
+            color: 'var(--text-primary)',
+            boxShadow: '3px 3px 0 var(--border-strong)',
           }}
           title="打开快速命令面板 (Ctrl+K)"
         >
-          <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
-          <span className="truncate">命令 / 切段 / 档位…</span>
+          <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-poster-red)' }} />
+          <span className="truncate">命令 / 切段 / 档位</span>
           <kbd
-            className="font-mono-num text-[9.5px] px-1.5 py-px rounded border ml-1 shrink-0"
+            className="font-mono-num text-[9.5px] px-1.5 py-px border-2 ml-1 shrink-0"
             style={{
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-muted)',
-              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--color-aged-paper)',
+              backgroundColor: 'var(--color-ink)',
             }}
           >
             ⌘K
@@ -422,7 +417,7 @@ const TopBar: React.FC<TopBarProps> = ({
         </button>
         <button
           onClick={onExportHeader}
-          className="wb-btn wb-btn-primary text-[11px] !h-7 !px-2.5 relative whitespace-nowrap"
+          className="wb-btn wb-btn-primary con-angle-neg3 text-[11px] !h-7 !px-2.5 relative whitespace-nowrap"
           title={
             isRouteDirty
               ? '当前路线自上次固化 Flash / 导出 .h 后已改动（未同步）· 点击一键导出 chassis_preset_route.h'
@@ -430,11 +425,11 @@ const TopBar: React.FC<TopBarProps> = ({
           }
         >
           <FileCode2 className="w-3.5 h-3.5" />
-          {showExportLabel ? <span>导出 .h</span> : <Download className="w-3 h-3" />}
+          {showExportLabel ? <span>导出 .H</span> : <Download className="w-3 h-3" />}
           {isRouteDirty && (
             <span
-              className="w-1.5 h-1.5 rounded-full inline-block"
-              style={{ backgroundColor: '#f59e0b' }}
+              className="w-2 h-2 inline-block border border-[#1a1a1a]"
+              style={{ backgroundColor: 'var(--color-gold)' }}
               title="未同步"
             />
           )}
@@ -663,10 +658,10 @@ const TopBar: React.FC<TopBarProps> = ({
 
         <div className="wb-divider-v mx-1" />
 
-        {/* 全局常驻航空级急停 */}
+        {/* 全局常驻构成主义急停 E-STOP（+3° 激进海报倾角） */}
         <button
           onClick={onEmergencyStop}
-          className="wb-btn wb-btn-danger text-[11px] !h-7 !px-2.5 font-mono-num tracking-wide"
+          className="wb-btn wb-btn-danger con-angle-pos3 text-[11px] !h-7 !px-2.5 font-mono-num tracking-wider"
           title="最高优先级发送 EMERGENCY_STOP 并终止联调"
         >
           <OctagonAlert className="w-3.5 h-3.5" />

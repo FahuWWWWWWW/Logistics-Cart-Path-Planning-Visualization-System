@@ -579,11 +579,36 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
         />
       )}
 
-      {/* 区域 2：2.40×2.40m 主画布与正下方唯一固定状态/SCARA播报槽 */}
+      {/* 区域 2：2.40×2.40m 主画布与构成主义斜切色块 / Number Stamp 背景张力 */}
       <div
         ref={wrapperRef}
         className="lucian-stage-bg relative flex-1 min-h-0 w-full flex flex-col items-center justify-center overflow-hidden px-3 py-2"
       >
+        {/* 构成主义斜切色块（Diagonal Plane）：红/黑切入纸面溢出边缘，绝不拦截画布交互 */}
+        <div
+          aria-hidden="true"
+          className="con-diagonal-plane con-diagonal-plane-red -left-24 -top-16 w-[320px] h-[110px]"
+        />
+        <div
+          aria-hidden="true"
+          className="con-diagonal-plane con-diagonal-plane-ink -right-24 -bottom-16 w-[300px] h-[96px]"
+        />
+        {/* 大号编号印章（Number Stamp）：严格每屏最多两处，900字重半透明压纸 */}
+        <div
+          aria-hidden="true"
+          className="con-number-stamp right-4 top-2 text-[128px] con-angle-pos3"
+          style={{ color: 'var(--color-poster-red)' }}
+        >
+          27
+        </div>
+        <div
+          aria-hidden="true"
+          className="con-number-stamp left-14 bottom-2 text-[112px] con-angle-neg6"
+          style={{ color: 'var(--text-primary)' }}
+        >
+          01
+        </div>
+
         {!monitorMode && (
           <LeftToolDock
             toolMode={toolMode}
@@ -595,13 +620,14 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
           />
         )}
 
-        <div className="flex flex-col items-center max-w-full">
+        <div className="relative z-10 flex flex-col items-center max-w-full">
           <div
-            className="relative rounded-[4px] overflow-hidden"
+            className="relative overflow-hidden border-4"
             style={{
               width: size,
               height: size,
-              boxShadow: 'var(--shadow-lg)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: 'var(--shadow-hard-lg)',
             }}
           >
             <canvas
@@ -626,38 +652,39 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
                 <div
                   className="lucian-fade-in hud-pill pointer-events-none relative h-7 max-w-full px-3.5 flex items-center gap-2.5 text-[11px] overflow-hidden"
                   style={{
-                    borderColor: 'var(--cyan-border)',
-                    color: 'var(--text-primary)',
-                    boxShadow: '0 4px 18px rgba(0, 0, 0, 0.55), 0 0 12px rgba(56, 189, 248, 0.14)',
+                    backgroundColor: 'var(--color-ink)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--color-aged-paper)',
+                    boxShadow: '4px 4px 0 var(--color-poster-red)',
                   }}
                 >
-                  <div className="flex flex-1 items-center gap-1.5 font-semibold min-w-0 overflow-hidden">
+                  <div className="flex flex-1 items-center gap-1.5 font-black min-w-0 overflow-hidden">
                     <span
-                      className="w-2 h-2 rounded-full hud-pulse-dot shrink-0"
-                      style={{ backgroundColor: 'var(--cyan)' }}
+                      className="w-2.5 h-2.5 hud-pulse-dot shrink-0"
+                      style={{ backgroundColor: 'var(--color-poster-red)' }}
                     />
-                    <ScaraArmIcon className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--cyan)' }} />
+                    <ScaraArmIcon className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-gold)' }} />
                     <span
-                      className="stage-hide-xs font-display tracking-[0.08em] uppercase text-[10px] shrink-0 whitespace-nowrap"
-                      style={{ color: 'var(--cyan)' }}
+                      className="stage-hide-xs font-display tracking-[0.06em] uppercase text-[10px] shrink-0 whitespace-nowrap px-1"
+                      style={{ backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)' }}
                     >
                       {activeScaraTask.source === 'live' ? 'LIVE EXEC' : 'SCARA EXEC'}
                     </span>
                     <span className="min-w-0 truncate">
                       {activeScaraTask.stepCount > 0 ? (
                         <>
-                          <strong className="font-mono-num" style={{ color: 'var(--text-primary)' }}>
+                          <strong className="font-mono-num" style={{ color: 'var(--color-aged-paper)' }}>
                             {activeScaraTask.name}
                           </strong>
-                          <span className="ml-1 font-mono-num text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                          <span className="ml-1 font-mono-num text-[10px]" style={{ color: 'var(--color-gold)' }}>
                             ({activeScaraTask.stepCount}点)
                           </span>
                         </>
                       ) : (
-                        <strong style={{ color: 'var(--text-primary)' }}>{activeScaraTask.name}</strong>
+                        <strong style={{ color: 'var(--color-aged-paper)' }}>{activeScaraTask.name}</strong>
                       )}
                       {activeScaraTask.taskSummary && (
-                        <span className="stage-hide-sm ml-1.5 font-normal text-[10.5px]" style={{ color: 'var(--text-secondary)' }}>
+                        <span className="stage-hide-sm ml-1.5 text-[10.5px]" style={{ color: 'var(--color-aged-paper)' }}>
                           · {activeScaraTask.taskSummary}
                         </span>
                       )}
@@ -666,24 +693,23 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
 
                   {activeScaraTask.remainS !== undefined && (
                     <span
-                      className="font-mono-num text-[11px] font-bold shrink-0 whitespace-nowrap pl-2 border-l"
-                      style={{ borderColor: 'var(--border-strong)', color: 'var(--cyan)' }}
+                      className="font-mono-num text-[11px] font-black shrink-0 whitespace-nowrap pl-2 border-l-2"
+                      style={{ borderColor: 'var(--color-gold)', color: 'var(--color-gold)' }}
                     >
                       T-{activeScaraTask.remainS.toFixed(1)}s
                     </span>
                   )}
 
-                  {/* 底部 1.5px 冰青实时微光倒计时进度条 */}
+                  {/* 底部 3px 宣传红硬边实时进度条 */}
                   <div
-                    className="absolute left-3 right-3 bottom-0 h-[1.5px] rounded-full overflow-hidden"
-                    style={{ backgroundColor: 'rgba(56, 189, 248, 0.16)' }}
+                    className="absolute left-0 right-0 bottom-0 h-[3px] overflow-hidden"
+                    style={{ backgroundColor: 'var(--color-gold)' }}
                   >
                     <div
                       className="h-full transition-[width] duration-75 ease-linear"
                       style={{
                         width: `${scaraProgressPct}%`,
-                        backgroundColor: 'var(--cyan)',
-                        boxShadow: '0 0 8px var(--cyan)',
+                        backgroundColor: 'var(--color-poster-red)',
                       }}
                     />
                   </div>

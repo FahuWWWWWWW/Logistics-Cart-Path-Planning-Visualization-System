@@ -70,10 +70,10 @@ const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
   return (
     <nav
       aria-label="工作台模式切换"
-      className="w-12 shrink-0 border-r flex flex-col items-center py-2.5 gap-2 select-none z-20"
+      className="w-14 shrink-0 border-r-4 flex flex-col items-center py-3 gap-2.5 select-none z-20"
       style={{
         backgroundColor: 'var(--bg-surface)',
-        borderColor: 'var(--border-subtle)',
+        borderColor: 'var(--border-strong)',
       }}
     >
       {items.map((item) => {
@@ -85,43 +85,46 @@ const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
             type="button"
             onClick={() => onSelectWorkspace(item.id)}
             title={item.title}
-            className={`relative w-10 py-1.5 rounded-[4px] flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer ${
-              active ? '' : 'hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+            className={`relative w-11 py-2 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all duration-100 ease-linear ${
+              active ? 'con-angle-neg3' : 'hover:bg-[var(--color-gold)] hover:text-[#1a1a1a]'
             }`}
             style={{
-              backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-              color: active ? 'var(--text-primary)' : 'var(--text-muted)',
-              border: active ? '1px solid var(--border-strong)' : '1px solid transparent',
+              backgroundColor: active ? 'var(--color-poster-red)' : 'var(--bg-elevated)',
+              color: active ? 'var(--color-aged-paper)' : 'var(--text-primary)',
+              border: '3px solid var(--border-strong)',
+              boxShadow: active ? '4px 4px 0 var(--border-strong)' : '2px 2px 0 var(--border-strong)',
             }}
           >
-            {active && (
-              <span
-                className="absolute -left-1 top-1.5 bottom-1.5 w-[2px]"
-                style={{ backgroundColor: 'var(--accent)' }}
-              />
-            )}
             <Icon className="w-4 h-4 shrink-0" />
-            <span className="text-[9px] font-semibold leading-none">{item.short}</span>
+            <span className="text-[9.5px] font-display font-black leading-none">{item.short}</span>
             {item.dotColor && (
               <span
-                className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full"
-                style={{ backgroundColor: item.dotColor }}
+                className="absolute top-1 right-1 w-2 h-2"
+                style={{
+                  backgroundColor: active ? 'var(--color-gold)' : item.dotColor,
+                  border: '1px solid var(--border-strong)',
+                }}
               />
             )}
           </button>
         );
       })}
 
-      <div className="mt-auto pt-2 border-t w-7 flex flex-col items-center" style={{ borderColor: 'var(--border-subtle)' }}>
+      <div className="mt-auto pt-2.5 border-t-4 w-9 flex flex-col items-center" style={{ borderColor: 'var(--border-strong)' }}>
         <button
           type="button"
           onClick={onEnterPiMode}
           title="切换至树莓派 7 寸零触控赛场独立轻壳（不加载 PC 调试模块）"
-          className="w-10 py-1.5 rounded-[4px] flex flex-col items-center justify-center gap-0.5 transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
-          style={{ color: 'var(--text-muted)' }}
+          className="w-11 py-2 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors hover:bg-[var(--color-ink)] hover:text-[var(--color-aged-paper)]"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            color: 'var(--text-primary)',
+            border: '3px solid var(--border-strong)',
+            boxShadow: '2px 2px 0 var(--border-strong)',
+          }}
         >
           <MonitorSmartphone className="w-4 h-4 shrink-0" />
-          <span className="text-[9px] font-semibold leading-none">Pi屏</span>
+          <span className="text-[9.5px] font-display font-black leading-none">PI屏</span>
         </button>
       </div>
     </nav>

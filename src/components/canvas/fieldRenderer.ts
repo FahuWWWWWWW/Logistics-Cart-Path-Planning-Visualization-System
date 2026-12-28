@@ -135,89 +135,89 @@ interface CanvasPalette {
 }
 
 const LIGHT_PALETTE: CanvasPalette = {
-  bg: '#f4f6f9',
-  fieldSurface: '#ffffff',
-  border: 'rgba(15, 23, 42, 0.24)',
-  minorGrid: 'rgba(15, 23, 42, 0.045)',
-  majorGrid: 'rgba(15, 23, 42, 0.11)',
-  axisText: '#64748b',
-  tableFill: 'rgba(15, 23, 42, 0.035)',
-  tableStroke: 'rgba(15, 23, 42, 0.28)',
-  tableHatch: 'rgba(15, 23, 42, 0.065)',
-  tableText: '#0f172a',
-  nogoFill: 'rgba(220, 38, 38, 0.07)',
-  nogoStroke: 'rgba(220, 38, 38, 0.56)',
-  qrFill: 'rgba(2, 132, 199, 0.065)',
-  qrStroke: 'rgba(2, 132, 199, 0.54)',
-  parkingActiveFill: 'rgba(2, 132, 199, 0.12)',
-  parkingActiveStroke: '#0284c7',
-  parkingIdleFill: 'rgba(15, 23, 42, 0.035)',
-  parkingIdleStroke: 'rgba(15, 23, 42, 0.22)',
-  dilationFill: 'rgba(217, 119, 6, 0.10)',
-  safeRotZoneFill: 'rgba(5, 150, 105, 0.10)',
-  rotArcHalo: 'rgba(2, 132, 199, 0.28)',
-  rotArcAccent: '#0284c7',
-  topoOpenFill: 'rgba(2, 132, 199, 0.04)',
-  topoOpenHover: 'rgba(2, 132, 199, 0.14)',
-  topoBlockedFill: 'rgba(220, 38, 38, 0.16)',
-  topoBlockedStroke: '#dc2626',
-  topoNodeBg: 'rgba(255, 255, 255, 0.96)',
-  topoNodeStroke: '#0284c7',
-  topoNodeText: '#0369a1',
-  envelopeFill: 'rgba(2, 132, 199, 0.07)',
-  collisionFill: 'rgba(220, 38, 38, 0.22)',
-  collisionStroke: '#dc2626',
-  carBody: 'rgba(2, 132, 199, 0.12)',
-  carStroke: '#0a0c10',
-  carHeading: '#0284c7',
-  wheelNeutral: '#475569',
-  realCarBody: 'rgba(5, 150, 105, 0.18)',
-  realCarStroke: '#059669',
-  labelOutline: 'rgba(255, 255, 255, 0.94)',
-  textPrimary: '#0a0c10',
+  bg: '#f2e8d5',
+  fieldSurface: '#f2e8d5',
+  border: '#1a1a1a',
+  minorGrid: 'rgba(26, 26, 26, 0.10)',
+  majorGrid: 'rgba(26, 26, 26, 0.28)',
+  axisText: '#1a1a1a',
+  tableFill: '#e6d8be',
+  tableStroke: '#1a1a1a',
+  tableHatch: 'rgba(26, 26, 26, 0.22)',
+  tableText: '#1a1a1a',
+  nogoFill: 'rgba(204, 0, 0, 0.16)',
+  nogoStroke: '#cc0000',
+  qrFill: 'rgba(212, 168, 67, 0.24)',
+  qrStroke: '#1a1a1a',
+  parkingActiveFill: 'rgba(204, 0, 0, 0.18)',
+  parkingActiveStroke: '#cc0000',
+  parkingIdleFill: '#e6d8be',
+  parkingIdleStroke: '#1a1a1a',
+  dilationFill: 'rgba(212, 168, 67, 0.25)',
+  safeRotZoneFill: 'rgba(212, 168, 67, 0.22)',
+  rotArcHalo: 'rgba(204, 0, 0, 0.30)',
+  rotArcAccent: '#cc0000',
+  topoOpenFill: 'rgba(26, 26, 26, 0.04)',
+  topoOpenHover: 'rgba(212, 168, 67, 0.36)',
+  topoBlockedFill: 'rgba(204, 0, 0, 0.28)',
+  topoBlockedStroke: '#cc0000',
+  topoNodeBg: '#f2e8d5',
+  topoNodeStroke: '#1a1a1a',
+  topoNodeText: '#1a1a1a',
+  envelopeFill: 'rgba(26, 26, 26, 0.08)',
+  collisionFill: 'rgba(204, 0, 0, 0.32)',
+  collisionStroke: '#cc0000',
+  carBody: 'rgba(204, 0, 0, 0.18)',
+  carStroke: '#1a1a1a',
+  carHeading: '#cc0000',
+  wheelNeutral: '#1a1a1a',
+  realCarBody: 'rgba(212, 168, 67, 0.35)',
+  realCarStroke: '#1a1a1a',
+  labelOutline: '#f2e8d5',
+  textPrimary: '#1a1a1a',
 };
 
 const DARK_PALETTE: CanvasPalette = {
-  bg: '#000000',
-  fieldSurface: '#000000',
-  border: '#3a3a3f',
-  minorGrid: 'rgba(255, 255, 255, 0.032)',
-  majorGrid: 'rgba(255, 255, 255, 0.095)',
-  axisText: '#6e6e78',
-  tableFill: 'rgba(240, 240, 250, 0.035)',
-  tableStroke: 'rgba(240, 240, 250, 0.26)',
-  tableHatch: 'rgba(240, 240, 250, 0.065)',
-  tableText: '#d4d4dc',
-  nogoFill: 'rgba(255, 59, 48, 0.08)',
-  nogoStroke: 'rgba(255, 59, 48, 0.62)',
-  qrFill: 'rgba(56, 189, 248, 0.07)',
-  qrStroke: 'rgba(56, 189, 248, 0.62)',
-  parkingActiveFill: 'rgba(56, 189, 248, 0.12)',
-  parkingActiveStroke: '#38bdf8',
-  parkingIdleFill: 'rgba(255, 255, 255, 0.025)',
-  parkingIdleStroke: 'rgba(255, 255, 255, 0.20)',
-  dilationFill: 'rgba(245, 158, 11, 0.10)',
-  safeRotZoneFill: 'rgba(52, 211, 153, 0.10)',
-  rotArcHalo: 'rgba(56, 189, 248, 0.30)',
-  rotArcAccent: '#38bdf8',
-  topoOpenFill: 'rgba(255, 255, 255, 0.022)',
-  topoOpenHover: 'rgba(56, 189, 248, 0.16)',
-  topoBlockedFill: 'rgba(255, 59, 48, 0.18)',
-  topoBlockedStroke: '#ff5247',
-  topoNodeBg: 'rgba(0, 0, 0, 0.94)',
-  topoNodeStroke: 'rgba(255, 255, 255, 0.36)',
-  topoNodeText: '#f0f0fa',
-  envelopeFill: 'rgba(56, 189, 248, 0.08)',
-  collisionFill: 'rgba(255, 59, 48, 0.26)',
-  collisionStroke: '#ff3b30',
-  carBody: 'rgba(56, 189, 248, 0.14)',
-  carStroke: '#ffffff',
-  carHeading: '#38bdf8',
-  wheelNeutral: '#8b8b94',
-  realCarBody: 'rgba(52, 211, 153, 0.20)',
-  realCarStroke: '#34d399',
-  labelOutline: 'rgba(0, 0, 0, 0.95)',
-  textPrimary: '#f0f0fa',
+  bg: '#1a1a1a',
+  fieldSurface: '#1a1a1a',
+  border: '#f2e8d5',
+  minorGrid: 'rgba(242, 232, 213, 0.08)',
+  majorGrid: 'rgba(242, 232, 213, 0.24)',
+  axisText: '#d4a843',
+  tableFill: '#262626',
+  tableStroke: '#f2e8d5',
+  tableHatch: 'rgba(242, 232, 213, 0.16)',
+  tableText: '#f2e8d5',
+  nogoFill: 'rgba(204, 0, 0, 0.24)',
+  nogoStroke: '#cc0000',
+  qrFill: 'rgba(212, 168, 67, 0.18)',
+  qrStroke: '#d4a843',
+  parkingActiveFill: 'rgba(204, 0, 0, 0.26)',
+  parkingActiveStroke: '#cc0000',
+  parkingIdleFill: '#242424',
+  parkingIdleStroke: 'rgba(242, 232, 213, 0.45)',
+  dilationFill: 'rgba(212, 168, 67, 0.18)',
+  safeRotZoneFill: 'rgba(212, 168, 67, 0.16)',
+  rotArcHalo: 'rgba(204, 0, 0, 0.36)',
+  rotArcAccent: '#cc0000',
+  topoOpenFill: 'rgba(242, 232, 213, 0.04)',
+  topoOpenHover: 'rgba(212, 168, 67, 0.26)',
+  topoBlockedFill: 'rgba(204, 0, 0, 0.32)',
+  topoBlockedStroke: '#cc0000',
+  topoNodeBg: '#1a1a1a',
+  topoNodeStroke: '#f2e8d5',
+  topoNodeText: '#f2e8d5',
+  envelopeFill: 'rgba(242, 232, 213, 0.09)',
+  collisionFill: 'rgba(204, 0, 0, 0.34)',
+  collisionStroke: '#cc0000',
+  carBody: 'rgba(204, 0, 0, 0.28)',
+  carStroke: '#f2e8d5',
+  carHeading: '#d4a843',
+  wheelNeutral: '#f2e8d5',
+  realCarBody: 'rgba(212, 168, 67, 0.30)',
+  realCarStroke: '#d4a843',
+  labelOutline: '#1a1a1a',
+  textPrimary: '#f2e8d5',
 };
 
 function drawOutlinedText(
@@ -1154,28 +1154,47 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     ctx.stroke();
   }
 
-  // 11. 功能站点标记（P1 / P2 / QR / M / RP / TS）
+  // 11. 功能站点标记（构成主义硬派零圆角方章：P1/P2 墨黑 · M/RP/TS 宣传红 · QR 工业金）
+  const stationInkStyle = (sid: StationId) => {
+    if (sid === 'qrcode') {
+      return { bg: '#d4a843', fg: '#1a1a1a', border: '#1a1a1a' };
+    }
+    if (sid === 'material' || sid === 'roughProcess' || sid === 'tempStorage') {
+      return { bg: '#cc0000', fg: '#f2e8d5', border: theme === 'dark' ? '#f2e8d5' : '#1a1a1a' };
+    }
+    return {
+      bg: theme === 'dark' ? '#f2e8d5' : '#1a1a1a',
+      fg: theme === 'dark' ? '#1a1a1a' : '#f2e8d5',
+      border: theme === 'dark' ? '#cc0000' : '#1a1a1a',
+    };
+  };
+
   (Object.keys(stations) as StationId[]).forEach((sid) => {
     const pt = stations[sid];
     const meta = STATION_META[sid];
     const p = worldToCanvas(pt, w, h);
+    const st = stationInkStyle(sid);
     const isInactiveParking =
       (sid === 'parking1' && startParking !== 'parking1') ||
       (sid === 'parking2' && startParking !== 'parking2');
 
     ctx.globalAlpha = isInactiveParking ? 0.35 : 1;
-    ctx.beginPath();
-    ctx.arc(p.px, p.py, 10, 0, Math.PI * 2);
-    ctx.fillStyle = theme === 'dark' ? '#0f172a' : '#ffffff';
-    ctx.fill();
-    ctx.strokeStyle = meta.color;
+    const box = 20;
+    const x0 = p.px - box / 2;
+    const y0 = p.py - box / 2;
+    // 硬偏移版画阴影
+    ctx.fillStyle = theme === 'dark' ? '#cc0000' : '#1a1a1a';
+    ctx.fillRect(x0 + 2.5, y0 + 2.5, box, box);
+    ctx.fillStyle = st.bg;
+    ctx.fillRect(x0, y0, box, box);
+    ctx.strokeStyle = st.border;
     ctx.lineWidth = 2;
-    ctx.stroke();
+    ctx.strokeRect(x0, y0, box, box);
 
-    ctx.font = "700 9px 'JetBrains Mono', monospace";
+    ctx.font = "900 9px 'JetBrains Mono', monospace";
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = meta.color;
+    ctx.fillStyle = st.fg;
     ctx.fillText(meta.short, p.px, p.py + 0.5);
     ctx.globalAlpha = 1;
   });
@@ -1270,21 +1289,21 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
       const isEndpoint = wi === 0 || wi === selSeg.waypoints.length - 1;
       const isHover = hoveredWaypoint?.segIdx === selectedSegmentIndex && hoveredWaypoint.wpIdx === wi;
       const isDrag = draggingWaypoint?.segIdx === selectedSegmentIndex && draggingWaypoint.wpIdx === wi;
-      const r = isDrag ? 8 : isHover ? 7 : isEndpoint ? 5.5 : 6;
+      const half = isDrag ? 7 : isHover ? 6.5 : isEndpoint ? 5 : 5.5;
+      const wpAccent = isDrag || isHover ? '#d4a843' : '#cc0000';
+      const wpStroke = theme === 'dark' ? '#f2e8d5' : '#1a1a1a';
 
-      ctx.beginPath();
-      ctx.arc(p.px, p.py, r, 0, Math.PI * 2);
       ctx.fillStyle = isDrag
-        ? '#f59e0b'
+        ? '#d4a843'
         : isEndpoint
-          ? selSeg.color
+          ? '#cc0000'
           : theme === 'dark'
-            ? '#0f172a'
-            : '#ffffff';
-      ctx.fill();
-      ctx.strokeStyle = isHover || isDrag ? '#f59e0b' : selSeg.color;
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
+            ? '#1a1a1a'
+            : '#f2e8d5';
+      ctx.fillRect(p.px - half, p.py - half, half * 2, half * 2);
+      ctx.strokeStyle = isHover || isDrag ? '#d4a843' : wpStroke;
+      ctx.lineWidth = 2.4;
+      ctx.strokeRect(p.px - half, p.py - half, half * 2, half * 2);
 
       if (!isEndpoint) {
         drawOutlinedText(
@@ -1292,9 +1311,9 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
           `W${wi}`,
           p.px,
           p.py - 12,
-          selSeg.color,
+          wpAccent,
           pal.labelOutline,
-          "700 9px 'JetBrains Mono', monospace"
+          "900 9.5px 'JetBrains Mono', monospace"
         );
       }
     });
