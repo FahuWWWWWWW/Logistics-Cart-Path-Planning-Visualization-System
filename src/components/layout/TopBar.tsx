@@ -238,18 +238,18 @@ const TopBar: React.FC<TopBarProps> = ({
           }
         >
           <div
-            className="h-8 px-2 border-[3px] flex items-center justify-center con-angle-neg3"
+            className="h-8 w-8 border-2 flex items-center justify-center overflow-hidden con-angle-neg3 shrink-0"
             style={{
-              backgroundColor: 'var(--color-ink)',
+              backgroundColor: 'var(--color-aged-paper)',
               borderColor: 'var(--border-strong)',
               boxShadow: '3px 3px 0 var(--color-poster-red)',
             }}
           >
             <img
-              src="/studio-logo-gold.png"
+              src="/app-icon.png"
               alt="工创 SZTU"
               draggable={false}
-              className="h-[20px] w-auto select-none"
+              className="h-full w-full object-cover select-none"
             />
           </div>
           {showBrandText && (

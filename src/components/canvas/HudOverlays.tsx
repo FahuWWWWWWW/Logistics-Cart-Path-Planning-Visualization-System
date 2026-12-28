@@ -433,20 +433,19 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
       {/* 左侧：品牌标识 + 双端模式切换 + MCU 实时连接/电压状态 */}
       <div ref={leftRef} className="flex items-center gap-1.5 sm:gap-2 min-w-0 overflow-hidden">
         <div
-          className={`${isPiMode ? 'h-7 px-1.5' : 'h-8 px-2'} rounded-xl border flex items-center justify-center shrink-0 bg-[rgba(39,85,197,0.09)] border-[rgba(39,85,197,0.28)] dark:bg-[rgba(255,208,31,0.12)] dark:border-[rgba(255,208,31,0.40)]`}
+          className={`${isPiMode ? 'h-7 w-7' : 'h-8 w-8'} border-2 flex items-center justify-center overflow-hidden shrink-0`}
+          style={{
+            backgroundColor: 'var(--color-aged-paper)',
+            borderColor: 'var(--border-strong)',
+            boxShadow: '2px 2px 0 var(--color-poster-red)',
+          }}
           title="SZTU 工创工作室"
         >
           <img
-            src="/studio-logo-gold.png"
+            src="/app-icon.png"
             alt="工创 SZTU"
             draggable={false}
-            className={`hidden dark:block ${isPiMode ? 'h-[17px]' : 'h-[20px]'} w-auto select-none`}
-          />
-          <img
-            src="/studio-logo-blue.png"
-            alt="工创 SZTU"
-            draggable={false}
-            className={`block dark:hidden ${isPiMode ? 'h-[17px]' : 'h-[20px]'} w-auto select-none`}
+            className="h-full w-full object-cover select-none"
           />
         </div>
         <span className="ef-tag shrink-0">{isPiMode ? 'RPI' : 'MCU'}</span>

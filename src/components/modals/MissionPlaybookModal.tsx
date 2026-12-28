@@ -1,21 +1,22 @@
 import React, { useMemo, useRef } from 'react';
+import { X } from 'lucide-react';
 import {
-  AlertTriangle,
-  ClipboardList,
-  Copy,
-  Download,
-  RotateCcw,
-  Shuffle,
-  Upload,
-  X,
-  Zap,
-} from 'lucide-react';
+  ConCopyIcon,
+  ConExportCodeIcon,
+  ConPlaybookIcon,
+  ConRandomObsIcon,
+  ConReplanIcon,
+  ConResetIcon,
+  ConShieldWarnIcon,
+  ConUploadIcon,
+} from '../icons/ConstructivismIcons';
 import ScaraArmIcon from '../icons/ScaraArmIcon';
 import {
   GrabTimingMode,
   MissionProfileMode,
   QrGatePolicy,
   StationAtomicOp,
+  StationId,
   StationSurface,
   VisionCalibPolicy,
 } from '../../types';
@@ -61,6 +62,15 @@ const SURFACES: StationSurface[] = ['none', 'turntable', 'ground_ring', 'stack_l
 const VISION_POLICIES: VisionCalibPolicy[] = ['off', 'hybrid_smart', 'chassis_only'];
 
 const GROUP_OPTIONS: Array<0 | 1 | 2 | 3 | 4> = [0, 1, 2, 3, 4];
+
+/** 按构成主义五色纪律映射目标站点方章类（彻底告别旧版荧光彩虹色） */
+function getStationBadgeClass(stationId: StationId): string {
+  if (stationId === 'qrcode') return 'con-station-qr';
+  if (stationId === 'material' || stationId === 'roughProcess' || stationId === 'tempStorage') {
+    return 'con-station-work';
+  }
+  return 'con-station-park';
+}
 
 const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen, onClose }) => {
   const {
@@ -199,23 +209,29 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
       onClick={onClose}
     >
       <div
-        className="lucian-modal-panel wb-card hud-corners w-full max-w-[1260px] max-h-[88vh] rounded-[6px] flex flex-col overflow-hidden"
+        className="lucian-modal-panel wb-card hud-corners w-full max-w-[1260px] max-h-[88vh] flex flex-col overflow-hidden"
         style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* 顶栏标题 */}
-        <div
-          className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
-          style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="ef-tag">PLAYBOOK</span>
-            <ClipboardList className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-text)' }} />
+        {/* 顶栏标题（构成主义墨黑宣传报头 + 4px 宣传红底边） */}
+        <div className="con-playbook-header px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <span
+              className="inline-flex items-center px-2 py-0.5 font-display text-[10px] font-black uppercase tracking-wider shrink-0 con-angle-neg3"
+              style={{
+                backgroundColor: 'var(--color-gold)',
+                color: 'var(--color-ink)',
+                border: '2px solid var(--color-aged-paper)',
+              }}
+            >
+              PLAYBOOK
+            </span>
+            <ConPlaybookIcon className="w-5 h-5 shrink-0" />
             <div className="min-w-0">
-              <h2 className="text-sm font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+              <h2 className="text-sm font-black tracking-wide truncate" style={{ color: 'var(--color-aged-paper)' }}>
                 赛程工作点剧本总表 · {planner.activeGroup.name}（{segments.length} 段）
               </h2>
-              <p className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+              <p className="text-[11px] truncate font-normal" style={{ color: 'var(--color-gold)' }}>
                 正交积木编排（介质 × 原子动作 × 动态码组 × 视觉校准 × SCARA 动作组），实时生成 32-bit{' '}
                 <code className="font-mono-num">task_word</code> 同步至 .h 导出与 W25Q64 Flash v2
               </p>
@@ -230,14 +246,20 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                   planner.undo();
                   pushToast('已撤销上一次剧本编辑', 'info');
                 }}
-                className="wb-btn text-xs !py-1"
+                className="wb-btn text-xs !py-1 !px-2.5"
                 title="撤销上一步修改 (Ctrl+Z)"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <ConResetIcon className="w-3.5 h-3.5" />
                 <span>撤销</span>
               </button>
             )}
-            <button type="button" onClick={onClose} className="wb-btn !p-1.5" aria-label="关闭">
+            <button
+              type="button"
+              onClick={onClose}
+              className="wb-btn !p-1.5"
+              aria-label="关闭"
+              title="关闭剧本总表 (Esc)"
+            >
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -245,8 +267,8 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
 
         {/* 顶部全局控制栏：3 档一键预设 + 决赛反转示例 + 全局阈值 + SCARA 清单联动 */}
         <div
-          className="px-4 py-2.5 border-b space-y-2.5 shrink-0 text-xs"
-          style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
+          className="px-4 py-2.5 border-b-[3px] space-y-2.5 shrink-0 text-xs"
+          style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-elevated)' }}
         >
           <input
             ref={fileInputRef}
@@ -259,7 +281,13 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
           <div className="flex flex-wrap items-center justify-between gap-2">
             {/* 3 档一键套用 + 决赛魔改示范 */}
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] font-semibold uppercase tracking-wider mr-1" style={{ color: 'var(--text-muted)' }}>
+              <span
+                className="text-[10px] font-display font-black uppercase tracking-wider mr-1 px-1.5 py-0.5"
+                style={{
+                  backgroundColor: 'var(--border-strong)',
+                  color: 'var(--bg-surface)',
+                }}
+              >
                 一键套用
               </span>
               {(['chassis_only', 'bench_debug', 'national_auto'] as MissionProfileMode[]).map((m) => (
@@ -276,10 +304,10 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
               <button
                 type="button"
                 onClick={handleApplyFinalsDemo}
-                className="wb-btn wb-btn-cyan text-[11px] !py-1 !px-2.5"
+                className="wb-btn text-[11px] !py-1 !px-2.5"
                 title="决赛变题快捷示范：粗加工抓地面 → 暂存放并抓回 → 原料放转盘（零改代码验证）"
               >
-                <Shuffle className="w-3 h-3" />
+                <ConRandomObsIcon className="w-3.5 h-3.5" />
                 <span>决赛反转工艺链</span>
               </button>
             </div>
@@ -289,10 +317,10 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
               <button
                 type="button"
                 onClick={handleExportScaraBriefJson}
-                className="wb-btn wb-btn-cyan text-[11px] !py-1 !px-2"
+                className="wb-btn wb-btn-cyan text-[11px] !py-1 !px-2.5"
                 title="打包当前工作点正交剧本（含动作索引、单点旋转储物盘90°舵机与升降舵机角）导出 scara_mission_brief.json 给 SCARA 仿真端一键合成动作组"
               >
-                <Download className="w-3 h-3" />
+                <ConExportCodeIcon className="w-3.5 h-3.5" />
                 <span>导出给 SCARA (.json)</span>
               </button>
               <button
@@ -301,11 +329,18 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                 className="wb-btn text-[11px] !py-1 !px-2"
                 title="一键复制 Markdown 动作流程规格书，发给 SCARA 仿真端或队友参考"
               >
-                <Copy className="w-3 h-3" />
+                <ConCopyIcon className="w-3.5 h-3.5" />
                 <span>复制流程说明</span>
               </button>
-              <span className="inline-flex items-center gap-1 text-[11px] font-mono-num pl-1" style={{ color: 'var(--text-secondary)' }}>
-                <ScaraArmIcon className="w-3.5 h-3.5" style={{ color: scaraManifest ? 'var(--cyan)' : 'var(--text-muted)' }} />
+              <span
+                className="inline-flex items-center gap-1 text-[11px] font-mono-num px-2 py-0.5 border-2"
+                style={{
+                  borderColor: 'var(--border-strong)',
+                  backgroundColor: 'var(--bg-surface)',
+                  color: scaraManifest ? 'var(--accent-text)' : 'var(--text-muted)',
+                }}
+              >
+                <ScaraArmIcon className="w-3.5 h-3.5" />
                 {scaraManifest ? `已载 ${scaraManifest.actions.length} 组` : '未导入 manifest'}
               </span>
               <button
@@ -313,12 +348,12 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                 onClick={() => fileInputRef.current?.click()}
                 className="wb-btn text-[11px] !py-1 !px-2"
               >
-                <Upload className="w-3 h-3" />
+                <ConUploadIcon className="w-3.5 h-3.5" />
                 <span>{scaraManifest ? '重导 manifest' : '导入 SCARA (.json)'}</span>
               </button>
               {scaraManifest && (
                 <>
-                  <label className="inline-flex items-center gap-1 text-[10px] cursor-pointer px-1" style={{ color: 'var(--text-muted)' }}>
+                  <label className="inline-flex items-center gap-1 text-[10px] cursor-pointer px-1" style={{ color: 'var(--text-primary)' }}>
                     <input
                       type="checkbox"
                       checked={scaraAllowFallback}
@@ -331,7 +366,7 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                     onClick={handleBackfill}
                     className="wb-btn wb-btn-primary text-[11px] !py-1 !px-2.5"
                   >
-                    <Zap className="w-3 h-3" />
+                    <ConReplanIcon className="w-3.5 h-3.5" />
                     <span>
                       一键回填 dwell_ms
                       {backfillPreview.updates.length > 0 ? ` (${backfillPreview.updates.length})` : ''}
@@ -343,7 +378,10 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
           </div>
 
           {/* 全局阈值参数行（1 处配置生效全图） */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-mono-num pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div
+            className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-mono-num pt-2 border-t-2"
+            style={{ borderColor: 'var(--border-strong)' }}
+          >
             <div className="inline-flex items-center gap-1.5">
               <span className="font-sans" style={{ color: 'var(--text-muted)' }}>混合校准触发底盘微调阈值</span>
               <input
@@ -355,7 +393,7 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                 onChange={(e) =>
                   planner.updateMissionConfig({ visionAlignMaxDxMm: Math.max(2, Number(e.target.value) || 25) })
                 }
-                className="wb-input !w-14 !py-0.5 !px-1.5 text-[11px]"
+                className="wb-input !border-2 !w-14 !py-0.5 !px-1.5 text-[11px]"
               />
               <span style={{ color: 'var(--text-muted)' }}>mm /</span>
               <input
@@ -367,7 +405,7 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                 onChange={(e) =>
                   planner.updateMissionConfig({ visionAlignMaxYawDeg: Math.max(0.5, Number(e.target.value) || 3) })
                 }
-                className="wb-input !w-14 !py-0.5 !px-1.5 text-[11px]"
+                className="wb-input !border-2 !w-14 !py-0.5 !px-1.5 text-[11px]"
               />
               <span style={{ color: 'var(--text-muted)' }}>°</span>
             </div>
@@ -383,7 +421,7 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                 onChange={(e) =>
                   planner.updateMissionConfig({ qrWaitTimeoutMs: Math.max(500, Number(e.target.value) || 3000) })
                 }
-                className="wb-input !w-16 !py-0.5 !px-1.5 text-[11px]"
+                className="wb-input !border-2 !w-16 !py-0.5 !px-1.5 text-[11px]"
               />
               <span style={{ color: 'var(--text-muted)' }}>ms</span>
             </div>
@@ -399,12 +437,12 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                 onChange={(e) =>
                   planner.updateMissionConfig({ visionWaitTimeoutMs: Math.max(500, Number(e.target.value) || 2500) })
                 }
-                className="wb-input !w-16 !py-0.5 !px-1.5 text-[11px]"
+                className="wb-input !border-2 !w-16 !py-0.5 !px-1.5 text-[11px]"
               />
               <span style={{ color: 'var(--text-muted)' }}>ms</span>
             </div>
 
-            <label className="inline-flex items-center gap-1.5 font-sans cursor-pointer select-none" style={{ color: 'var(--text-secondary)' }}>
+            <label className="inline-flex items-center gap-1.5 font-sans cursor-pointer select-none" style={{ color: 'var(--text-primary)' }}>
               <input
                 type="checkbox"
                 checked={missionConfig.allowEarlyQrCache}
@@ -416,305 +454,323 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
         </div>
 
         {/* 主体横向总表（8~16 段一屏尽览） */}
-        <div className="flex-1 min-h-0 overflow-auto p-3">
-          <table className="w-full border-collapse text-[11px]">
-            <thead>
-              <tr
-                className="text-left border-b sticky top-0 z-10"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--text-muted)',
-                }}
-              >
-                <th className="py-2 px-2.5 font-semibold w-[165px]">段 / 目标工作点</th>
-                <th className="py-2 px-2 font-semibold w-[250px]">① 作业介质 × ② 原子动作</th>
-                <th className="py-2 px-2 font-semibold w-[175px]">③ 动态任务码绑定</th>
-                <th className="py-2 px-2 font-semibold w-[225px]">④ 视觉校准 &amp; 底盘重定位</th>
-                <th className="py-2 px-2 font-semibold">⑤ SCARA 动作组 / dwell_ms / task_word</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rowModels.map((row, idx) => {
-                const {
-                  seg,
-                  profile,
-                  scaraMatch,
-                  dwellTooShort,
-                  taskWord,
-                  toMeta,
-                  isWorkOp,
-                  showSlotSelect,
-                  showTurntableTiming,
-                } = row;
+        <div className="flex-1 min-h-0 overflow-auto p-3" style={{ backgroundColor: 'var(--bg-app)' }}>
+          <div className="border-[3px]" style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}>
+            <table className="w-full border-collapse text-[11px]">
+              <thead>
+                <tr className="con-playbook-thead text-left sticky top-0 z-10">
+                  <th className="py-2.5 px-2.5 font-display text-[11px] uppercase tracking-wider w-[170px]">
+                    段 / 目标工作点
+                  </th>
+                  <th className="py-2.5 px-2 font-display text-[11px] uppercase tracking-wider w-[250px]">
+                    <span className="font-mono-num mr-1" style={{ color: 'var(--color-gold)' }}>01</span>
+                    作业介质 ×{' '}
+                    <span className="font-mono-num mr-1" style={{ color: 'var(--color-gold)' }}>02</span>
+                    原子动作
+                  </th>
+                  <th className="py-2.5 px-2 font-display text-[11px] uppercase tracking-wider w-[175px]">
+                    <span className="font-mono-num mr-1" style={{ color: 'var(--color-gold)' }}>03</span>
+                    动态任务码绑定
+                  </th>
+                  <th className="py-2.5 px-2 font-display text-[11px] uppercase tracking-wider w-[225px]">
+                    <span className="font-mono-num mr-1" style={{ color: 'var(--color-gold)' }}>04</span>
+                    视觉校准 &amp; 底盘重定位
+                  </th>
+                  <th className="py-2.5 px-2 font-display text-[11px] uppercase tracking-wider">
+                    <span className="font-mono-num mr-1" style={{ color: 'var(--color-gold)' }}>05</span>
+                    SCARA 动作组 / dwell_ms / task_word
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rowModels.map((row, idx) => {
+                  const {
+                    seg,
+                    profile,
+                    scaraMatch,
+                    dwellTooShort,
+                    taskWord,
+                    toMeta,
+                    isWorkOp,
+                    showSlotSelect,
+                    showTurntableTiming,
+                  } = row;
+                  const hasStationAction = isWorkOp || profile.op === 'scan_qr';
 
-                return (
-                  <tr
-                    key={seg.id}
-                    className="border-b align-top transition-colors hover:bg-[var(--bg-hover)]"
-                    style={{ borderColor: 'var(--border-subtle)' }}
-                  >
-                    {/* 1. 段号与目标站点 */}
-                    <td className="py-2 px-2.5">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className="w-5 h-5 rounded font-mono-num text-[10px] font-bold flex items-center justify-center shrink-0"
-                          style={{
-                            backgroundColor: `${seg.color}22`,
-                            color: seg.color,
-                            border: `1px solid ${seg.color}66`,
-                          }}
-                        >
-                          {String(idx + 1).padStart(2, '0')}
-                        </span>
-                        <span className="font-semibold truncate" style={{ color: 'var(--text-primary)' }} title={seg.name}>
-                          {seg.name}
-                        </span>
-                      </div>
-                      <div className="mt-1 flex items-center gap-1.5 text-[10px] font-mono-num" style={{ color: 'var(--text-muted)' }}>
-                        <span
-                          className="px-1.5 py-px rounded"
-                          style={{ backgroundColor: `${toMeta.color}1f`, color: toMeta.color }}
-                        >
-                          → {toMeta.name}
-                        </span>
-                        <span>{seg.goalYawDeg}°</span>
-                      </div>
-                    </td>
+                  return (
+                    <tr key={seg.id} className="con-playbook-row align-top">
+                      {/* 1. 段号与目标站点（严格收口构成主义红/黑/金方章） */}
+                      <td className="py-2.5 px-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="w-6 h-5 font-mono-num text-[10px] font-black flex items-center justify-center shrink-0 border-2"
+                            style={{
+                              backgroundColor: hasStationAction ? 'var(--color-poster-red)' : 'var(--border-strong)',
+                              color: hasStationAction ? 'var(--color-aged-paper)' : 'var(--bg-surface)',
+                              borderColor: 'var(--border-strong)',
+                            }}
+                          >
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          <span className="font-black truncate" style={{ color: 'var(--text-primary)' }} title={seg.name}>
+                            {seg.name}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-1.5 text-[10px] font-mono-num">
+                          <span className={`px-1.5 py-px font-black ${getStationBadgeClass(seg.toStation)}`}>
+                            → {toMeta.name}
+                          </span>
+                          <span style={{ color: 'var(--text-muted)' }}>{seg.goalYawDeg}°</span>
+                        </div>
+                      </td>
 
-                    {/* 2. 作业介质 × 原子动作 */}
-                    <td className="py-2 px-2 space-y-1">
-                      <div className="grid grid-cols-2 gap-1">
-                        <select
-                          value={profile.surface}
-                          onChange={(e) =>
-                            planner.updateSegmentTaskProfile(idx, { surface: e.target.value as StationSurface })
-                          }
-                          className="wb-input !py-1 !px-1.5 text-[10.5px]"
-                          title="作业目标介质（与物理站点解耦，决赛可自由切换转盘/地面/二层）"
-                        >
-                          {SURFACES.map((s) => (
-                            <option key={s} value={s}>
-                              {SURFACE_LABELS[s]}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          value={profile.op}
-                          onChange={(e) =>
-                            planner.updateSegmentTaskProfile(idx, { op: e.target.value as StationAtomicOp })
-                          }
-                          className="wb-input !py-1 !px-1.5 text-[10.5px]"
-                          title="到站后执行的原子工作动作"
-                        >
-                          {ATOMIC_OPS.map((op) => (
-                            <option key={op} value={op}>
-                              {ATOMIC_OP_LABELS[op]}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      {/* 2. 作业介质 × 原子动作 */}
+                      <td className="py-2.5 px-2 space-y-1">
+                        <div className="grid grid-cols-2 gap-1">
+                          <select
+                            value={profile.surface}
+                            onChange={(e) =>
+                              planner.updateSegmentTaskProfile(idx, { surface: e.target.value as StationSurface })
+                            }
+                            className="wb-input !border-2 !py-1 !px-1.5 text-[10.5px]"
+                            title="作业目标介质（与物理站点解耦，决赛可自由切换转盘/地面/二层）"
+                          >
+                            {SURFACES.map((s) => (
+                              <option key={s} value={s}>
+                                {SURFACE_LABELS[s]}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={profile.op}
+                            onChange={(e) =>
+                              planner.updateSegmentTaskProfile(idx, { op: e.target.value as StationAtomicOp })
+                            }
+                            className="wb-input !border-2 !py-1 !px-1.5 text-[10.5px]"
+                            title="到站后执行的原子工作动作"
+                          >
+                            {ATOMIC_OPS.map((op) => (
+                              <option key={op} value={op}>
+                                {ATOMIC_OP_LABELS[op]}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
 
-                      {profile.op === 'scan_qr' && (
-                        <select
-                          value={profile.qrGate}
-                          onChange={(e) =>
-                            planner.updateSegmentTaskProfile(idx, { qrGate: e.target.value as QrGatePolicy })
-                          }
-                          className="wb-input !py-0.5 !px-1.5 text-[10px] w-full"
-                        >
-                          {(['wait_and_send', 'fallback_sample', 'skip'] as QrGatePolicy[]).map((g) => (
-                            <option key={g} value={g}>
-                              门禁: {QR_GATE_LABELS[g]}
-                            </option>
-                          ))}
-                        </select>
-                      )}
+                        {profile.op === 'scan_qr' && (
+                          <select
+                            value={profile.qrGate}
+                            onChange={(e) =>
+                              planner.updateSegmentTaskProfile(idx, { qrGate: e.target.value as QrGatePolicy })
+                            }
+                            className="wb-input !border-2 !py-0.5 !px-1.5 text-[10px] w-full"
+                          >
+                            {(['wait_and_send', 'fallback_sample', 'skip'] as QrGatePolicy[]).map((g) => (
+                              <option key={g} value={g}>
+                                门禁: {QR_GATE_LABELS[g]}
+                              </option>
+                            ))}
+                          </select>
+                        )}
 
-                      {showTurntableTiming && (
-                        <select
-                          value={profile.grabTiming}
-                          onChange={(e) =>
-                            planner.updateSegmentTaskProfile(idx, { grabTiming: e.target.value as GrabTimingMode })
-                          }
-                          className="wb-input !py-0.5 !px-1.5 text-[10px] w-full"
-                        >
-                          {(['static_first', 'dynamic_lead'] as GrabTimingMode[]).map((gt) => (
-                            <option key={gt} value={gt}>
-                              转盘: {GRAB_TIMING_LABELS[gt]}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                    </td>
+                        {showTurntableTiming && (
+                          <select
+                            value={profile.grabTiming}
+                            onChange={(e) =>
+                              planner.updateSegmentTaskProfile(idx, { grabTiming: e.target.value as GrabTimingMode })
+                            }
+                            className="wb-input !border-2 !py-0.5 !px-1.5 text-[10px] w-full"
+                          >
+                            {(['static_first', 'dynamic_lead'] as GrabTimingMode[]).map((gt) => (
+                              <option key={gt} value={gt}>
+                                转盘: {GRAB_TIMING_LABELS[gt]}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
 
-                    {/* 3. 动态任务码绑定 */}
-                    <td className="py-2 px-2">
-                      {isWorkOp ? (
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-1">
-                            <span className="text-[10px] w-8 shrink-0" style={{ color: 'var(--text-muted)' }}>
-                              选色
-                            </span>
-                            <select
-                              value={profile.colorGroup}
-                              onChange={(e) =>
-                                planner.updateSegmentTaskProfile(idx, {
-                                  colorGroup: Number(e.target.value) as 0 | 1 | 2 | 3 | 4,
-                                })
-                              }
-                              className="wb-input !py-0.5 !px-1.5 text-[10px] flex-1 font-mono-num"
-                            >
-                              {GROUP_OPTIONS.map((g) => (
-                                <option key={g} value={g}>
-                                  {g === 0 ? '不按色' : `任务码 组${g}`}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          {showSlotSelect && (
+                      {/* 3. 动态任务码绑定 */}
+                      <td className="py-2.5 px-2">
+                        {isWorkOp ? (
+                          <div className="space-y-1">
                             <div className="flex items-center gap-1">
-                              <span className="text-[10px] w-8 shrink-0" style={{ color: 'var(--text-muted)' }}>
-                                落位
+                              <span className="text-[10px] w-8 shrink-0 font-bold" style={{ color: 'var(--text-muted)' }}>
+                                选色
                               </span>
                               <select
-                                value={profile.slotGroup}
+                                value={profile.colorGroup}
                                 onChange={(e) =>
                                   planner.updateSegmentTaskProfile(idx, {
-                                    slotGroup: Number(e.target.value) as 0 | 1 | 2 | 3 | 4,
+                                    colorGroup: Number(e.target.value) as 0 | 1 | 2 | 3 | 4,
                                   })
                                 }
-                                className="wb-input !py-0.5 !px-1.5 text-[10px] flex-1 font-mono-num"
+                                className="wb-input !border-2 !py-0.5 !px-1.5 text-[10px] flex-1 font-mono-num"
                               >
                                 {GROUP_OPTIONS.map((g) => (
                                   <option key={g} value={g}>
-                                    {g === 0 ? '固定 1-2-3' : `任务码 组${g} (1~3)`}
+                                    {g === 0 ? '不按色' : `任务码 组${g}`}
                                   </option>
                                 ))}
                               </select>
                             </div>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                          {profile.op === 'scan_qr' ? '采集并下发 4 组任务码' : '—'}
-                        </span>
-                      )}
-                    </td>
-
-                    {/* 4. 视觉校准 & 底盘重定位 */}
-                    <td className="py-2 px-2 space-y-1">
-                      <select
-                        value={profile.visionCalib}
-                        onChange={(e) => {
-                          const next = e.target.value as VisionCalibPolicy;
-                          planner.updateSegmentTaskProfile(idx, {
-                            visionCalib: next,
-                            updateChassisOdom: next === 'off' ? false : profile.updateChassisOdom,
-                          });
-                        }}
-                        className="wb-input !py-1 !px-1.5 text-[10.5px] w-full"
-                      >
-                        {VISION_POLICIES.map((vp) => (
-                          <option key={vp} value={vp}>
-                            {VISION_CALIB_LABELS[vp]}
-                          </option>
-                        ))}
-                      </select>
-                      {profile.visionCalib !== 'off' && (
-                        <label className="inline-flex items-center gap-1.5 text-[10px] cursor-pointer select-none" style={{ color: 'var(--text-secondary)' }}>
-                          <input
-                            type="checkbox"
-                            checked={profile.updateChassisOdom}
-                            onChange={(e) =>
-                              planner.updateSegmentTaskProfile(idx, { updateChassisOdom: e.target.checked })
-                            }
-                          />
-                          <span>同步修正底盘里程计 / Yaw 零偏</span>
-                        </label>
-                      )}
-                    </td>
-
-                    {/* 5. SCARA 动作组自由指派 & dwell_ms & task_word */}
-                    <td className="py-2 px-2 space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {scaraManifest && scaraManifest.actions.length > 0 ? (
-                          <select
-                            value={profile.scaraActionOverride ?? ''}
-                            onChange={(e) =>
-                              planner.updateSegmentTaskProfile(idx, {
-                                scaraActionOverride: e.target.value || undefined,
-                              })
-                            }
-                            className="wb-input !py-1 !px-1.5 text-[10.5px] flex-1 min-w-[140px] font-mono-num"
-                            title="留空则按 PresetAction 自动匹配；决赛变题可直接指定任意导入的 SCARA 动作组"
-                          >
-                            <option value="">
-                              自动{scaraMatch && !profile.scaraActionOverride ? ` (${scaraMatch.action.name})` : ' (未命中)'}
-                            </option>
-                            {scaraManifest.actions.map((a) => (
-                              <option key={`${a.index}-${a.name}`} value={a.name}>
-                                {a.name} ({a.stepCount}点·{(a.estDurationMs / 1000).toFixed(2)}s)
-                              </option>
-                            ))}
-                          </select>
+                            {showSlotSelect && (
+                              <div className="flex items-center gap-1">
+                                <span className="text-[10px] w-8 shrink-0 font-bold" style={{ color: 'var(--text-muted)' }}>
+                                  落位
+                                </span>
+                                <select
+                                  value={profile.slotGroup}
+                                  onChange={(e) =>
+                                    planner.updateSegmentTaskProfile(idx, {
+                                      slotGroup: Number(e.target.value) as 0 | 1 | 2 | 3 | 4,
+                                    })
+                                  }
+                                  className="wb-input !border-2 !py-0.5 !px-1.5 text-[10px] flex-1 font-mono-num"
+                                >
+                                  {GROUP_OPTIONS.map((g) => (
+                                    <option key={g} value={g}>
+                                      {g === 0 ? '固定 1-2-3' : `任务码 组${g} (1~3)`}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+                          </div>
                         ) : (
-                          <span className="text-[10px] flex-1 min-w-[110px]" style={{ color: 'var(--text-muted)' }}>
-                            待导入 SCARA 清单
+                          <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                            {profile.op === 'scan_qr' ? '采集并下发 4 组任务码' : '—'}
                           </span>
                         )}
+                      </td>
 
-                        <div className="inline-flex items-center gap-1 shrink-0 font-mono-num">
-                          <input
-                            type="number"
-                            min={0}
-                            max={20000}
-                            step={100}
-                            value={seg.dwellMs}
-                            onChange={(e) =>
-                              planner.updateSegmentParam(idx, { dwellMs: Math.max(0, Number(e.target.value) || 0) })
-                            }
-                            className="wb-input !w-16 !py-1 !px-1.5 text-[10.5px]"
-                            style={dwellTooShort ? { borderColor: 'var(--warning)' } : undefined}
-                          />
-                          <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>ms</span>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-1 text-[9.5px] font-mono-num">
-                        <span style={{ color: 'var(--text-muted)' }} title="写入 chassis_preset_route.h 与 W25Q64 Flash v2 的 32-bit 正交任务编码">
-                          task_word: <strong style={{ color: 'var(--text-secondary)' }}>{formatTaskWordHex(taskWord)}</strong>
-                        </span>
-                        {dwellTooShort && scaraMatch && (
-                          <button
-                            type="button"
-                            onClick={() => planner.updateSegmentParam(idx, { dwellMs: scaraMatch.action.recommendedDwellMs })}
-                            className="inline-flex items-center gap-0.5 px-1.5 py-px rounded font-semibold"
-                            style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}
-                            title="点击立即回填建议 dwell_ms"
-                          >
-                            <AlertTriangle className="w-2.5 h-2.5" />
-                            <span>建议 ≥ {scaraMatch.action.recommendedDwellMs}ms</span>
-                          </button>
+                      {/* 4. 视觉校准 & 底盘重定位 */}
+                      <td className="py-2.5 px-2 space-y-1">
+                        <select
+                          value={profile.visionCalib}
+                          onChange={(e) => {
+                            const next = e.target.value as VisionCalibPolicy;
+                            planner.updateSegmentTaskProfile(idx, {
+                              visionCalib: next,
+                              updateChassisOdom: next === 'off' ? false : profile.updateChassisOdom,
+                            });
+                          }}
+                          className="wb-input !border-2 !py-1 !px-1.5 text-[10.5px] w-full"
+                        >
+                          {VISION_POLICIES.map((vp) => (
+                            <option key={vp} value={vp}>
+                              {VISION_CALIB_LABELS[vp]}
+                            </option>
+                          ))}
+                        </select>
+                        {profile.visionCalib !== 'off' && (
+                          <label className="inline-flex items-center gap-1.5 text-[10px] cursor-pointer select-none" style={{ color: 'var(--text-primary)' }}>
+                            <input
+                              type="checkbox"
+                              checked={profile.updateChassisOdom}
+                              onChange={(e) =>
+                                planner.updateSegmentTaskProfile(idx, { updateChassisOdom: e.target.checked })
+                              }
+                            />
+                            <span>同步修正底盘里程计 / Yaw 零偏</span>
+                          </label>
                         )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      </td>
+
+                      {/* 5. SCARA 动作组自由指派 & dwell_ms & task_word */}
+                      <td className="py-2.5 px-2 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {scaraManifest && scaraManifest.actions.length > 0 ? (
+                            <select
+                              value={profile.scaraActionOverride ?? ''}
+                              onChange={(e) =>
+                                planner.updateSegmentTaskProfile(idx, {
+                                  scaraActionOverride: e.target.value || undefined,
+                                })
+                              }
+                              className="wb-input !border-2 !py-1 !px-1.5 text-[10.5px] flex-1 min-w-[140px] font-mono-num"
+                              title="留空则按 PresetAction 自动匹配；决赛变题可直接指定任意导入的 SCARA 动作组"
+                            >
+                              <option value="">
+                                自动{scaraMatch && !profile.scaraActionOverride ? ` (${scaraMatch.action.name})` : ' (未命中)'}
+                              </option>
+                              {scaraManifest.actions.map((a) => (
+                                <option key={`${a.index}-${a.name}`} value={a.name}>
+                                  {a.name} ({a.stepCount}点·{(a.estDurationMs / 1000).toFixed(2)}s)
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="text-[10px] flex-1 min-w-[110px]" style={{ color: 'var(--text-muted)' }}>
+                              待导入 SCARA 清单
+                            </span>
+                          )}
+
+                          <div className="inline-flex items-center gap-1 shrink-0 font-mono-num">
+                            <input
+                              type="number"
+                              min={0}
+                              max={20000}
+                              step={100}
+                              value={seg.dwellMs}
+                              onChange={(e) =>
+                                planner.updateSegmentParam(idx, { dwellMs: Math.max(0, Number(e.target.value) || 0) })
+                              }
+                              className="wb-input !border-2 !w-16 !py-1 !px-1.5 text-[10.5px]"
+                              style={dwellTooShort ? { borderColor: 'var(--color-poster-red)' } : undefined}
+                            />
+                            <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>ms</span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[9.5px] font-mono-num">
+                          <span
+                            className="inline-flex items-center gap-1 px-1.5 py-px border"
+                            style={{
+                              borderColor: 'var(--border-strong)',
+                              backgroundColor: 'var(--bg-surface)',
+                              color: 'var(--text-muted)',
+                            }}
+                            title="写入 chassis_preset_route.h 与 W25Q64 Flash v2 的 32-bit 正交任务编码"
+                          >
+                            <span>WORD</span>
+                            <strong style={{ color: 'var(--text-primary)' }}>{formatTaskWordHex(taskWord)}</strong>
+                          </span>
+                          {dwellTooShort && scaraMatch && (
+                            <button
+                              type="button"
+                              onClick={() => planner.updateSegmentParam(idx, { dwellMs: scaraMatch.action.recommendedDwellMs })}
+                              className="inline-flex items-center gap-1 px-1.5 py-px border-2 font-black cursor-pointer"
+                              style={{
+                                backgroundColor: 'var(--color-gold)',
+                                borderColor: 'var(--color-ink)',
+                                color: 'var(--color-ink)',
+                              }}
+                              title="点击立即回填建议 dwell_ms"
+                            >
+                              <ConShieldWarnIcon className="w-3 h-3" />
+                              <span>建议 ≥ {scaraMatch.action.recommendedDwellMs}ms</span>
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
 
         {/* 底部摘要栏 */}
         <div
-          className="px-4 py-2 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0"
-          style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)', color: 'var(--text-muted)' }}
+          className="px-4 py-2.5 border-t-[3px] flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0"
+          style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-muted)' }}
         >
           <span>
             提示：如需在同一工作点串联更复杂的两阶段动作，可在路段列表中追加同站点零位移段；修改实时生效并同步至 .h 导出、Flash v2 固化与仿真 HUD。
           </span>
-          <button type="button" onClick={onClose} className="wb-btn wb-btn-primary text-xs !py-1 !px-4">
+          <button type="button" onClick={onClose} className="wb-btn wb-btn-primary text-xs !py-1 !px-5">
             完成
           </button>
         </div>

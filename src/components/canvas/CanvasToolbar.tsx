@@ -420,7 +420,7 @@ export const TopHudPill: React.FC<
           <button
             onClick={onClearObstacles}
             className="px-2 py-1 text-[10.5px] inline-flex items-center gap-1 font-mono-num transition-colors cursor-pointer con-on-red"
-            style={{ backgroundColor: 'var(--danger-soft)', color: 'var(--color-aged-paper)' }}
+            style={{ backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)' }}
             title="清除全部动态障碍"
           >
             <ConTrashIcon className="w-3.5 h-3.5" />

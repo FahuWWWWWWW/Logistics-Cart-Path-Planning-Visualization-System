@@ -1,24 +1,25 @@
 <div align="center">
 
-<img src="public/icon.svg" width="80" height="80" alt="GC-2027 HUD Logo" />
+<img src="public/icon-512.png" width="128" height="128" alt="GC-2027 工创 SZTU Logo" />
 
 # GC-2027 自主物流底盘 · 路径规划与遥测 HUD 工作台
 
-**2027 中国大学生工程实践与创新能力大赛「智能+」命题物流小车独立桌面地面站（v2.3）**  
-Electron 跨平台独立桌面端 · 所见即所得物理轨迹规划 · Pi 7 寸零触控赛场驾驶舱（>15mm 巨字任务码）· 独立二维码纯 ASCII 串口 · 黑匣子双源闭环补偿 · 仿真/实车双车同轴回放
+**2027 中国大学生工程实践与创新能力大赛「智能+」命题物流小车独立桌面地面站（v2.4 · 构成主义重工业版）**  
+Electron 跨平台独立桌面端 · 双轨 2 秒 OTA 极速热更新 · 所见即所得物理轨迹规划 · 赛程正交剧本总表 · Pi 7 寸零触控赛场驾驶舱（>15mm 巨字任务码）· 黑匣子双源闭环补偿 · 仿真/实车双车同轴回放
 
-[![Version](https://img.shields.io/badge/Version-2.3.0-ffd01f?style=flat-square&labelColor=0f1219)](CHANGELOG.md)
-[![Electron](https://img.shields.io/badge/Desktop-Electron%2045-47848f?style=flat-square&labelColor=0f1219)](#快速开始与打开方式)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178c6?style=flat-square&labelColor=0f1219)](https://www.typescriptlang.org/)
-[![React](https://img.shields.io/badge/React-18-61dafb?style=flat-square&labelColor=0f1219)](https://react.dev/)
-[![Vite](https://img.shields.io/badge/Vite-6-646cff?style=flat-square&labelColor=0f1219)](https://vitejs.dev/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-22d3ee?style=flat-square&labelColor=0f1219)](LICENSE)
+[![Version](https://img.shields.io/badge/Version-2.4.0-cc0000?style=flat-square&labelColor=1a1a1a)](CHANGELOG.md)
+[![Style](https://img.shields.io/badge/Design-Constructivism-d4a843?style=flat-square&labelColor=1a1a1a)](#界面实景一览)
+[![OTA](https://img.shields.io/badge/OTA-Hot%20Update%20Ready-cc0000?style=flat-square&labelColor=1a1a1a)](#核心工程能力)
+[![Electron](https://img.shields.io/badge/Desktop-Electron%2045-1a1a1a?style=flat-square&labelColor=d4a843)](#快速开始与完整部署指南)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178c6?style=flat-square&labelColor=1a1a1a)](https://www.typescriptlang.org/)
+[![React](https://img.shields.io/badge/React-18-61dafb?style=flat-square&labelColor=1a1a1a)](https://react.dev/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-8b4513?style=flat-square&labelColor=1a1a1a)](LICENSE)
 
 <br />
 
-<img src="docs/images/screenshot.png" alt="GC-2027 深色 HUD 主舞台实景" width="100%" />
+<img src="docs/images/constructivism-main.png" alt="GC-2027 构成主义重工业版主舞台实景" width="100%" />
 
-<sub>▲ 深色 Obsidian Telemetry HUD 主舞台：选定段 03（原料区 → E → 粗加工区），实时仿真中央 E 点 180° 原地 C1 S 曲线转身、右侧 SVG 航空姿态罗盘、四轮麦轮差速 RPM 与底部 V(t) / |ω(t)| 交互式波形剖析条。</sub>
+<sub>▲ <b>v2.4 构成主义（Constructivism）重工业主舞台</b>：旧纸印刷底 + 宣传红 / 墨黑 / 工业金高对比视觉语言、全离线内置开源重工业字体（Smiley Sans 得意黑 + Archivo Black + JetBrains Mono）与 40 枚定制双色工业版画 SVG 图标，一键切「墨黑反印深色版」。</sub>
 
 </div>
 
@@ -26,10 +27,10 @@ Electron 跨平台独立桌面端 · 所见即所得物理轨迹规划 · Pi 7 �
 
 ## 界面实景一览
 
-### 1. 浅色图纸模式 & ≥218mm 安全旋转区图层
-面向强光赛场与户外调车场景的高对比度冷白图纸主题，一键开启「安全旋转区」即可直观识别全场地满足 `clearance ≥ 218mm` 的合法转向窗口（宽路口 `A/C/G/I`、外环宽道与中央十字 `E`），确保 400mm 窄道内 100% 锁角直行不擦壁。
+### 1. 赛程工作点正交剧本总表（初赛预设 / 决赛零代码变题 / SCARA 双向联动）
+一屏统筹全赛程 8~16 段的 **作业介质 × 原子动作 × 动态任务码组 × 视觉校准 × SCARA 动作组 / `dwell_ms`**，实时编码 32-bit `task_word` 同步至 `chassis_preset_route.h` 与 W25Q64 Flash v2；支持一键切换「纯底盘 / 桌测 / 国赛全自动 / 决赛反转工艺链」及导出 `scara_mission_brief.json` 双向联动并联 SCARA 仿真器。
 
-<img src="docs/images/hud-light-safezone.png" alt="浅色图纸模式与安全旋转区" width="100%" />
+<img src="docs/images/constructivism-playbook.png" alt="赛程工作点正交剧本总表" width="100%" />
 
 ### 2. 双模式实车联调（本机 USB + 局域网远程 WS 串口桥）
 内置轻量 WebSocket 串口桥（`/ws/serial`），电脑插车或树莓派插车后，局域网内其他电脑、平板直接打开浏览器即可**免 HTTPS 直连小车串口**，实时扫描端口、查看 10Hz 电压/里程计/融合航向 `TELEMETRY`，并支持单段/整圈串行下发与多端并发围观。
@@ -51,7 +52,8 @@ Electron 跨平台独立桌面端 · 所见即所得物理轨迹规划 · Pi 7 �
 | **双路径规划引擎** | 默认 **9 节点（`A~I`）+ 12 走廊拓扑图 Floyd-Warshall + 转弯惩罚最短路**，支持一键切换 **48×48 膨胀栅格 A\* + 任意角度 LOS 抽稀**；支持画布直接拖拽拐点（`Shift` 吸附 50mm）、双击插点、右键删点与手工锁定 |
 | **1:1 对齐固件物理轨迹** | 与 STM32H7 `Chassis_Motion` 同公式：共线抽稀 → 二阶贝塞尔圆角（`R=0.150m` 严格凸包零超调）→ 2cm 等弧长重采样 → **分支 A（窄安全窗定点纯原地 C1 S 曲线转身）** / **分支 B（宽区连续边走边转）** → 加减速分离（`0.88 / 0.72 m/s²`）与角速度耦合限速 |
 | **300×300mm SAT 旋转碰撞校验** | 逐采样点执行旋转矩形 OBB 分离轴精确净空扫描（含分支 A 原地转身全角域 5° 步进扫掠），画布实时标红最险碰擦轮廓，导出 `.h` 或串口下发前如存在碰擦自动二次确认 |
-| **Endfield × SpaceX × Apple HUD** | 融合《明日方舟：终末地》战术工业色（`#ffd01f`）与编号排版、SpaceX 遥测 HUD（罗盘、波形、四轮麦轮矢量、流动光粒）及 Apple 磨砂胶囊浮岛；内置 `Ctrl+K` 命令面板、可拖拽调宽侧栏与树莓派省电渲染模式 |
+| **构成主义重工业美学 & 离线字体** | 全站遵循构成主义（Constructivism）强对比视觉规范（旧纸 `#f2e8d5` / 宣传红 `#cc0000` / 墨黑 `#1a1a1a` / 工业金 `#d4a843`），零圆角硬偏移阴影 + 一键切「墨黑反印深色版」；离线内置 `Smiley Sans` 得意黑、`Archivo Black` 与 `JetBrains Mono` 及 40 枚定制双色工业版画 SVG 图标，赛场断网零退化 |
+| **双轨 2 秒 OTA 极速热更新** | 内置零第三方依赖双轨 OTA 引擎：Electron 桌面端安装一次 `.exe` 后，后续日常 UI / 规划算法更新只需推送 `main`，顶栏一键点击即可通过 jsDelivr 国内 CDN → GitHub Raw → GitHub Release 三级容灾下载 **~500 KB** 热更包（SHA-256 验签 + 自动防变砖回滚），2 秒无缝刷新升级 |
 | **离线固件导出 & 在线联调** | 一键导出字节级兼容固件 `Task/Chassis_Motion/chassis_preset_route.h`（支持多路线组批量导出与桌面端直写固件目录 + 一键调用 CMake/OpenOCD）；支持双启停区发车相对位姿（`ΔX/ΔY/ΔYaw` 画布拖摆 + 返航同步）直写 `start_x/y/yaw`；在线支持无线 DAPLink (`921600`) / USB-CDC 5 秒免编译固化 W25Q64 Flash 与整圈 `ACK + ARRIVED` 续发 |
 | **树莓派一键部署 & SCARA 视觉套件** | 内置 `scripts/rpi-bootstrap.sh` 一条命令全自动装机（Node 20 + `/dev/gc_mcu`/`/dev/gc_qr`/`/dev/gc_cam` 固定别名 + 7 寸屏 Kiosk + `deploy-rpi.sh update/doctor/install-vision`）；内置单文件串流 SDK（[gc_vision_streamer.py](integrations/vision/gc_vision_streamer.py)）与 5 大可插拔 SCARA 视觉算法轮子（[gc_scara_toolkit.py](integrations/vision/gc_scara_toolkit.py)），支持网页在线锁曝光/色温与免底盘模拟任务触发，详见 [部署教程](docs/DEPLOYMENT.md)、[视觉串流指南](docs/VISION_STREAMING.md) 与 [并联 SCARA 视觉防坑手册](docs/SCARA_VISION_PLAYBOOK.md) |
 | **独立二维码模块纯 ASCII 第二串口** | 独立 `/ws/qr` + `/api/qr/*` 第二串口通道（默认 **`9600`** 波特率，兼容 `\r\n` 与 `80ms` 无换行静默截断，自动提取 `XXX+XXX+XXX+XXX`），零干扰 STM32H7 通信，PC 与 Pi 7 寸巨字码实时联动，支持「可选透传给 H7」开关及 `POST /api/qr/push` 外部推码 |

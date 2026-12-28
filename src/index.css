@@ -85,7 +85,7 @@
   --warning: #8b4513;
   --warning-soft: #d4a843;
   --danger: #cc0000;
-  --danger-soft: #cc0000;
+  --danger-soft: #f0ccc4;
 
   --stage-dot: transparent;
   --surface-sheen: none;
@@ -145,7 +145,7 @@
   --warning: #d4a843;
   --warning-soft: #2e2614;
   --danger: #cc0000;
-  --danger-soft: #cc0000;
+  --danger-soft: #3a1616;
 
   --shadow-hard: 4px 4px 0 #cc0000;
   --shadow-hard-lg: 8px 8px 0 #cc0000;
@@ -200,6 +200,11 @@
 
 * {
   box-sizing: border-box;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--color-poster-red);
 }
 
 /* 构成主义纪律：全站禁止柔和圆角（统一 0px 锐直角） */
@@ -845,6 +850,74 @@ svg.lucide {
   .wb-chip-btn:disabled {
     opacity: 0.36;
     cursor: not-allowed;
+  }
+  /* 剧本总表构成主义专用报头、表头与行交互（严守红/黑/旧纸/小面积金） */
+  .con-playbook-header {
+    background-color: var(--color-ink);
+    color: var(--color-aged-paper);
+    border-bottom: 4px solid var(--color-poster-red);
+    --con-accent-ink: var(--color-gold);
+  }
+  .dark .con-playbook-header {
+    background-color: var(--color-poster-red);
+    color: var(--color-aged-paper);
+    border-bottom: 4px solid var(--color-aged-paper);
+    --con-accent-ink: var(--color-gold);
+  }
+
+  .con-playbook-thead {
+    background-color: var(--color-ink);
+    color: var(--color-aged-paper);
+    border-bottom: 4px solid var(--color-poster-red);
+  }
+  .dark .con-playbook-thead {
+    background-color: var(--bg-elevated);
+    color: var(--color-aged-paper);
+    border-bottom: 4px solid var(--color-poster-red);
+  }
+
+  .con-playbook-row {
+    border-bottom: 1px solid rgba(26, 26, 26, 0.28);
+    transition: background-color 80ms linear;
+  }
+  .dark .con-playbook-row {
+    border-bottom: 1px solid rgba(242, 232, 213, 0.22);
+  }
+  .con-playbook-row:nth-child(even) {
+    background-color: var(--bg-elevated);
+  }
+  .con-playbook-row:hover {
+    background-color: var(--bg-subtle);
+    box-shadow: inset 4px 0 0 var(--color-poster-red);
+  }
+  .dark .con-playbook-row:hover {
+    box-shadow: inset 4px 0 0 var(--color-gold);
+  }
+
+  .con-station-work {
+    background-color: var(--bg-surface);
+    color: var(--color-poster-red);
+    border: 2px solid var(--color-poster-red);
+  }
+  .dark .con-station-work {
+    background-color: var(--bg-surface);
+    color: var(--color-gold);
+    border: 2px solid var(--color-gold);
+  }
+
+  .con-station-qr {
+    background-color: var(--color-gold);
+    color: var(--color-ink);
+    border: 2px solid var(--color-ink);
+  }
+  .dark .con-station-qr {
+    border-color: var(--color-aged-paper);
+  }
+
+  .con-station-park {
+    background-color: var(--bg-elevated);
+    color: var(--text-primary);
+    border: 2px solid var(--border-strong);
   }
 }
 
