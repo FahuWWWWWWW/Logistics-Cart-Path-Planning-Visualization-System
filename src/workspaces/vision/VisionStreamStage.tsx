@@ -10,6 +10,7 @@ import {
   Video,
   Wifi,
 } from 'lucide-react';
+import ConSelect from '../../components/ui/ConSelect';
 import {
   getVisionStreamUrl,
   VisionHealthResponse,
@@ -145,7 +146,7 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
   const target = health?.target;
 
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex flex-col p-3 gap-2.5 overflow-hidden select-none">
+    <div className="h-full min-w-0 min-h-0 flex flex-col px-3 py-2 gap-2 overflow-hidden select-none">
       {/* 顶部连接与源切换条 */}
       <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -254,10 +255,17 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
             </div>
           </div>
 
-          {/* 100% 铺满的 MJPEG 主视口（点击吸管采样 CLAHE-LAB） */}
+          {/* 构成主义高亮视觉视口（离线时采用工业战术待机网格 + 高对比旧纸白提示 + 快捷入口，彻底消灭死黑洞） */}
           <div
-            className="relative flex-1 min-h-0 rounded-2xl overflow-hidden border flex items-center justify-center bg-[#06070a]"
-            style={{ borderColor: 'var(--border-strong)' }}
+            className="relative flex-1 min-h-0 overflow-hidden border-[3px] flex items-center justify-center"
+            style={{
+              backgroundColor: '#141414',
+              borderColor: 'var(--border-strong)',
+              boxShadow: '3px 3px 0 var(--border-strong)',
+              backgroundImage: connected
+                ? undefined
+                : 'repeating-linear-gradient(-45deg, rgba(242,232,213,0.04) 0px, rgba(242,232,213,0.04) 8px, transparent 8px, transparent 16px)',
+            }}
           >
             {connected ? (
               <>
@@ -271,17 +279,51 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
                 />
                 <div className="pointer-events-none absolute top-2.5 left-2.5 hud-pill px-2.5 py-1 text-[10px] font-mono-num flex items-center gap-1.5">
                   <Pipette className="w-3 h-3" style={{ color: 'var(--accent)' }} />
-                  <span style={{ color: 'var(--text-secondary)' }}>点击画面吸管采样 LAB</span>
+                  <span style={{ color: 'var(--text-primary)' }}>点击画面吸管采样 LAB</span>
                 </div>
               </>
             ) : (
-              <div className="p-6 text-center space-y-2 max-w-md">
-                <Video className="w-10 h-10 mx-auto opacity-35" style={{ color: 'var(--accent)' }} />
-                <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                  {remoteError || '等待连接树莓派视觉服务 (:8080)'}
+              <div
+                className="p-4 border-[3px] max-w-lg mx-4 space-y-2.5"
+                style={{
+                  backgroundColor: '#1a1a1a',
+                  borderColor: 'var(--color-gold)',
+                  boxShadow: '5px 5px 0 var(--color-poster-red)',
+                }}
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    className="px-2 py-0.5 font-display text-[10px] font-black tracking-wider con-angle-neg3"
+                    style={{ backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)' }}
+                  >
+                    VISION STANDBY
+                  </span>
+                  <Video className="w-4 h-4 shrink-0" style={{ color: 'var(--color-gold)' }} />
+                  <span className="text-xs font-black truncate" style={{ color: 'var(--color-aged-paper)' }}>
+                    {remoteError ? '树莓派视觉服务暂未在线' : '等待连接树莓派视觉流 (:8080)'}
+                  </span>
                 </div>
-                <div className="text-[11px] font-mono-num" style={{ color: 'var(--text-muted)' }}>
-                  树莓派运行自研视觉脚本或 demo_opencv_streamer.py (--port 8080)；右侧「SCARA 验收」页无需视觉流也可配合离线虚拟车联调。
+                <p className="text-[11px] font-mono-num leading-relaxed" style={{ color: 'var(--color-gold)' }}>
+                  {remoteError || `目标服务 ${visionUrl} · 下方 4DOF SCARA 演练台与右侧验收面板无需视觉流即可离线调试。`}
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={onConnectRemote}
+                    disabled={connecting}
+                    className="wb-btn wb-btn-primary text-[11px] !py-1 !px-3"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${connecting ? 'animate-spin' : ''}`} />
+                    <span>重试连接树莓派</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSourceModeChange('local')}
+                    className="wb-btn wb-btn-cyan text-[11px] !py-1 !px-3"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>改用本机摄像头</span>
+                  </button>
                 </div>
               </div>
             )}
@@ -352,18 +394,19 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
         /* 本机摄像头兼容视图 */
         <div className="flex-1 min-h-0 flex flex-col gap-2.5">
           {cameras.length > 1 && (
-            <select
+            <ConSelect
               value={selectedCamera}
               disabled={isLocalOn}
-              onChange={(e) => setSelectedCamera(e.target.value)}
-              className="wb-input text-xs shrink-0"
-            >
-              {cameras.map((cam) => (
-                <option key={cam.deviceId} value={cam.deviceId}>
-                  {cam.label}
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedCamera}
+              size="sm"
+              className="w-full shrink-0"
+              ariaLabel="选择本机摄像头"
+              options={cameras.map((cam, idx) => ({
+                value: cam.deviceId,
+                badge: `C${idx + 1}`,
+                label: cam.label,
+              }))}
+            />
           )}
           <div className="relative flex-1 min-h-0 bg-[#1a1a1a] overflow-hidden flex items-center justify-center border-[3px]" style={{ borderColor: 'var(--border-strong)' }}>
             {localError ? (

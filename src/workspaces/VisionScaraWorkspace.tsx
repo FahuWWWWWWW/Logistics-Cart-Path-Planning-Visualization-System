@@ -24,6 +24,7 @@ import { useComm } from '../contexts/CommContext';
 import { useAppToast } from '../contexts/AppToastContext';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
 import { VideoSourceMode, VisionStreamStage } from './vision/VisionStreamStage';
+import { Scara4DofStageDeck } from './vision/Scara4DofStageDeck';
 import { LabColorTunerTab } from './vision/LabColorTunerTab';
 import { RingTunerTab } from './vision/RingTunerTab';
 import { IspScaraConfigTab } from './vision/IspScaraConfigTab';
@@ -313,45 +314,78 @@ const VisionScaraWorkspace: React.FC = () => {
       className="flex-1 min-w-0 min-h-0 flex flex-col lg:flex-row overflow-hidden"
       style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' }}
     >
-      {/* 左侧 100% 高清视觉画面与点击吸管 */}
-      <SectionErrorBoundary name="视觉主视口">
-        <VisionStreamStage
-          sourceMode={sourceMode}
-          onSourceModeChange={setSourceMode}
-          visionUrl={visionUrl}
-          onVisionUrlChange={setVisionUrl}
-          connected={connected}
-          connecting={connecting}
-          remoteError={remoteError}
-          streamNonce={streamNonce}
-          viewType={viewType}
-          onViewTypeChange={setViewType}
-          previewMode={previewMode}
-          onPreviewModeChange={(m) => handleImmediatePatch({ preview_mode: m })}
-          showCrosshair={showCrosshair}
-          onToggleCrosshair={() => handleImmediatePatch({ show_crosshair: !showCrosshair })}
-          health={health}
-          capturing={capturing}
-          onConnectRemote={() => connectRemote()}
-          onImageClick={handleImageClick}
-          onCaptureToPi={handleCaptureToPi}
-          onDownloadSnapshot={handleDownloadSnapshot}
-        />
-      </SectionErrorBoundary>
+      {/* 左侧主舞台：上 54% 高清视觉流（含构成主义战术待机态）+ 下 46% 2.1 SCARA 4DOF 双视图与动作组演练台 */}
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+        <div className="basis-[54%] min-h-[260px] flex flex-col overflow-hidden">
+          <SectionErrorBoundary name="视觉主视口">
+            <VisionStreamStage
+              sourceMode={sourceMode}
+              onSourceModeChange={setSourceMode}
+              visionUrl={visionUrl}
+              onVisionUrlChange={setVisionUrl}
+              connected={connected}
+              connecting={connecting}
+              remoteError={remoteError}
+              streamNonce={streamNonce}
+              viewType={viewType}
+              onViewTypeChange={setViewType}
+              previewMode={previewMode}
+              onPreviewModeChange={(m) => handleImmediatePatch({ preview_mode: m })}
+              showCrosshair={showCrosshair}
+              onToggleCrosshair={() => handleImmediatePatch({ show_crosshair: !showCrosshair })}
+              health={health}
+              capturing={capturing}
+              onConnectRemote={() => connectRemote()}
+              onImageClick={handleImageClick}
+              onCaptureToPi={handleCaptureToPi}
+              onDownloadSnapshot={handleDownloadSnapshot}
+            />
+          </SectionErrorBoundary>
+        </div>
 
-      {/* 右侧 348px 构成主义 4 分页调参 & 2.1 SCARA 验收栏 */}
+        <div
+          className="basis-[46%] min-h-[235px] border-t-4 flex flex-col overflow-hidden"
+          style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}
+        >
+          <SectionErrorBoundary name="2.1 SCARA 4DOF 双视图与动作组演练台" compact>
+            <Scara4DofStageDeck />
+          </SectionErrorBoundary>
+        </div>
+      </div>
+
+      {/* 右侧 348px 构成主义 4 分页调参 & 2.1 SCARA 验收栏（去除重复 WS-02 标题） */}
       <aside
-        className="w-full lg:w-[348px] shrink-0 border-t-4 lg:border-t-0 lg:border-l-4 p-3 flex flex-col gap-3 overflow-hidden text-xs"
+        className="w-full lg:w-[348px] shrink-0 border-t-4 lg:border-t-0 lg:border-l-4 p-3 flex flex-col gap-2.5 overflow-hidden text-xs"
         style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}
       >
-        <div className="flex items-center justify-between gap-2 shrink-0 pb-2 border-b-[3px]" style={{ borderColor: 'var(--border-strong)' }}>
+        <div
+          className="flex items-center justify-between gap-2 shrink-0 px-2.5 py-1.5 border-[3px]"
+          style={{
+            backgroundColor: 'var(--color-ink)',
+            borderColor: 'var(--border-strong)',
+            borderBottomColor: 'var(--color-poster-red)',
+            color: 'var(--color-aged-paper)',
+          }}
+        >
           <div className="flex items-center gap-2 min-w-0">
-            <span className="con-agitprop-tag text-[10px] !py-0.5 !px-1.5">WS-02</span>
-            <span className="font-display font-black text-xs tracking-wide truncate" style={{ color: 'var(--text-primary)' }}>
-              SCARA &amp; 视觉联调
+            <span
+              className="px-1.5 py-0.5 font-display text-[10px] font-black tracking-wider con-angle-neg3 shrink-0"
+              style={{ backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)' }}
+            >
+              TUNER
+            </span>
+            <span className="font-display font-black text-xs tracking-wide truncate">
+              调参 &amp; 执行验收
             </span>
           </div>
-          <span className={`wb-badge text-[10px] ${connected ? 'wb-badge-success' : 'wb-badge-warning'}`}>
+          <span
+            className="px-1.5 py-0.5 text-[10px] font-display font-black tracking-wider shrink-0"
+            style={{
+              backgroundColor: connected ? 'var(--color-gold)' : 'transparent',
+              color: connected ? 'var(--color-ink)' : 'var(--color-gold)',
+              border: connected ? 'none' : '1.5px solid var(--color-gold)',
+            }}
+          >
             {connected ? 'ONLINE' : 'STANDBY'}
           </span>
         </div>
