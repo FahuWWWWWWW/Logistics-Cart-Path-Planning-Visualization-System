@@ -236,11 +236,13 @@ select:focus:not(:focus-visible),
   outline: none;
 }
 button:focus-visible,
-select:focus-visible,
-input:focus-visible,
 a:focus-visible {
   outline: 3px solid var(--color-poster-red);
   outline-offset: 2px;
+}
+input:focus-visible,
+select:focus-visible {
+  outline: none;
 }
 
 html,
@@ -552,6 +554,102 @@ svg.lucide {
   .con-tool-cell:disabled {
     opacity: 0.35;
     cursor: not-allowed;
+  }
+
+  /* 构成主义自定义下拉菜单 ConSelect（彻底取代原生蓝条 <select>） */
+  .con-select-trigger {
+    background-color: var(--bg-surface);
+    border: 3px solid var(--border-strong);
+    box-shadow: 3px 3px 0 var(--border-strong);
+    color: var(--text-primary);
+    transition: border-color 100ms linear, box-shadow 100ms linear, background-color 100ms linear;
+  }
+  .con-select-trigger:hover:not(:disabled) {
+    border-color: var(--color-poster-red);
+  }
+  .con-select-trigger[data-open='true'],
+  .con-select-trigger:focus-visible {
+    outline: none;
+    border-color: var(--color-poster-red);
+    box-shadow: 4px 4px 0 var(--color-poster-red);
+  }
+
+  .con-select-menu {
+    background-color: var(--bg-surface);
+    border: 3px solid var(--border-strong);
+    box-shadow: 6px 6px 0 var(--border-strong);
+    overflow: hidden;
+  }
+  .dark .con-select-menu {
+    box-shadow: 6px 6px 0 var(--color-poster-red);
+  }
+
+  .con-select-option {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    font-size: 12px;
+    line-height: 1.25;
+    color: var(--text-primary);
+    background-color: transparent;
+    border-bottom: 1px solid rgba(26, 26, 26, 0.16);
+    cursor: pointer;
+    transition: background-color 80ms linear, color 80ms linear;
+  }
+  .dark .con-select-option {
+    border-bottom-color: rgba(242, 232, 213, 0.14);
+  }
+  .con-select-option:last-child {
+    border-bottom: none;
+  }
+  .con-select-option-badge {
+    padding: 1px 5px;
+    font-size: 10px;
+    font-weight: 900;
+    background-color: var(--color-ink);
+    color: var(--color-aged-paper);
+    border: 1.5px solid var(--border-strong);
+    flex-shrink: 0;
+  }
+  .dark .con-select-option-badge {
+    background-color: var(--bg-elevated);
+    color: var(--color-gold);
+  }
+  .con-select-option-meta {
+    font-size: 10px;
+    font-weight: 800;
+    color: var(--text-muted);
+    padding: 1px 5px;
+    border: 1.5px solid var(--border-strong);
+    background-color: var(--bg-elevated);
+  }
+
+  .con-select-option.is-highlighted {
+    background-color: var(--color-gold);
+    color: var(--color-ink);
+    box-shadow: inset 4px 0 0 var(--color-poster-red);
+  }
+  .con-select-option.is-highlighted .con-select-option-meta {
+    background-color: var(--color-ink);
+    color: var(--color-gold);
+    border-color: var(--color-ink);
+  }
+
+  .con-select-option.is-selected {
+    background-color: var(--color-poster-red);
+    color: var(--color-aged-paper);
+  }
+  .con-select-option.is-selected .con-select-option-badge {
+    background-color: var(--color-gold);
+    color: var(--color-ink);
+    border-color: var(--color-ink);
+  }
+  .con-select-option.is-selected .con-select-option-meta {
+    background-color: var(--color-ink);
+    color: var(--color-aged-paper);
+    border-color: var(--color-aged-paper);
   }
 
   /* 底部高可读等宽仪表舱：3px 粗黑外框 + 3px 硬影，内部严格竖线分隔零抖动 */

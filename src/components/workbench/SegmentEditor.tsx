@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight, Zap } from 'lucide-react';
 import ScaraArmIcon from '../icons/ScaraArmIcon';
+import ConSelect from '../ui/ConSelect';
 import {
   BuiltSegmentTrajectory,
   PresetAction,
@@ -265,17 +266,17 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
         </div>
         <div className="col-span-2">
           <label className="wb-label">到达动作枚举 (action)</label>
-          <select
+          <ConSelect
             value={segment.action}
-            onChange={(e) => onUpdateParam({ action: e.target.value as PresetAction })}
-            className="wb-input"
-          >
-            {(Object.keys(PRESET_ACTION_LABELS) as PresetAction[]).map((act) => (
-              <option key={act} value={act}>
-                {PRESET_ACTION_LABELS[act]}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => onUpdateParam({ action: v as PresetAction })}
+            size="sm"
+            className="w-full"
+            ariaLabel="到达动作枚举"
+            options={(Object.keys(PRESET_ACTION_LABELS) as PresetAction[]).map((act) => ({
+              value: act,
+              label: PRESET_ACTION_LABELS[act],
+            }))}
+          />
         </div>
       </div>
 

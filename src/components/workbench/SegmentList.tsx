@@ -16,6 +16,7 @@ import {
   ConUploadIcon,
 } from '../icons/ConstructivismIcons';
 import ScaraArmIcon from '../icons/ScaraArmIcon';
+import ConSelect from '../ui/ConSelect';
 import {
   BuiltSegmentTrajectory,
   RouteSegmentConfig,
@@ -403,22 +404,19 @@ const SegmentList: React.FC<SegmentListProps> = ({
               <span className="text-[10px] shrink-0" style={{ color: 'var(--text-muted)' }}>
                 {lastTo ? `${STATION_META[lastTo].short}→` : '目标'}
               </span>
-              <select
+              <ConSelect
                 value={nextToStation}
-                onChange={(e) => setNextToStation(e.target.value as StationId)}
-                className="flex-1 min-w-0 px-2 py-1 rounded-lg border text-[11px]"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                {ADD_STATION_OPTIONS.map((sid) => (
-                  <option key={sid} value={sid}>
-                    {STATION_META[sid].name} ({STATION_META[sid].short})
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => setNextToStation(v as StationId)}
+                size="sm"
+                preferredPlacement="top"
+                className="flex-1 min-w-0"
+                ariaLabel="选择追加段目标工作点"
+                options={ADD_STATION_OPTIONS.map((sid) => ({
+                  value: sid,
+                  badge: STATION_META[sid].short,
+                  label: STATION_META[sid].name,
+                }))}
+              />
               <button
                 type="button"
                 disabled={segments.length >= 16}

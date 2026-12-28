@@ -12,6 +12,12 @@ import {
 } from '../icons/ConstructivismIcons';
 import { RouteGroup } from '../../types';
 import { hasLegacyOuterCornerCache } from '../../core/routeGroupBuilder';
+import ConSelect from '../ui/ConSelect';
+
+/** 去掉方案名末尾重复的 "(8段)" / "（8段）"，改由右侧独立段数微章呈现 */
+function formatRouteGroupTitle(name: string): string {
+  return name.replace(/\s*[（(]\d+段[）)]\s*$/, '').trim() || name;
+}
 
 interface RouteGroupBarProps {
   groups: RouteGroup[];
@@ -116,18 +122,19 @@ const RouteGroupBar: React.FC<RouteGroupBarProps> = ({
             </button>
           </div>
         ) : (
-          <select
+          <ConSelect
             value={activeGroup.id}
-            onChange={(e) => onSelectGroup(e.target.value)}
-            className="wb-input !w-auto flex-1 min-w-0 !py-1 !px-2 !rounded-lg text-xs font-semibold cursor-pointer truncate"
+            onChange={onSelectGroup}
+            className="flex-1 min-w-0"
             title="切换路线组方案（每组独立保存启停区、段序列、工位微调与障碍）"
-          >
-            {groups.map((g, idx) => (
-              <option key={g.id} value={g.id}>
-                [{idx + 1}] {g.name} ({g.segments.length}段)
-              </option>
-            ))}
-          </select>
+            ariaLabel="选择路线组方案"
+            options={groups.map((g, idx) => ({
+              value: g.id,
+              badge: String(idx + 1).padStart(2, '0'),
+              label: formatRouteGroupTitle(g.name),
+              meta: `${g.segments.length}段`,
+            }))}
+          />
         )}
 
         <button
