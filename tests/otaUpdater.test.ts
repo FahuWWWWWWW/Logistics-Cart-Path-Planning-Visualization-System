@@ -132,11 +132,11 @@ describe('otaUpdater: 双轨前端热更新与防变砖自愈引擎', () => {
     expect(applied.applied).toBe(true);
     expect(applied.source).toBe('ota');
     expect(applied.activeBuildId).toBe('222bbbb');
-    expect(applied.mirrorName).toBe('GitHub Raw');
-    expect(calledUrls[0]).toContain('raw.githubusercontent.com');
+    expect(applied.mirrorName).toBe('GitHub Release');
+    expect(calledUrls[0]).toContain('/releases/download/');
     expect(calledUrls[0]).toContain('manifest.json');
     expect(calledUrls.some((u) => u.includes('cdn.jsdelivr.net') && u.includes(manifest.bundleFile))).toBe(true);
-    expect(calledUrls.length).toBe(3); // manifest(Raw直连) + bundle(jsDelivr失败+Raw成功)
+    expect(calledUrls.length).toBe(3); // manifest(Release零缓存直连) + bundle(jsDelivr失败+Release成功)
     expect(fs.readFileSync(path.join(updater.getActiveDistDir(), 'index.html'), 'utf8')).toContain('ota-3.0.0-ui');
 
     // 模拟热更新后页面白屏崩溃：未调用 confirmHealthy() 就重启两次 → 第二次重启自动回退内置出厂版

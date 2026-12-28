@@ -36,10 +36,10 @@ export function compareSemver(a, b) {
 
 /**
  * 构造多源容灾 URL 列表：
- * - 拉取清单（bustCache=true，如 manifest.json）：优先 GitHub Raw → GitHub Release → jsDelivr CDN，
- *   彻底避免 jsDelivr 对 @branch 分支映射长达 12 小时的粘滞缓存导致检不到新版本；
+ * - 拉取清单（bustCache=true，如 manifest.json）：优先 GitHub Release (ota-latest, 实测 age=0 真零缓存)
+ *   → GitHub Raw (max-age=300) → jsDelivr CDN，确保 Actions 刚变绿 1 秒内即可检出新版本；
  * - 下载不可变哈希包（bustCache=false，如 bundle-<sha>.json.gz）：优先 jsDelivr CDN 国内加速，
- *   若 CDN 尚未回源（404）自动无缝降级 GitHub Raw → GitHub Release。
+ *   若 CDN 尚未回源（404）自动无缝降级 GitHub Release → GitHub Raw。
  */
 export function buildOtaMirrorUrls(repo, relPath, { bustCache = false } = {}) {
   const cleanRel = String(relPath || '').replace(/^\/+/, '');
@@ -56,7 +56,7 @@ export function buildOtaMirrorUrls(repo, relPath, { bustCache = false } = {}) {
     name: 'GitHub Release',
     url: `https://github.com/${repo}/releases/download/${DEFAULT_OTA_RELEASE_TAG}/${cleanRel}${q}`,
   };
-  return bustCache ? [githubRaw, githubRelease, jsdelivr] : [jsdelivr, githubRaw, githubRelease];
+  return bustCache ? [githubRelease, githubRaw, jsdelivr] : [jsdelivr, githubRelease, githubRaw];
 }
 
 /** 将指定 dist 目录打包为单个 gzip JSON 热更包与 manifest（纯 Node 内置模块，零第三方依赖） */
