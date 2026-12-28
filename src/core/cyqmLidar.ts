@@ -1,5 +1,10 @@
 import { DynamicObstacle, ParkingId, TopoEdgeId, WorldPoint } from '../types';
-import { DEFAULT_OBSTACLE_DIAMETER_M, FIELD_SIZE_M, TOPO_EDGE_MAP, TOPO_EDGES } from './constants';
+import {
+  DEFAULT_OBSTACLE_DIAMETER_M,
+  TOPO_EDGE_MAP,
+  TOPO_EDGES,
+  WORLD_ZONES,
+} from './constants';
 import { isTopologyFullyConnected } from './topology';
 
 /**
@@ -102,9 +107,30 @@ export interface CyqmGridCellRect {
   isTable: boolean;
 }
 
-/** 生成 25 个默认均分 (480×480mm) 的 CYQM 5×5 蛇形方格，用于主地图参考图层 */
+/**
+ * 2027 国赛真实场地 5 行 / 5 列物理分界 (m)：
+ * 外道 550mm | 禁区台 450mm | 中窄道 400mm | 禁区台 450mm | 外道 550mm（总和 2.400m）
+ * 与启明官方上位机「方格布局」(步进10mm, 单格>=300mm, 12号格居中对称) 100% 兼容零误差重合
+ */
+export const REAL_FIELD_BANDS_M = [0.55, 0.45, 0.40, 0.45, 0.55] as const;
+
+/** 真实 4 个 450×450mm 固定加工台物理矩形（来自 WORLD_ZONES），用于精确剔除台体回波而不误杀外道障碍 */
+const FIXED_TABLE_ZONES = WORLD_ZONES.filter((z) => z.kind === 'table');
+
+/** 判断转置后的世界坐标是否真正落在 4 个实体 450×450mm 加工台内部（含 15mm 内缩避免边缘真障碍被误吞） */
+export function isInsideFixedTable(pt: WorldPoint, insetM = 0.015): boolean {
+  return FIXED_TABLE_ZONES.some(
+    (z) =>
+      pt.x >= z.xMin + insetM &&
+      pt.x <= z.xMax - insetM &&
+      pt.y >= z.yMin + insetM &&
+      pt.y <= z.yMax - insetM
+  );
+}
+
+/** 生成 25 个严格对齐 2027 真实赛场 (550/450/400/450/550mm) 的 CYQM 5×5 蛇形方格，用于主地图参考图层 */
 export function buildCyqmGrid5x5Cells(): CyqmGridCellRect[] {
-  const step = FIELD_SIZE_M / 5; // 0.48m
+  const edges = [0, 0.55, 1.00, 1.40, 1.85, 2.40];
   const cells: CyqmGridCellRect[] = [];
   for (let row = 0; row < 5; row++) {
     for (let col = 0; col < 5; col++) {
@@ -114,10 +140,10 @@ export function buildCyqmGrid5x5Cells(): CyqmGridCellRect[] {
         grid,
         row,
         col,
-        xMin: col * step,
-        xMax: (col + 1) * step,
-        yMin: row * step,
-        yMax: (row + 1) * step,
+        xMin: edges[col],
+        xMax: edges[col + 1],
+        yMin: edges[row],
+        yMax: edges[row + 1],
         edgeId: CYQM_GRID_TO_EDGE[grid] ?? null,
         isTable: CYQM_FIXED_TABLE_GRIDS.has(grid),
       });
@@ -168,7 +194,11 @@ export function matchWorldPointToTopoEdge(pt: WorldPoint): TopoEdgeId | null {
 }
 
 /**
- * 将 CYQM LIDAR_SCAN 报文双保险映射为上位机场地阻断走廊与障碍物列表
+ * 将 CYQM LIDAR_SCAN 报文映射为上位机场地阻断走廊与障碍物列表
+ * 真值策略（以 2027 真实 550/450/400/450/550 赛场物理地图为唯一真值）：
+ * 1) 当存在毫米级坐标 (x_mm, y_mm) 时，优先转置为世界坐标 (x_w, y_w) 并用我方真实物理矩形判障，
+ *    彻底免疫启明出厂默认 480×5 均分图把外道边缘障碍误吞进加工台格(6/8/16/18)的 70mm 错位风险；
+ * 2) 仅当无坐标（纯方格扫描模式）或坐标未命中矩形时，才用 CYQM 蛇形格号兜底。
  */
 export function mapCyqmScanToField(
   payload: CyqmLidarScanPayload,
@@ -176,17 +206,17 @@ export function mapCyqmScanToField(
   nowMs = Date.now()
 ): MappedLidarScanResult {
   const isOk = Boolean(payload.ok);
-  const rawObs: CyqmLidarObstacleRaw[] =
-    payload.obs && payload.obs.length > 0
-      ? payload.obs
-      : (payload.grids ?? [])
-          .filter((g) => g >= 0 && g <= 24 && !CYQM_FIXED_TABLE_GRIDS.has(g))
-          .map((g) => {
-            const eid = CYQM_GRID_TO_EDGE[g];
-            const center = eid ? TOPO_EDGE_MAP[eid].center : { x: 1.2, y: 1.2 };
-            const r = worldToCyqmRadar(center);
-            return { x_mm: r.x_mm, y_mm: r.y_mm, grid: g, conf: 90, hits: 14 };
-          });
+  const hasRealCoords = Boolean(payload.obs && payload.obs.length > 0);
+  const rawObs: CyqmLidarObstacleRaw[] = hasRealCoords
+    ? payload.obs
+    : (payload.grids ?? [])
+        .filter((g) => g >= 0 && g <= 24 && !CYQM_FIXED_TABLE_GRIDS.has(g))
+        .map((g) => {
+          const eid = CYQM_GRID_TO_EDGE[g];
+          const center = eid ? TOPO_EDGE_MAP[eid].center : { x: 1.2, y: 1.2 };
+          const r = worldToCyqmRadar(center);
+          return { x_mm: r.x_mm, y_mm: r.y_mm, grid: g, conf: 90, hits: 14 };
+        });
 
   const items: MappedLidarObstacle[] = [];
   const edgeSet = new Set<TopoEdgeId>();
@@ -194,22 +224,32 @@ export function mapCyqmScanToField(
 
   for (let i = 0; i < rawObs.length; i++) {
     const raw = rawObs[i];
-    if (CYQM_FIXED_TABLE_GRIDS.has(raw.grid)) {
-      continue; // 自动过滤 4 个固定加工台永久障碍格
-    }
     const world = cyqmRadarToWorld(raw.x_mm, raw.y_mm);
+
+    // 真实坐标模式下：按实体 450×450mm 加工台过滤，不盲信启明可能按 480mm 误标的 6/8/16/18 格号
+    if (hasRealCoords) {
+      if (isInsideFixedTable(world)) {
+        continue;
+      }
+    } else if (CYQM_FIXED_TABLE_GRIDS.has(raw.grid)) {
+      continue;
+    }
+
     let edgeId: TopoEdgeId | null = null;
     let matchSource: MappedLidarObstacle['matchSource'] = 'unmapped';
 
-    if (raw.grid >= 0 && raw.grid <= 24 && CYQM_GRID_TO_EDGE[raw.grid]) {
-      edgeId = CYQM_GRID_TO_EDGE[raw.grid]!;
-      matchSource = 'grid';
-    } else {
+    if (hasRealCoords) {
       const byCoord = matchWorldPointToTopoEdge(world);
       if (byCoord) {
         edgeId = byCoord;
         matchSource = 'coord';
+      } else if (raw.grid >= 0 && raw.grid <= 24 && CYQM_GRID_TO_EDGE[raw.grid]) {
+        edgeId = CYQM_GRID_TO_EDGE[raw.grid]!;
+        matchSource = 'grid';
       }
+    } else if (raw.grid >= 0 && raw.grid <= 24 && CYQM_GRID_TO_EDGE[raw.grid]) {
+      edgeId = CYQM_GRID_TO_EDGE[raw.grid]!;
+      matchSource = 'grid';
     }
 
     const id = `lidar-${payload.scan_seq}-${i}-${edgeId ?? raw.grid}`;

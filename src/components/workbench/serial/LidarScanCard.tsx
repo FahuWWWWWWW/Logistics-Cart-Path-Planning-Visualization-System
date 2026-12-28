@@ -289,8 +289,8 @@ export const LidarScanCard: React.FC<LidarScanCardProps> = ({ lidar }) => {
                 color: 'var(--text-muted)',
               }}
             >
-              按 <strong style={{ color: 'var(--text-primary)' }}>CYQM V1.3</strong> 协议转置（
-              <span className="font-mono-num">X_w=Y_r, Y_w=X_r</span>）并直映 12 奇数蛇形走廊格；当前未接底层串口，可点下方离线演练。
+              以 <strong style={{ color: 'var(--text-primary)' }}>真实赛场 550/450/400</strong> 为唯一真值，优先按转置毫米坐标（
+              <span className="font-mono-num">X_w=Y_r, Y_w=X_r</span>）判障，免疫启明默认 480mm 错位；可点下方离线演练。
             </div>
           )}
 
