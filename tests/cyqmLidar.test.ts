@@ -4,7 +4,6 @@ import {
   CYQM_GRID_TO_EDGE,
   cyqmRadarToWorld,
   EDGE_TO_CYQM_GRID,
-  generateMockCyqmScan,
   mapCyqmScanToField,
   worldToCyqmRadar,
 } from '../src/core/cyqmLidar';
@@ -70,14 +69,5 @@ describe('CYQM 雷达坐标系转置与 5×5 蛇形格 ↔ 12 走廊边映射', 
     );
     expect(res.blockedEdges).toEqual(['H-I', 'A-B']);
     expect(res.items.every((it) => it.matchSource === 'grid')).toBe(true);
-  });
-
-  it('离线模拟扫描生成合法且拓扑连通的 2 障碍 CYQM 报文', () => {
-    const mock = generateMockCyqmScan('parking1', 1, 2);
-    expect(mock.zone).toBe(1);
-    expect(mock.obs).toHaveLength(2);
-    const mapped = mapCyqmScanToField(mock, 'parking1');
-    expect(mapped.blockedEdges).toHaveLength(2);
-    expect(mapped.topologyConnected).toBe(true);
   });
 });

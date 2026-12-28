@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronUp,
   Grid,
-  Play,
   Radar,
   Send,
   Trash2,
@@ -289,8 +288,8 @@ export const LidarScanCard: React.FC<LidarScanCardProps> = ({ lidar }) => {
                 color: 'var(--text-muted)',
               }}
             >
-              以 <strong style={{ color: 'var(--text-primary)' }}>真实赛场 550/450/400</strong> 为唯一真值，优先按转置毫米坐标（
-              <span className="font-mono-num">X_w=Y_r, Y_w=X_r</span>）判障，免疫启明默认 480mm 错位；可点下方离线演练。
+              以 <strong style={{ color: 'var(--text-primary)' }}>2027 真实赛场 550/450/400</strong> 为唯一真值，优先按转置毫米坐标（
+              <span className="font-mono-num">X_w=Y_r, Y_w=X_r</span>）判障；实车发车触发扫障后将在此实时显示进度与障碍落点。
             </div>
           )}
 
@@ -320,37 +319,27 @@ export const LidarScanCard: React.FC<LidarScanCardProps> = ({ lidar }) => {
             </div>
           )}
 
-          {/* 底部操作条：模拟14圈扫障 + 5×5蛇形格图层开关 + 清空 */}
+          {/* 底部操作条：5×5真实格图层开关 + 清空障碍 */}
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              disabled={isBusy}
-              onClick={lidar.triggerSimulatedScan}
-              className="wb-btn wb-btn-cyan flex-1 justify-center !py-1 !px-2 text-[10.5px]"
-              title="纯前端完整演练：舵机伸出 → 启停区 14 圈雷达扇波扫描 → 障碍靶标钉图与 8 段自动重规划"
-            >
-              <Play className="w-3 h-3" />
-              <span>{isBusy ? `扫障中 ${lidar.frameCount}/14…` : '模拟启停区扫障'}</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => lidar.setShowGrid5x5(!lidar.showGrid5x5)}
-              className={`wb-btn !py-1 !px-2 text-[10.5px] shrink-0 ${lidar.showGrid5x5 ? 'wb-btn-active' : ''}`}
-              title="在主地图叠加 CYQM 5×5 蛇形方格编号 (0~24)，核验转置坐标与 12 条走廊边"
+              className={`wb-btn flex-1 justify-center !py-1 !px-2 text-[10.5px] ${lidar.showGrid5x5 ? 'wb-btn-active' : ''}`}
+              title="在主地图叠加 CYQM 5×5 真实赛场蛇形方格 (550/450/400/450/550mm)，核验转置坐标与 12 条走廊边"
             >
               <Grid className="w-3 h-3" />
-              <span>5×5格</span>
+              <span>{lidar.showGrid5x5 ? '隐藏 5×5 蛇形格' : '显示 5×5 蛇形格图层'}</span>
             </button>
 
             <button
               type="button"
               disabled={isBusy && !scan}
               onClick={lidar.clearScan}
-              className="wb-btn !py-1 !px-1.5 text-[10.5px] shrink-0"
+              className="wb-btn !py-1 !px-2 text-[10.5px] shrink-0"
               title="清空雷达扫障结果与地图障碍"
             >
               <Trash2 className="w-3 h-3" />
+              <span>清空</span>
             </button>
           </div>
         </div>

@@ -136,6 +136,12 @@ export interface MissionGlobalConfig {
   qrWaitTimeoutMs: number;      // 扫码确认等待超时 (ms, 默认 3000)
   visionWaitTimeoutMs: number;  // 视觉请求 ARM_OFFSET 超时 (ms, 默认 2500)
   allowEarlyQrCache: boolean;   // 车未到扫码区前扫到合法码直接缓存，到位秒过
+  /** 发车前启停区 CYQM 雷达伸出扫障开关（国赛全自动默认开，桌测/纯跑图默认关） */
+  preStartLidarEnabled?: boolean;
+  /** 雷达舵机伸出到位稳定延时 (ms, 默认 300) */
+  lidarServoExtendMs?: number;
+  /** 启停区 14 圈扫障 + 算路超时兜底阈值 (ms, 默认 3500，超时自动改跑默认路线) */
+  lidarScanTimeoutMs?: number;
 }
 
 /** 单段工作点正交任务剧本（兼容初赛标准 8 段与决赛任意反转工艺链） */

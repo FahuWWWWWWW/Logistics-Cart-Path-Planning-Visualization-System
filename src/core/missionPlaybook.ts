@@ -23,6 +23,9 @@ export const DEFAULT_MISSION_GLOBAL_CONFIG: MissionGlobalConfig = {
   qrWaitTimeoutMs: 3000,
   visionWaitTimeoutMs: 2500,
   allowEarlyQrCache: true,
+  preStartLidarEnabled: true,
+  lidarServoExtendMs: 300,
+  lidarScanTimeoutMs: 3500,
 };
 
 export const ATOMIC_OP_LABELS: Record<StationAtomicOp, string> = {
@@ -205,6 +208,16 @@ export function sanitizeMissionGlobalConfig(
     qrWaitTimeoutMs: Math.round(num(raw?.qrWaitTimeoutMs, DEFAULT_MISSION_GLOBAL_CONFIG.qrWaitTimeoutMs, 500, 15000)),
     visionWaitTimeoutMs: Math.round(num(raw?.visionWaitTimeoutMs, DEFAULT_MISSION_GLOBAL_CONFIG.visionWaitTimeoutMs, 500, 15000)),
     allowEarlyQrCache: typeof raw?.allowEarlyQrCache === 'boolean' ? raw.allowEarlyQrCache : DEFAULT_MISSION_GLOBAL_CONFIG.allowEarlyQrCache,
+    preStartLidarEnabled:
+      typeof raw?.preStartLidarEnabled === 'boolean'
+        ? raw.preStartLidarEnabled
+        : mode === 'national_auto',
+    lidarServoExtendMs: Math.round(
+      num(raw?.lidarServoExtendMs, DEFAULT_MISSION_GLOBAL_CONFIG.lidarServoExtendMs ?? 300, 100, 1000)
+    ),
+    lidarScanTimeoutMs: Math.round(
+      num(raw?.lidarScanTimeoutMs, DEFAULT_MISSION_GLOBAL_CONFIG.lidarScanTimeoutMs ?? 3500, 1500, 8000)
+    ),
   };
 }
 

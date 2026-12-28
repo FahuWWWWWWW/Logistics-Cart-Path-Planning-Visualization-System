@@ -1,5 +1,5 @@
 import React, { useMemo, useRef } from 'react';
-import { X } from 'lucide-react';
+import { Radar, X } from 'lucide-react';
 import {
   ConCopyIcon,
   ConExportCodeIcon,
@@ -124,8 +124,9 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
   const handleApplyMode = (mode: MissionProfileMode) => {
     const patches = buildMissionPresetPatches(segments, mode, scaraManifest, scaraAllowFallback);
     planner.applyMissionBatchPatches(patches, mode);
+    planner.updateMissionConfig({ preStartLidarEnabled: mode === 'national_auto' });
     pushToast(
-      `已一键套用「${MISSION_MODE_META[mode].label}」（共 ${patches.length} 段，支持 Ctrl+Z 撤销）`,
+      `已一键套用「${MISSION_MODE_META[mode].label}」（含 00 启停区雷达${mode === 'national_auto' ? '开启' : '关闭'} + ${patches.length} 段，支持 Ctrl+Z 撤销）`,
       'success'
     );
   };
@@ -137,8 +138,9 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
       return;
     }
     planner.applyMissionBatchPatches(patches, 'national_auto');
+    planner.updateMissionConfig({ preStartLidarEnabled: true });
     pushToast(
-      '已按决赛反转工艺链映射工作点（粗加工抓地面 → 暂存放并抓回 → 原料放转盘），可自由微调或 Ctrl+Z 撤销',
+      '已按决赛反转工艺链映射工作点（含 00 启停区雷达开启），可自由微调或 Ctrl+Z 撤销',
       'success'
     );
   };
@@ -483,6 +485,138 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                 </tr>
               </thead>
               <tbody>
+                {/* 00 · 启停区发车前前置动作行：舵机伸出 CYQM 雷达 14 圈扫障 → 重算 RAM 下发 → 收回发车 */}
+                {(() => {
+                  const lidarOn = missionConfig.preStartLidarEnabled ?? missionConfig.mode === 'national_auto';
+                  const extendMs = missionConfig.lidarServoExtendMs ?? 300;
+                  const timeoutMs = missionConfig.lidarScanTimeoutMs ?? 3500;
+                  return (
+                    <tr
+                      className="border-b-[3px]"
+                      style={{
+                        borderColor: 'var(--border-strong)',
+                        backgroundColor: lidarOn ? 'rgba(212, 168, 67, 0.16)' : 'var(--bg-elevated)',
+                      }}
+                    >
+                      <td className="py-2.5 px-2.5 align-top">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="inline-flex items-center justify-center px-1.5 py-0.5 font-display text-[10px] font-black shrink-0"
+                            style={{
+                              backgroundColor: lidarOn ? 'var(--color-poster-red)' : 'var(--color-ink)',
+                              color: 'var(--color-aged-paper)',
+                            }}
+                          >
+                            00
+                          </span>
+                          <span className="font-black text-[11px] truncate" style={{ color: 'var(--text-primary)' }}>
+                            启停区 · 发车前雷达扫障
+                          </span>
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5 whitespace-nowrap">
+                          <span
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[9.5px] font-display font-black border shrink-0"
+                            style={{
+                              backgroundColor: 'var(--color-ink)',
+                              borderColor: 'var(--border-strong)',
+                              color: 'var(--color-gold)',
+                            }}
+                          >
+                            <Radar className="w-2.5 h-2.5 shrink-0" />
+                            <span>{planner.startParking === 'parking1' ? '启停 P1' : '启停 P2'}</span>
+                          </span>
+                          <span className="font-mono-num text-[10px] font-bold truncate" style={{ color: 'var(--text-muted)' }}>
+                            锁底盘 · 7寸屏触发
+                          </span>
+                        </div>
+                      </td>
+
+                      <td className="py-2.5 px-2 align-top">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => planner.updateMissionConfig({ preStartLidarEnabled: !lidarOn })}
+                            className={`wb-btn !py-0.5 !px-2 text-[10.5px] ${lidarOn ? 'wb-btn-primary' : ''}`}
+                          >
+                            {lidarOn ? '已启用 · 伸舵机扫14圈' : '已跳过 · 直接发车'}
+                          </button>
+                        </div>
+                        <div className="text-[10px] mt-1 font-bold" style={{ color: 'var(--text-muted)' }}>
+                          {lidarOn
+                            ? 'START → 舵机伸出 → CYQM 14圈锁果 → 舵机收回'
+                            : '跳过舵机伸出与雷达扫描，按下发车直接进入 SEG 01'}
+                        </div>
+                      </td>
+
+                      <td className="py-2.5 px-2 align-top font-mono-num">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-sans text-[10px]" style={{ color: 'var(--text-muted)' }}>舵机伸出</span>
+                          <input
+                            type="number"
+                            min={100}
+                            max={1000}
+                            step={50}
+                            disabled={!lidarOn}
+                            value={extendMs}
+                            onChange={(e) =>
+                              planner.updateMissionConfig({
+                                lidarServoExtendMs: Math.max(100, Math.min(1000, Number(e.target.value) || 300)),
+                              })
+                            }
+                            className="wb-input !border-2 !w-14 !py-0.5 !px-1 text-[10.5px]"
+                          />
+                          <span style={{ color: 'var(--text-muted)' }}>ms</span>
+                        </div>
+                        <div className="text-[9.5px] font-sans mt-1" style={{ color: 'var(--text-muted)' }}>
+                          机械伸出到位稳态延时
+                        </div>
+                      </td>
+
+                      <td className="py-2.5 px-2 align-top font-mono-num">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-sans text-[10px]" style={{ color: 'var(--text-muted)' }}>超时兜底</span>
+                          <input
+                            type="number"
+                            min={1500}
+                            max={8000}
+                            step={250}
+                            disabled={!lidarOn}
+                            value={timeoutMs}
+                            onChange={(e) =>
+                              planner.updateMissionConfig({
+                                lidarScanTimeoutMs: Math.max(1500, Math.min(8000, Number(e.target.value) || 3500)),
+                              })
+                            }
+                            className="wb-input !border-2 !w-16 !py-0.5 !px-1 text-[10.5px]"
+                          />
+                          <span style={{ color: 'var(--text-muted)' }}>ms</span>
+                        </div>
+                        <div className="text-[9.5px] font-sans mt-1" style={{ color: 'var(--text-muted)' }}>
+                          超时自动收回舵机并改跑 Flash 默认路线
+                        </div>
+                      </td>
+
+                      <td className="py-2.5 px-2 align-top">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                          <span
+                            className="px-1.5 py-0.5 font-mono-num font-black border"
+                            style={{
+                              backgroundColor: 'var(--color-ink)',
+                              borderColor: 'var(--border-strong)',
+                              color: 'var(--color-gold)',
+                            }}
+                          >
+                            CYQM V1.3 · 550/450/400 真值
+                          </span>
+                          <span className="font-bold" style={{ color: 'var(--text-secondary)' }}>
+                            上位机本地转置坐标重算 8 段 → RAM 极速下发 (不擦 Flash) → 放行起跑
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })()}
+
                 {rowModels.map((row, idx) => {
                   const {
                     seg,
