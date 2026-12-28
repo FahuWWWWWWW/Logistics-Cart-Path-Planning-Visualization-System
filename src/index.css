@@ -338,9 +338,34 @@ svg.lucide {
   }
 }
 
+/* 到时间/点击关闭时的反向蓄力弹回右侧动效 */
+@keyframes p5ToastExit {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1) rotate(-2deg);
+  }
+  28% {
+    opacity: 1;
+    transform: translate(-6px, 0) scale(1.03) rotate(-0.8deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(74px, -10px) scale(0.82) rotate(5deg);
+  }
+}
+
 @keyframes p5ToastProgress {
   from { transform: scaleX(1); }
   to { transform: scaleX(0); }
+}
+
+@keyframes waypointSpotlight {
+  0%, 100% {
+    box-shadow: 0 0 0 0 var(--color-poster-red);
+  }
+  25%, 70% {
+    box-shadow: 0 0 0 4px var(--color-poster-red), 6px 6px 0 var(--color-gold);
+  }
 }
 
 .hud-pulse-dot {
@@ -368,6 +393,15 @@ svg.lucide {
   animation: p5ToastPop 220ms cubic-bezier(0.22, 1.38, 0.36, 1) both;
 }
 
+.lucian-toast-out {
+  animation: p5ToastExit 240ms cubic-bezier(0.55, -0.25, 0.85, 0.5) forwards;
+  pointer-events: none !important;
+}
+
+.con-waypoint-spotlight {
+  animation: waypointSpotlight 1100ms ease-in-out 1;
+}
+
 .p5-toast-card {
   position: relative;
   background-color: var(--color-ink);
@@ -387,11 +421,12 @@ svg.lucide {
 }
 .p5-toast-progress {
   transform-origin: left center;
-  animation: p5ToastProgress 3400ms linear forwards;
+  animation: p5ToastProgress 3150ms linear forwards;
 }
 .perf-lite .p5-toast-card {
   transform: none;
 }
+.perf-lite .lucian-toast-out,
 .perf-lite .p5-toast-progress {
   animation: none !important;
 }

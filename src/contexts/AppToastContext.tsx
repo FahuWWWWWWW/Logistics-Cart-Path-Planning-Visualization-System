@@ -6,6 +6,7 @@ export interface ToastItem {
   id: number;
   message: string;
   level: ToastLevel;
+  leaving?: boolean;
 }
 
 interface AppToastContextValue {
@@ -15,21 +16,48 @@ interface AppToastContextValue {
 
 const AppToastContext = createContext<AppToastContextValue | null>(null);
 
+const TOAST_HOLD_MS = 3150;
+const TOAST_EXIT_MS = 250;
+
 export const AppToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const idRef = useRef(0);
+  const timersRef = useRef<Map<number, number>>(new Map());
 
-  const dismissToast = useCallback((id: number) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
+  const removeToastNow = useCallback((id: number) => {
+    const t = timersRef.current.get(id);
+    if (t !== undefined) {
+      window.clearTimeout(t);
+      timersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  const pushToast = useCallback((message: string, level: ToastLevel = 'info') => {
-    const id = ++idRef.current;
-    setToasts((prev) => [...prev.slice(-3), { id, message, level }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3400);
-  }, []);
+  const dismissToast = useCallback(
+    (id: number) => {
+      const prevTimer = timersRef.current.get(id);
+      if (prevTimer !== undefined) {
+        window.clearTimeout(prevTimer);
+        timersRef.current.delete(id);
+      }
+      setToasts((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, leaving: true } : item))
+      );
+      const exitTimer = window.setTimeout(() => removeToastNow(id), TOAST_EXIT_MS);
+      timersRef.current.set(id, exitTimer);
+    },
+    [removeToastNow]
+  );
+
+  const pushToast = useCallback(
+    (message: string, level: ToastLevel = 'info') => {
+      const id = ++idRef.current;
+      setToasts((prev) => [...prev.slice(-3), { id, message, level, leaving: false }]);
+      const holdTimer = window.setTimeout(() => dismissToast(id), TOAST_HOLD_MS);
+      timersRef.current.set(id, holdTimer);
+    },
+    [dismissToast]
+  );
 
   const value = useMemo(() => ({ toasts, pushToast }), [toasts, pushToast]);
 
@@ -51,9 +79,9 @@ export const AppToastProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               <div
                 key={t.id}
                 role="status"
-                onClick={() => dismissToast(t.id)}
-                title="点击立即关闭提示"
-                className="lucian-toast-in p5-toast-card pointer-events-auto cursor-pointer overflow-hidden pl-2.5 pr-3.5 py-2 flex items-center gap-2.5 text-xs font-black select-none"
+                onClick={() => !t.leaving && dismissToast(t.id)}
+                title="点击立即弹回关闭提示"
+                className={`${t.leaving ? 'lucian-toast-out' : 'lucian-toast-in'} p5-toast-card pointer-events-auto cursor-pointer overflow-hidden pl-2.5 pr-3.5 py-2 flex items-center gap-2.5 text-xs font-black select-none`}
               >
                 <span
                   className="px-1.5 py-0.5 font-display text-[10px] font-black tracking-widest shrink-0 border-2"
@@ -68,10 +96,12 @@ export const AppToastProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 <span className="leading-snug" style={{ color: 'var(--color-aged-paper)' }}>
                   {t.message}
                 </span>
-                <div
-                  className="p5-toast-progress absolute left-0 right-0 bottom-0 h-[3px]"
-                  style={{ backgroundColor: meta.bar }}
-                />
+                {!t.leaving && (
+                  <div
+                    className="p5-toast-progress absolute left-0 right-0 bottom-0 h-[3px]"
+                    style={{ backgroundColor: meta.bar }}
+                  />
+                )}
               </div>
             );
           })}

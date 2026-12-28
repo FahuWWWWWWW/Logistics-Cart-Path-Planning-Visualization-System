@@ -37,6 +37,7 @@ interface PreflightCompareModalProps {
   onSelectGroup: (groupId: string) => void;
   onSetGhostGroupId: (groupId: string | null) => void;
   onJumpToSegment: (segIdx: number) => void;
+  onUnlockAndReplanAll?: () => void;
   onGoToSerial: () => void;
   onExportHeader: () => void;
 }
@@ -50,6 +51,8 @@ interface PreflightItem {
   detail: string;
   actionLabel?: string;
   onAction?: () => void;
+  secondaryActionLabel?: string;
+  onSecondaryAction?: () => void;
 }
 
 const PreflightCompareModal: React.FC<PreflightCompareModalProps> = ({
@@ -66,6 +69,7 @@ const PreflightCompareModal: React.FC<PreflightCompareModalProps> = ({
   onSelectGroup,
   onSetGhostGroupId,
   onJumpToSegment,
+  onUnlockAndReplanAll,
   onGoToSerial,
   onExportHeader,
 }) => {
@@ -147,9 +151,13 @@ const PreflightCompareModal: React.FC<PreflightCompareModalProps> = ({
           detail: '当前封锁组合导致必达站点断连不可达，请解除冲突障碍或切至 A* 网格模式',
         };
 
-    // 3. 手工锁定段提醒
+    // 3. 手工锁定段提醒（列出精确段号并提供「定位查看航点」与「一键解锁重算」）
+    const lockedSegs = group.segments
+      .map((s, idx) => ({ seg: s, idx }))
+      .filter((x) => x.seg.isManualLocked);
+    const lockedTags = lockedSegs.map((x) => `S${x.idx + 1}(${x.seg.name})`).join('、');
     const lockItem: PreflightItem =
-      metrics.lockedSegmentCount === 0
+      lockedSegs.length === 0
         ? {
             id: 'lock',
             title: '3. 手工锁定航点检查',
@@ -160,7 +168,18 @@ const PreflightCompareModal: React.FC<PreflightCompareModalProps> = ({
             id: 'lock',
             title: '3. 手工锁定航点检查',
             level: 'warn',
-            detail: `有 ${metrics.lockedSegmentCount} 段处于手动锁定状态（障碍变更不会自动改写其中间拐点），请确认符合现场布局`,
+            detail: `以下 ${lockedSegs.length} 段被手工锁定（障碍变更或全局重算不会自动改写其中间拐点）：${lockedTags}`,
+            actionLabel: `定位 S${lockedSegs[0].idx + 1} 航点`,
+            onAction: () => {
+              onJumpToSegment(lockedSegs[0].idx);
+              onClose();
+            },
+            secondaryActionLabel: onUnlockAndReplanAll ? '一键解锁重算' : undefined,
+            onSecondaryAction: onUnlockAndReplanAll
+              ? () => {
+                  onUnlockAndReplanAll();
+                }
+              : undefined,
           };
 
     // 4. MCU 同步状态（脏检查）
@@ -562,14 +581,27 @@ const PreflightCompareModal: React.FC<PreflightCompareModalProps> = ({
                     </p>
                   </div>
 
-                  {item.actionLabel && item.onAction && (
-                    <button
-                      type="button"
-                      onClick={item.onAction}
-                      className="wb-btn wb-btn-primary text-[11px] !py-1 !px-2.5 shrink-0"
-                    >
-                      {item.actionLabel}
-                    </button>
+                  {(item.actionLabel || item.secondaryActionLabel) && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {item.secondaryActionLabel && item.onSecondaryAction && (
+                        <button
+                          type="button"
+                          onClick={item.onSecondaryAction}
+                          className="wb-btn wb-btn-cyan text-[11px] !py-1 !px-2.5 shrink-0"
+                        >
+                          {item.secondaryActionLabel}
+                        </button>
+                      )}
+                      {item.actionLabel && item.onAction && (
+                        <button
+                          type="button"
+                          onClick={item.onAction}
+                          className="wb-btn wb-btn-primary text-[11px] !py-1 !px-2.5 shrink-0"
+                        >
+                          {item.actionLabel}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               ))}

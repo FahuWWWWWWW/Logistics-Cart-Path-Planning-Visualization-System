@@ -43,6 +43,8 @@ interface SegmentListProps {
   collisionReports: SegmentCollisionReport[];
   selectedIndex: number;
   onSelect: (index: number) => void;
+  onFocusWaypoints?: (index: number) => void;
+  onUnlockReplanSegment?: (index: number) => void;
   onAddSegment?: (toStation: StationId) => void;
   onRemoveSegment?: (index: number) => void;
   onResetStandard8?: () => void;
@@ -64,6 +66,8 @@ const SegmentList: React.FC<SegmentListProps> = ({
   collisionReports,
   selectedIndex,
   onSelect,
+  onFocusWaypoints,
+  onUnlockReplanSegment,
   onAddSegment,
   onRemoveSegment,
   onResetStandard8,
@@ -200,12 +204,14 @@ const SegmentList: React.FC<SegmentListProps> = ({
             role="button"
             tabIndex={0}
             onClick={() => onSelect(idx)}
+            onDoubleClick={() => onFocusWaypoints?.(idx)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
                 onSelect(idx);
               }
             }}
+            title="单击选中该段；双击直达下方参数与稀疏航点表"
             className="group relative w-full text-left px-2.5 py-2 border-[3px] transition-all duration-100 ease-linear flex items-center gap-2.5 cursor-pointer overflow-hidden hover:bg-[var(--color-gold)] hover:text-[#1a1a1a]"
             style={{
               backgroundColor: isSelected ? 'var(--bg-elevated)' : 'var(--bg-surface)',
@@ -256,9 +262,60 @@ const SegmentList: React.FC<SegmentListProps> = ({
                   </span>
                 )}
                 {seg.isManualLocked && (
-                  <Lock className="w-3 h-3 shrink-0" style={{ color: 'var(--warning)' }} />
+                  <span
+                    className="inline-flex items-center gap-0.5 text-[9px] px-1.5 py-0.5 border-2 font-black uppercase shrink-0"
+                    style={{
+                      backgroundColor: 'var(--color-gold)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--color-ink)',
+                    }}
+                    title="本段航点处于手工锁定状态（不会随障碍/全局重算自动改写）"
+                  >
+                    <Lock className="w-2.5 h-2.5 shrink-0" />
+                    手工锁
+                  </span>
                 )}
               </div>
+              {(seg.isManualLocked || isUnsafe) && (
+                <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                  {onFocusWaypoints && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onFocusWaypoints(idx);
+                      }}
+                      className="px-1.5 py-0.5 border-2 text-[9.5px] font-black cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-strong)',
+                        color: 'var(--text-primary)',
+                      }}
+                      title="滚动至下方稀疏航点列表并高亮定位"
+                    >
+                      查看/编辑航点 ({seg.waypoints.length}点)
+                    </button>
+                  )}
+                  {onUnlockReplanSegment && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onUnlockReplanSegment(idx);
+                      }}
+                      className="px-1.5 py-0.5 border-2 text-[9.5px] font-black cursor-pointer"
+                      style={{
+                        backgroundColor: isUnsafe ? 'var(--color-poster-red)' : 'var(--color-gold)',
+                        borderColor: 'var(--border-strong)',
+                        color: isUnsafe ? 'var(--color-aged-paper)' : 'var(--color-ink)',
+                      }}
+                      title="解除手工锁定并按规划引擎自动重算安全路径"
+                    >
+                      {isUnsafe ? '一键解锁避碰' : '解锁重算'}
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="flex items-center gap-2 mt-0.5 text-[10px] font-mono-num" style={{ color: 'var(--text-muted)' }}>
                 <span>{traj ? `${traj.totalLengthM.toFixed(2)}m` : '--'}</span>
                 <span style={{ color: 'var(--text-secondary)' }}>

@@ -221,6 +221,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showLogs, setShowLogs] = useState(false);
   const [showTaskScore, setShowTaskScore] = useState(false);
+  const [waypointFocusNonce, setWaypointFocusNonce] = useState(0);
   const [showMissionPlaybook, setShowMissionPlaybook] = useState(false);
   const [showProtocol, setShowProtocol] = useState(false);
   const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
@@ -1359,6 +1360,21 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
                         collisionReports={planner.collisionReports}
                         selectedIndex={planner.selectedSegmentIndex}
                         onSelect={handleSelectSegment}
+                        onFocusWaypoints={(idx) => {
+                          handleSelectSegment(idx);
+                          setWaypointFocusNonce((n) => n + 1);
+                        }}
+                        onUnlockReplanSegment={(idx) => {
+                          const seg = planner.segments[idx];
+                          const col = planner.collisionReports[idx];
+                          planner.replanSegment(idx);
+                          if (col && !col.isSafe && seg && seg.cornerRadiusM > 0.14) {
+                            planner.updateSegmentParam(idx, { cornerRadiusM: Math.min(0.14, seg.cornerRadiusM) });
+                          }
+                          handleSelectSegment(idx);
+                          setWaypointFocusNonce((n) => n + 1);
+                          pushToast(`已解锁段 ${idx + 1} 并按规划引擎重算安全路径`, 'success');
+                        }}
                         onAddSegment={(toStation) => {
                           if (planner.addSegment(toStation)) {
                             playback.reset();
@@ -1389,7 +1405,23 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
                           onUpdateParam={(patch) => planner.updateSegmentParam(planner.selectedSegmentIndex, patch)}
                           onMoveWaypoint={(wi, pt) => planner.moveWaypoint(planner.selectedSegmentIndex, wi, pt)}
                           onDeleteWaypoint={(wi) => planner.deleteWaypoint(planner.selectedSegmentIndex, wi)}
-                          onReplanSegment={() => planner.replanSegment(planner.selectedSegmentIndex)}
+                          onReplanSegment={() => {
+                            planner.replanSegment(planner.selectedSegmentIndex);
+                            pushToast(`已解锁段 ${planner.selectedSegmentIndex + 1} 并按引擎重算`, 'success');
+                          }}
+                          onAutoFixCollision={() => {
+                            const idx = planner.selectedSegmentIndex;
+                            const curSeg = planner.segments[idx];
+                            planner.replanSegment(idx);
+                            if (curSeg && curSeg.cornerRadiusM > 0.14) {
+                              planner.updateSegmentParam(idx, { cornerRadiusM: 0.14 });
+                            } else if (curSeg && curSeg.cornerRadiusM > 0.08) {
+                              planner.updateSegmentParam(idx, { cornerRadiusM: Number((curSeg.cornerRadiusM - 0.04).toFixed(2)) });
+                            }
+                            setWaypointFocusNonce((n) => n + 1);
+                            pushToast(`已解锁段 ${idx + 1} 并收紧圆角自动避碰，请查看最新净空`, 'success');
+                          }}
+                          waypointFocusNonce={waypointFocusNonce}
                           onPlaySegment={() => {
                             playback.setScope('selected');
                             playback.reset();
@@ -1596,6 +1628,12 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
           setActiveWorkspace('planner');
           setRightTab('segments');
           handleSelectSegment(segIdx);
+          setWaypointFocusNonce((n) => n + 1);
+        }}
+        onUnlockAndReplanAll={() => {
+          planner.replanAllSegments(true);
+          playback.reset();
+          pushToast('已一键解除全部手工锁定并按最新规划引擎重算全赛程', 'success');
         }}
         onGoToSerial={() => {
           setActiveWorkspace('planner');

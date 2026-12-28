@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight, Zap } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, ChevronDown, ChevronRight, Lock, Zap } from 'lucide-react';
 import ScaraArmIcon from '../icons/ScaraArmIcon';
 import ConSelect from '../ui/ConSelect';
 import {
@@ -40,6 +40,8 @@ interface SegmentEditorProps {
   onMoveWaypoint: (wpIdx: number, pt: WorldPoint) => void;
   onDeleteWaypoint: (wpIdx: number) => void;
   onReplanSegment: () => void;
+  onAutoFixCollision?: () => void;
+  waypointFocusNonce?: number;
   onPlaySegment: () => void;
   onSendSegment: () => void;
 }
@@ -60,12 +62,27 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
   onMoveWaypoint,
   onDeleteWaypoint,
   onReplanSegment,
+  onAutoFixCollision,
+  waypointFocusNonce = 0,
   onPlaySegment,
   onSendSegment,
 }) => {
   const effKin = computeEffectiveKinematics(segment.maxVelMps);
   const { scaraManifest, scaraAllowFallback } = usePlannerContext();
   const [showScaraSteps, setShowScaraSteps] = useState(true);
+  const [spotlightOn, setSpotlightOn] = useState(false);
+  const waypointsSectionRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!waypointFocusNonce) return;
+    const el = waypointsSectionRef.current;
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    setSpotlightOn(true);
+    const t = window.setTimeout(() => setSpotlightOn(false), 1150);
+    return () => window.clearTimeout(t);
+  }, [waypointFocusNonce]);
   const scaraMatch = resolveSegmentScaraAction(segment, scaraManifest, scaraAllowFallback);
   const scaraDwellShort = scaraMatch ? isSegmentDwellTooShort(segment.dwellMs, scaraMatch.action) : false;
   const taskSummary = describeSegmentTaskSummary(segment, scaraManifest, scaraAllowFallback);
@@ -100,20 +117,62 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
         </div>
       </div>
 
-      {/* 碰撞风险警报条 */}
+      {/* 碰撞风险警报条 + 一键重算避碰直达 */}
       {collision && !collision.isSafe && collision.worstSample && (
         <div
-          className="px-2.5 py-2 rounded-md text-[11px] leading-snug"
+          className="px-2.5 py-2 border-2 text-[11px] leading-snug space-y-2"
           style={{
             backgroundColor: 'var(--danger-soft)',
-            border: '1px solid var(--danger)',
+            borderColor: 'var(--danger)',
             color: 'var(--danger)',
           }}
         >
-          <strong>包络碰擦告警：</strong>
-          与「{collision.worstSample.blockerName}」最险侵入{' '}
-          <span className="font-mono-num font-bold">{collision.minClearanceMm.toFixed(1)}mm</span>
-          （共 {collision.collisionSamples.length} 个采样点）。请在画布拖拽拐点或调小圆角半径。
+          <div>
+            <strong>包络碰擦告警：</strong>
+            与「{collision.worstSample.blockerName}」最险侵入{' '}
+            <span className="font-mono-num font-bold">{collision.minClearanceMm.toFixed(1)}mm</span>
+            （共 {collision.collisionSamples.length} 个采样点）。可在下方航点表微调、画布拖拐点或点击一键避碰。
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onAutoFixCollision ?? onReplanSegment}
+              className="wb-btn wb-btn-primary text-[10.5px] !py-1 !px-2.5"
+            >
+              一键解锁并重算避碰
+            </button>
+            <button
+              type="button"
+              onClick={() => waypointsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })}
+              className="wb-btn text-[10.5px] !py-1 !px-2"
+            >
+              直达本段航点表
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 手工锁定状态提示条（无需碰擦也能一键解锁回归引擎自动规划） */}
+      {segment.isManualLocked && (
+        <div
+          className="px-2.5 py-2 border-2 text-[11px] flex items-center justify-between gap-2"
+          style={{
+            backgroundColor: 'var(--color-gold)',
+            borderColor: 'var(--border-strong)',
+            color: 'var(--color-ink)',
+          }}
+        >
+          <span className="inline-flex items-center gap-1.5 font-black min-w-0">
+            <Lock className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">本段已手工锁定拐点（障碍/全局重算不会改写）</span>
+          </span>
+          <button
+            type="button"
+            onClick={onReplanSegment}
+            className="wb-btn text-[10px] !py-0.5 !px-2 shrink-0"
+          >
+            解锁重算
+          </button>
         </div>
       )}
 
@@ -392,8 +451,15 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
         </div>
       )}
 
-      {/* 稀疏拐点坐标表 */}
-      <div className="space-y-1.5">
+      {/* 稀疏拐点坐标表（支持从体检弹窗/段卡自动滚屏脉冲高亮定位） */}
+      <div
+        ref={waypointsSectionRef}
+        className={`space-y-1.5 p-2 border-2 transition-shadow ${spotlightOn ? 'con-waypoint-spotlight' : ''}`}
+        style={{
+          borderColor: spotlightOn ? 'var(--color-poster-red)' : 'var(--border-strong)',
+          backgroundColor: 'var(--bg-elevated)',
+        }}
+      >
         <div className="flex items-center justify-between">
           <span className="wb-label mb-0">
             稀疏航点 ({segment.waypoints.length} 点 · 重采样 {trajectory?.samples.length ?? 0} 点)
