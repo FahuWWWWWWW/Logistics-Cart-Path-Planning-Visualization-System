@@ -4,10 +4,10 @@
 
 # GC-2027 自主物流底盘 · 路径规划与遥测 HUD 工作台
 
-**2027 中国大学生工程实践与创新能力大赛「智能+」命题物流小车独立桌面地面站（v2.4 · 构成主义重工业版）**  
-Electron 跨平台独立桌面端 · 双轨 2 秒 OTA 极速热更新 · 所见即所得物理轨迹规划 · 赛程正交剧本总表 · Pi 7 寸零触控赛场驾驶舱（>15mm 巨字任务码）· 黑匣子双源闭环补偿 · 仿真/实车双车同轴回放
+**2027 中国大学生工程实践与创新能力大赛「智能+」命题物流小车独立桌面地面站（v2.5 · 构成主义 × P5 战情重工业版）**  
+Electron 跨平台独立桌面端 · 0 秒零缓存 OTA 极速热更新 · 所见即所得物理轨迹规划 · 剧本总表（含 00 号启停区雷达扫障）· 2.1 SCARA 4DOF 分屏演练台 · 一屏硬件示波诊断台 · Pi 7 寸触控发车赛场驾驶舱
 
-[![Version](https://img.shields.io/badge/Version-2.4.0-cc0000?style=flat-square&labelColor=1a1a1a)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-2.5.0-cc0000?style=flat-square&labelColor=1a1a1a)](CHANGELOG.md)
 [![Style](https://img.shields.io/badge/Design-Constructivism-d4a843?style=flat-square&labelColor=1a1a1a)](#界面实景一览)
 [![OTA](https://img.shields.io/badge/OTA-Hot%20Update%20Ready-cc0000?style=flat-square&labelColor=1a1a1a)](#核心工程能力)
 [![Electron](https://img.shields.io/badge/Desktop-Electron%2045-1a1a1a?style=flat-square&labelColor=d4a843)](#快速开始与完整部署指南)
@@ -27,21 +27,26 @@ Electron 跨平台独立桌面端 · 双轨 2 秒 OTA 极速热更新 · 所见�
 
 ## 界面实景一览
 
-### 1. 赛程工作点正交剧本总表（初赛预设 / 决赛零代码变题 / SCARA 双向联动）
-一屏统筹全赛程 8~16 段的 **作业介质 × 原子动作 × 动态任务码组 × 视觉校准 × SCARA 动作组 / `dwell_ms`**，实时编码 32-bit `task_word` 同步至 `chassis_preset_route.h` 与 W25Q64 Flash v2；支持一键切换「纯底盘 / 桌测 / 国赛全自动 / 决赛反转工艺链」及导出 `scara_mission_brief.json` 双向联动并联 SCARA 仿真器。
+### 1. 赛程工作点正交剧本总表（00 号启停区雷达扫障 + 初赛/决赛零代码变题）
+一屏统筹 **00 · 启停区发车前 CYQM 雷达扫障（开关 / 舵机伸出延时 / 超时兜底）** 与全赛程 8~16 段的 **作业介质 × 原子动作 × 动态任务码组 × 视觉校准 × SCARA 动作组 / `dwell_ms`**，实时编码 32-bit `task_word` 同步至 `chassis_preset_route.h` 与 W25Q64 Flash v2。
 
-<img src="docs/images/constructivism-playbook.png" alt="赛程工作点正交剧本总表" width="100%" />
+<img src="docs/images/v25-playbook-00.png" alt="赛程工作点正交剧本总表（含00号启停区雷达前置行）" width="100%" />
 
-### 2. 双模式实车联调（本机 USB + 局域网远程 WS 串口桥）
-内置轻量 WebSocket 串口桥（`/ws/serial`），电脑插车或树莓派插车后，局域网内其他电脑、平板直接打开浏览器即可**免 HTTPS 直连小车串口**，实时扫描端口、查看 10Hz 电压/里程计/融合航向 `TELEMETRY`，并支持单段/整圈串行下发与多端并发围观。
+### 2. WS-02 SCARA 4DOF 双视图演练台 & WS-03 一屏战情示波诊断台
+- **`WS-02 SCARA & 视觉台`**：上 54% 树莓派视觉流与战术待机网 + 下 46% 物流车 2.1 同源 4DOF 双视图（五连杆俯视 + `0°避让 / 90° / 180° / 270°` 旋转三托杯储物盘 + Z 轴 5 档升降标尺 + 动作组步进演练）；
+- **`WS-03 硬件诊断台`**：`1280×800` 零滚动一屏——顶部 4 格实时 KPI 舱、6 阶段硬切箭头链 FSM、墨黑 4 通道示波器（ZDT `0x27` 相电流 / RPM / 电压温度）与 7 项赛前硬件自检表。
 
-<img src="docs/images/hud-serial-bridge.png" alt="远程 WS 串口桥实车联调界面" width="100%" />
+<img src="docs/images/v25-ws02-scara.png" alt="WS-02 SCARA 4DOF 双视图演练台" width="100%" />
+<img src="docs/images/v25-ws03-diag.png" alt="WS-03 一屏战情示波诊断台" width="100%" />
 
-### 3. Pi 7 寸零触控赛场驾驶舱 & PC 全屏监控模式（快捷键 `F`）
-- **Raspberry Pi 端侧零触控驾驶舱（`?mode=pi`）**：面向 7 寸车体屏（`1024×600`）深度定标——上层全宽 B1/B2 **裁判巨字任务码带**采用紧边界矢量缩放，实测单个数字物理长宽 **`≥ 16×16 mm`**（稳超 15mm 赛规红线）；下层采用简洁左右双栏（左：`2.40×2.40m` 实时定位地图；右：并联 SCARA 实时视觉画面 + `/api/vision/health` 检测结果），赛中无需触屏即可一屏尽览任务码、轨迹与视觉状态；
-- **PC 全屏监控模式（`?mode=pc` 按 `F`）**：顶栏支持实测溢出分级收纳与 `- 100% +` 缩放，左侧可滑出并联 SCARA 视觉流抽屉，右侧仪表板整合任务码、10Hz 遥测、姿态罗盘与「04 视觉实时结果」卡，发车/黑匣子/连接按钮常驻底部吸底。
+### 3. 树莓派 7 寸触控赛场驾驶舱（唯一发车触发源 + >15mm 裁判巨字任务码）
+面向 7 寸车体屏（`1024×600`）深度定标：左侧 60% 100% 满屏高度展示 B1/B2 **裁判巨字任务码**（物块色序带对应颜色底条，放置位号用纯中性编号框杜绝歧义）；右下地图右侧在发车前为大拇指盲拍级触控区（`P1/P2` + 雷达开关 + **按住 `0.5s` 防误触发车 START**），起跑后自动切换回赛中实时数据看板并常驻 **【复位 / 重开新圈】** 按钮。
 
-<img src="docs/images/hud-monitor-mode.png" alt="赛场监控 HUD 双栏模式与当前任务码展示" width="100%" />
+<img src="docs/images/v25-pi-7inch-launch.png" alt="树莓派 7 寸触控发车赛场驾驶舱" width="100%" />
+
+> 📘 **下一阶段开发交接文档（v2.5.0 基线）**：
+> - 上位机 & 树莓派端侧交接文档：[**`docs/NEXT_PHASE_UPPER_COMPUTER_GUIDE.md`**](docs/NEXT_PHASE_UPPER_COMPUTER_GUIDE.md)
+> - STM32H7 下位机固件交接文档：[**`docs/NEXT_PHASE_MCU_FIRMWARE_GUIDE.md`**](docs/NEXT_PHASE_MCU_FIRMWARE_GUIDE.md)
 
 ---
 
