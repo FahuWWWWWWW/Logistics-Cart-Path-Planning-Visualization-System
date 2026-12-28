@@ -7,6 +7,7 @@ import {
   QrCode,
   Radio,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Target,
   Video,
@@ -636,6 +637,10 @@ export const PiTelemetryMiniPanel: React.FC<{
   minClearanceMm: number;
   unsafeSegmentCount: number;
   totalTravelTimeS: number;
+  /** 赛中看板底部一键复位/重开新圈回调（切回地图右侧大按钮发车面板） */
+  onResetNewRun?: () => void;
+  /** 发车结果徽标（如 P1·兜底默认 / P1·阻断 H-I） */
+  launchBadge?: string;
 }> = ({
   telemetry,
   fsm,
@@ -646,6 +651,8 @@ export const PiTelemetryMiniPanel: React.FC<{
   minClearanceMm,
   unsafeSegmentCount,
   totalTravelTimeS,
+  onResetNewRun,
+  launchBadge,
 }) => {
   const phaseMeta = MATCH_PHASE_LABELS[telemetry.matchPhase] ?? MATCH_PHASE_LABELS[0];
   const isLowBatt =
@@ -768,18 +775,18 @@ export const PiTelemetryMiniPanel: React.FC<{
 
       {/* 4. 链路健康 + 路线组与净空快览 */}
       <div
-        className="px-2 py-1 rounded-xl border space-y-1 shrink-0 text-[9px]"
-        style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+        className="px-2 py-1 border-2 space-y-0.5 shrink-0 text-[9.5px]"
+        style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
       >
         <div className="flex items-center justify-between gap-1">
           <span
-            className="font-semibold truncate"
+            className="font-black truncate"
             style={{ color: isSerialConnected ? 'var(--success)' : 'var(--text-muted)' }}
           >
             ● {isSerialConnected ? 'H7在线' : 'H7离线'}
           </span>
           <span
-            className="font-semibold truncate"
+            className="font-black truncate"
             style={{
               color:
                 qrDelivery.state === 'acked'
@@ -793,21 +800,40 @@ export const PiTelemetryMiniPanel: React.FC<{
           </span>
         </div>
         <div className="flex items-center justify-between gap-1 text-[9px]" style={{ color: 'var(--text-secondary)' }}>
-          <span className="font-sans truncate max-w-[92px]" title={activeGroupName}>
-            {activeGroupName}
+          <span className="font-sans font-bold truncate max-w-[96px]" title={launchBadge || activeGroupName}>
+            {launchBadge || activeGroupName}
           </span>
           <span
-            className="inline-flex items-center gap-0.5 shrink-0 font-semibold"
+            className="inline-flex items-center gap-0.5 shrink-0 font-black"
             style={{ color: unsafeSegmentCount > 0 ? 'var(--danger)' : 'var(--success)' }}
           >
             <ShieldCheck className="w-2.5 h-2.5" />
             {unsafeSegmentCount > 0 ? `险${unsafeSegmentCount}` : `+${minClearanceMm.toFixed(0)}mm`}
           </span>
-          <span className="shrink-0" style={{ color: 'var(--cyan)' }}>
+          <span className="shrink-0 font-black" style={{ color: 'var(--cyan)' }}>
             {totalTravelTimeS.toFixed(1)}s
           </span>
         </div>
       </div>
+
+      {/* 5. 赛中常驻大号【复位 / 新圈】触控按钮：跑完一圈或急停后一拍切回大按钮发车区 */}
+      {onResetNewRun && (
+        <button
+          type="button"
+          onClick={onResetNewRun}
+          className="w-full py-1.5 px-2 border-[3px] text-[11px] font-sans font-black inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 active:translate-y-[1px]"
+          style={{
+            backgroundColor: 'var(--color-gold)',
+            borderColor: 'var(--border-strong)',
+            color: 'var(--color-ink)',
+            boxShadow: '2px 2px 0 var(--border-strong)',
+          }}
+          title="复位本轮状态并切回大按钮发车选区，准备跑下一圈"
+        >
+          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+          <span>复位 / 重开新圈</span>
+        </button>
+      )}
     </aside>
   );
 };

@@ -2,8 +2,22 @@ import { useState, useCallback } from 'react';
 import { parseTaskCode, ParsedTaskCode } from '../utils/taskCode';
 
 export function useTaskCodeState() {
-  const [taskCode, setTaskCode] = useState<string>('');
-  const [taskInfo, setTaskInfo] = useState<ParsedTaskCode | null>(null);
+  const [taskCode, setTaskCode] = useState<string>(() => {
+    try {
+      const q = new URLSearchParams(window.location.search).get('qr')?.trim() ?? '';
+      return q;
+    } catch {
+      return '';
+    }
+  });
+  const [taskInfo, setTaskInfo] = useState<ParsedTaskCode | null>(() => {
+    try {
+      const q = new URLSearchParams(window.location.search).get('qr')?.trim() ?? '';
+      return q ? parseTaskCode(q) : null;
+    } catch {
+      return null;
+    }
+  });
   const [qrBoardY, setQrBoardY] = useState<number>(24);
 
   const handleTaskCodeChange = useCallback((code: string) => {

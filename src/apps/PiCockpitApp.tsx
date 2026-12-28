@@ -100,7 +100,6 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
   const [lastLidarScan, setLastLidarScan] = useState<MappedLidarScanResult | null>(null);
   const [launchPhase, setLaunchPhase] = useState<PiLaunchPhase>('ready');
   const [lidarFrameCount, setLidarFrameCount] = useState(0);
-  const [dockCollapsed, setDockCollapsed] = useState(false);
 
   const timeoutTimerRef = useRef<number | null>(null);
   const clearLaunchTimers = useCallback(() => {
@@ -210,7 +209,6 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
       const parkingNum = selectedParking === 'parking1' ? 1 : 2;
       const routeIdx = resolveStartRouteIdx();
       setLaunchPhase(isFallback ? 'fallback_running' : 'running');
-      setDockCollapsed(true);
       if (serial.isConnected) {
         try {
           await serial.client.sendStart(parkingNum, routeIdx);
@@ -263,7 +261,9 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
   const handleLaunchConfirmed = useCallback(() => {
     clearLaunchTimers();
     if (!lidarEnabled) {
-      pushToast(`P${selectedParking === 'parking1' ? 1 : 2} 直发默认路线起跑！`, 'success');
+      if (serial.isConnected) {
+        pushToast(`P${selectedParking === 'parking1' ? 1 : 2} 直发默认路线起跑！`, 'success');
+      }
       void sendDirectStart(false);
       return;
     }
@@ -286,7 +286,6 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
 
     timeoutTimerRef.current = window.setTimeout(() => {
       setLaunchPhase('fallback_running');
-      setDockCollapsed(true);
       pushToast('启停区雷达超时未锁果 · 已自动兜底改跑 Flash 默认路线', 'warning');
     }, timeoutMs);
   }, [
@@ -309,7 +308,6 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
     setLastLidarScan(null);
     setLiveBlockedEdges(initialStore.activeGroup.blockedEdges);
     setLiveObstacles(initialStore.activeGroup.obstacles);
-    setDockCollapsed(false);
     serial.clearTrail();
     if (serial.isConnected) {
       void serial.client.sendFrame('RESET', {}, { silent: true }).catch(() => {});
@@ -359,7 +357,6 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
           onEmergencyStop={() => {
             clearLaunchTimers();
             serial.emergencyStop();
-            setDockCollapsed(false);
             setLaunchPhase('ready');
           }}
           theme={theme}
@@ -393,8 +390,8 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
           className="w-[40%] min-w-[280px] h-full border-l-4 flex flex-col overflow-hidden"
           style={{ borderColor: 'var(--border-strong)' }}
         >
-          {/* 右上 54%：实时视觉流（给右下地图与遥测留出完整零裁切高度） */}
-          <div className="h-[54%] min-h-0 flex flex-col overflow-hidden">
+          {/* 右上 52%：实时视觉流（留足 48% 高度给右下正方形地图与地图右侧大号发车/看板区） */}
+          <div className="h-[52%] min-h-0 flex flex-col overflow-hidden">
             <SectionErrorBoundary name="SCARA 实时视觉画面">
               <PiVisionLivePane
                 visionUrl={visionUrl}
@@ -404,12 +401,12 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
             </SectionErrorBoundary>
           </div>
 
-          {/* 右下 40%：左严格 1:1 全高正方形地图 + 右赛场核心数据仪表卡 */}
+          {/* 右下 48%：左严格 1:1 正方形地图 + 右「赛前大按钮发车区 ↔ 赛中实时数据看板」自动切换 */}
           <div
             className="flex-1 min-h-0 border-t-4 flex overflow-hidden"
             style={{ borderColor: 'var(--border-strong)' }}
           >
-            <div className="aspect-square h-full max-w-[58%] shrink-0 flex flex-col overflow-hidden">
+            <div className="aspect-square h-full max-w-[52%] shrink-0 flex flex-col overflow-hidden">
               <SectionErrorBoundary name="实时定位地图">
                 <FieldCanvas
                   theme={effectiveTheme}
@@ -457,46 +454,52 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
               </SectionErrorBoundary>
             </div>
 
-            <SectionErrorBoundary name="赛场实时数据面板" compact>
-              <PiTelemetryMiniPanel
-                telemetry={telemetry}
-                fsm={fsmState}
-                isSerialConnected={serial.isConnected}
-                qrPortOpen={qrScanner.status.open}
-                qrDelivery={qrScanner.status.h7Delivery}
-                activeGroupName={routeSnapshot.activeGroup.name}
-                minClearanceMm={routeSnapshot.minClearanceMm}
-                unsafeSegmentCount={routeSnapshot.unsafeSegmentCount}
-                totalTravelTimeS={routeSnapshot.totalTravelTimeS}
-              />
-            </SectionErrorBoundary>
+            {launchPhase === 'running' || launchPhase === 'fallback_running' ? (
+              <SectionErrorBoundary name="赛场实时数据面板" compact>
+                <PiTelemetryMiniPanel
+                  telemetry={telemetry}
+                  fsm={fsmState}
+                  isSerialConnected={serial.isConnected}
+                  qrPortOpen={qrScanner.status.open}
+                  qrDelivery={qrScanner.status.h7Delivery}
+                  activeGroupName={routeSnapshot.activeGroup.name}
+                  minClearanceMm={routeSnapshot.minClearanceMm}
+                  unsafeSegmentCount={routeSnapshot.unsafeSegmentCount}
+                  totalTravelTimeS={routeSnapshot.totalTravelTimeS}
+                  onResetNewRun={handleResetNewRun}
+                  launchBadge={
+                    launchPhase === 'fallback_running'
+                      ? `P${selectedParking === 'parking1' ? 1 : 2} · 兜底默认`
+                      : liveBlockedEdges.length > 0
+                        ? `P${selectedParking === 'parking1' ? 1 : 2} · ${liveBlockedEdges.join('/')}`
+                        : `P${selectedParking === 'parking1' ? 1 : 2} · 畅通`
+                  }
+                />
+              </SectionErrorBoundary>
+            ) : (
+              <SectionErrorBoundary name="7寸屏地图右侧发车控制区" compact>
+                <PiLaunchDock
+                  parking={selectedParking}
+                  onSelectParking={(p) => {
+                    setSelectedParking(p);
+                    pushToast(`发车区已切换为 ${p === 'parking1' ? 'P1 右下启停区' : 'P2 左下启停区'}`, 'info');
+                  }}
+                  lidarEnabled={lidarEnabled}
+                  onToggleLidar={() => setLidarEnabled((v) => !v)}
+                  lidarTimeoutMs={initialStore.missionCfg.lidarScanTimeoutMs ?? 3500}
+                  isSerialConnected={serial.isConnected}
+                  isVisionOnline={visionPoll.online}
+                  phase={launchPhase}
+                  frameCount={lidarFrameCount}
+                  onLaunchConfirmed={handleLaunchConfirmed}
+                  onResetNewRun={handleResetNewRun}
+                  onShortTapHint={() => pushToast('防搬车误触：请按住红色发车按钮 0.5 秒触发', 'info')}
+                />
+              </SectionErrorBoundary>
+            )}
           </div>
         </div>
       </div>
-
-      {/* 底部：车上 7 寸触控屏唯一发车发射台（防误触 0.5s 蓄力 START + 复位/新圈 + 发车自动折叠） */}
-      <SectionErrorBoundary name="7寸屏赛场发车发射台" compact>
-        <PiLaunchDock
-          parking={selectedParking}
-          onSelectParking={(p) => {
-            setSelectedParking(p);
-            pushToast(`发车区已切换为 ${p === 'parking1' ? 'P1 右下启停区' : 'P2 左下启停区'}`, 'info');
-          }}
-          lidarEnabled={lidarEnabled}
-          onToggleLidar={() => setLidarEnabled((v) => !v)}
-          lidarTimeoutMs={initialStore.missionCfg.lidarScanTimeoutMs ?? 3500}
-          isSerialConnected={serial.isConnected}
-          isVisionOnline={visionPoll.online}
-          phase={launchPhase}
-          frameCount={lidarFrameCount}
-          blockedSummary={liveBlockedEdges.length > 0 ? liveBlockedEdges.join(' / ') : '无障碍'}
-          collapsed={dockCollapsed}
-          onToggleCollapsed={() => setDockCollapsed((v) => !v)}
-          onLaunchConfirmed={handleLaunchConfirmed}
-          onResetNewRun={handleResetNewRun}
-          onShortTapHint={() => pushToast('防搬车误触：请按住红色发车按钮 0.5 秒触发', 'info')}
-        />
-      </SectionErrorBoundary>
     </div>
   );
 };
