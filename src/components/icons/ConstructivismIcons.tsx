@@ -431,3 +431,37 @@ export const ConOtaIcon: React.FC<ConIconProps> = (props) => (
     <polygon points="12,3 18,10 14,10 14,15 10,15 10,10 6,10" fill={ACC} />
   </svg>
 );
+
+/* ==================== 5. Electron 无边框窗口控制三态图标 ==================== */
+
+/** 最小化（硬横条） */
+export const ConWinMinIcon: React.FC<ConIconProps> = (props) => (
+  <svg {...baseProps(props)}>
+    <rect x="4" y="16" width="16" height="3.2" fill="currentColor" />
+  </svg>
+);
+
+/** 最大化（单硬方窗 + 顶粗栏） */
+export const ConWinMaxIcon: React.FC<ConIconProps> = (props) => (
+  <svg {...baseProps(props)}>
+    <path d="M3 4H21V20H3V4ZM6 9V17H18V9H6Z" fill="currentColor" />
+    <rect x="6" y="5.5" width="12" height="2" fill={ACC} />
+  </svg>
+);
+
+/** 还原窗口（经典双层重叠窗口） */
+export const ConWinRestoreIcon: React.FC<ConIconProps> = (props) => (
+  <svg {...baseProps(props)}>
+    {/* 后层右上方窗 */}
+    <path d="M8 3H21V16H18V6H8V3Z" fill={ACC} />
+    {/* 前层左下方主窗 */}
+    <path d="M3 8H16V21H3V8ZM6 12V18H13V12H6Z" fill="currentColor" />
+  </svg>
+);
+
+/** 关闭窗口（硬斜叉） */
+export const ConWinCloseIcon: React.FC<ConIconProps> = (props) => (
+  <svg {...baseProps(props)}>
+    <polygon points="4,6.2 6.2,4 12,9.8 17.8,4 20,6.2 14.2,12 20,17.8 17.8,20 12,14.2 6.2,20 4,17.8 9.8,12" fill="currentColor" />
+  </svg>
+);

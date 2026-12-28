@@ -2,15 +2,12 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Download,
   Maximize2,
-  Minus,
   QrCode,
-  Square,
   Terminal,
   Video,
   Wifi,
   Usb,
   BookOpen,
-  X,
 } from 'lucide-react';
 import {
   ConChipIcon,
@@ -30,6 +27,10 @@ import {
   ConThemeAutoIcon,
   ConThemeMoonIcon,
   ConThemeSunIcon,
+  ConWinCloseIcon,
+  ConWinMaxIcon,
+  ConWinMinIcon,
+  ConWinRestoreIcon,
 } from '../icons/ConstructivismIcons';
 import { DesktopAppMeta, isElectronDesktop, ParkingId, SerialTransportMode, TelemetryState, WorkbenchRole } from '../../types';
 import { FW_CFG } from '../../core/constants';
@@ -675,35 +676,42 @@ const TopBar: React.FC<TopBarProps> = ({
         {/* Electron 原生无边框窗口控制三键 */}
         {isDesktop && window.gcDesktop && (
           <div
-            className="app-no-drag inline-flex items-center ml-0.5 pl-1.5 border-l gap-0.5"
-            style={{ borderColor: 'var(--border-subtle)' }}
+            className="app-no-drag inline-flex items-center ml-0.5 pl-1.5 border-l-2 gap-0.5"
+            style={{ borderColor: 'var(--border-strong)' }}
           >
             <button
               type="button"
               onClick={() => window.gcDesktop?.minimize()}
-              className="w-7 h-7 rounded-[4px] flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
-              style={{ color: 'var(--text-secondary)' }}
+              className="w-7 h-7 flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--color-ink)]"
+              style={{ color: 'var(--text-primary)' }}
               title="最小化"
+              aria-label="最小化"
             >
-              <Minus className="w-3.5 h-3.5" />
+              <ConWinMinIcon className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
               onClick={() => window.gcDesktop?.toggleMaximize().then(setIsMaximized)}
-              className="w-7 h-7 rounded-[4px] flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)]"
-              style={{ color: 'var(--text-secondary)' }}
-              title={isMaximized ? '还原窗口' : '最大化'}
+              className="w-7 h-7 flex items-center justify-center transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--color-ink)]"
+              style={{ color: 'var(--text-primary)' }}
+              title={isMaximized ? '向下还原窗口' : '最大化窗口'}
+              aria-label={isMaximized ? '向下还原窗口' : '最大化窗口'}
             >
-              <Square className="w-3 h-3" />
+              {isMaximized ? (
+                <ConWinRestoreIcon className="w-3.5 h-3.5" />
+              ) : (
+                <ConWinMaxIcon className="w-3.5 h-3.5" />
+              )}
             </button>
             <button
               type="button"
               onClick={() => window.gcDesktop?.close()}
-              className="w-7 h-7 rounded-[4px] flex items-center justify-center transition-colors hover:bg-[#ff3b30] hover:text-white"
-              style={{ color: 'var(--text-secondary)' }}
+              className="w-7 h-7 flex items-center justify-center transition-colors hover:bg-[var(--color-poster-red)] hover:text-[var(--color-aged-paper)]"
+              style={{ color: 'var(--text-primary)' }}
               title="关闭桌面客户端"
+              aria-label="关闭桌面客户端"
             >
-              <X className="w-3.5 h-3.5" />
+              <ConWinCloseIcon className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
