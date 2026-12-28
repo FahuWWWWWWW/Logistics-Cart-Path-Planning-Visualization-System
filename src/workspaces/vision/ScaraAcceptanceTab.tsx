@@ -159,8 +159,8 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
         {/* 2D SVG 五连杆 + 三环 + 转盘 + 300检具框简图 */}
         <svg
           viewBox={`0 0 ${SVG_W} ${SVG_H}`}
-          className="w-full h-[186px] rounded-xl border block"
-          style={{ backgroundColor: '#070a10', borderColor: 'var(--border-subtle)' }}
+          className="w-full h-[186px] border-2 block"
+          style={{ backgroundColor: '#1a1a1a', borderColor: 'var(--border-strong)' }}
         >
           {/* 300×300 检具框 */}
           <rect
@@ -168,10 +168,10 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
             y={toSvgY(SCARA_21_CFG.cage.yMax)}
             width={toSvgX(SCARA_21_CFG.cage.xMax) - toSvgX(SCARA_21_CFG.cage.xMin)}
             height={toSvgY(SCARA_21_CFG.cage.yMin) - toSvgY(SCARA_21_CFG.cage.yMax)}
-            fill="rgba(148, 163, 184, 0.05)"
-            stroke="rgba(148, 163, 184, 0.35)"
+            fill="rgba(242, 232, 213, 0.05)"
+            stroke="rgba(242, 232, 213, 0.35)"
             strokeDasharray="4 3"
-            strokeWidth={1}
+            strokeWidth={1.2}
           />
 
           {/* Ø200 转盘参考圆 */}
@@ -179,10 +179,10 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
             cx={toSvgX(SCARA_21_CFG.turntable.cx)}
             cy={toSvgY(SCARA_21_CFG.turntable.cy)}
             r={(SCARA_21_CFG.turntable.r / (X_MAX - X_MIN)) * SVG_W}
-            fill="rgba(34, 211, 238, 0.05)"
-            stroke="rgba(34, 211, 238, 0.45)"
+            fill="rgba(204, 0, 0, 0.08)"
+            stroke="rgba(204, 0, 0, 0.65)"
             strokeDasharray="3 3"
-            strokeWidth={1}
+            strokeWidth={1.2}
           />
 
           {/* 三环参考位 (1/2/3) */}
@@ -193,15 +193,16 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
                 cy={toSvgY(ring.y)}
                 r={10}
                 fill="none"
-                stroke="rgba(255, 208, 31, 0.45)"
-                strokeWidth={1.2}
+                stroke="#d4a843"
+                strokeWidth={1.5}
               />
               <text
                 x={toSvgX(ring.x)}
                 y={toSvgY(ring.y) + 3}
                 textAnchor="middle"
-                fill="rgba(255, 208, 31, 0.75)"
-                fontSize={8}
+                fill="#d4a843"
+                fontSize={8.5}
+                fontWeight="bold"
                 fontFamily="monospace"
               >
                 {ring.id}

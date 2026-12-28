@@ -19,6 +19,10 @@ export const AppToastProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const idRef = useRef(0);
 
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
   const pushToast = useCallback((message: string, level: ToastLevel = 'info') => {
     const id = ++idRef.current;
     setToasts((prev) => [...prev.slice(-3), { id, message, level }]);
@@ -33,27 +37,41 @@ export const AppToastProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     <AppToastContext.Provider value={value}>
       {children}
       {toasts.length > 0 && (
-        <div className="fixed top-14 right-4 z-50 space-y-1.5 pointer-events-none">
+        <div className="fixed top-14 right-5 z-[95] space-y-3 pointer-events-none max-w-[380px]">
           {toasts.map((t) => {
-            const color =
+            const meta =
               t.level === 'error'
-                ? 'var(--danger)'
+                ? { tag: 'ERR', tagBg: 'var(--color-poster-red)', tagFg: 'var(--color-aged-paper)', bar: 'var(--color-poster-red)' }
                 : t.level === 'warning'
-                  ? 'var(--warning)'
+                  ? { tag: 'WARN', tagBg: 'var(--color-gold)', tagFg: 'var(--color-ink)', bar: 'var(--color-gold)' }
                   : t.level === 'success'
-                    ? 'var(--success)'
-                    : 'var(--accent)';
+                    ? { tag: 'OK', tagBg: 'var(--color-poster-red)', tagFg: 'var(--color-aged-paper)', bar: 'var(--color-gold)' }
+                    : { tag: 'INFO', tagBg: 'var(--color-aged-paper)', tagFg: 'var(--color-ink)', bar: 'var(--color-poster-red)' };
             return (
               <div
                 key={t.id}
-                className="lucian-toast-in hud-pill px-3.5 py-2 text-xs font-medium flex items-center gap-2"
-                style={{
-                  borderColor: t.level === 'info' ? 'var(--border-strong)' : color,
-                  color: 'var(--text-primary)',
-                }}
+                role="status"
+                onClick={() => dismissToast(t.id)}
+                title="点击立即关闭提示"
+                className="lucian-toast-in p5-toast-card pointer-events-auto cursor-pointer overflow-hidden pl-2.5 pr-3.5 py-2 flex items-center gap-2.5 text-xs font-black select-none"
               >
-                <span className="inline-block w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: t.level === 'info' ? 'var(--cyan)' : color }} />
-                <span>{t.message}</span>
+                <span
+                  className="px-1.5 py-0.5 font-display text-[10px] font-black tracking-widest shrink-0 border-2"
+                  style={{
+                    backgroundColor: meta.tagBg,
+                    color: meta.tagFg,
+                    borderColor: 'var(--color-ink)',
+                  }}
+                >
+                  {meta.tag}
+                </span>
+                <span className="leading-snug" style={{ color: 'var(--color-aged-paper)' }}>
+                  {t.message}
+                </span>
+                <div
+                  className="p5-toast-progress absolute left-0 right-0 bottom-0 h-[3px]"
+                  style={{ backgroundColor: meta.bar }}
+                />
               </div>
             );
           })}

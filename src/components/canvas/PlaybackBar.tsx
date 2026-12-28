@@ -243,7 +243,7 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
               <div
                 className="px-2.5 flex flex-col items-center justify-center shrink-0 border-r-2"
                 style={{
-                  backgroundColor: 'var(--color-ink)',
+                  backgroundColor: 'var(--color-poster-red)',
                   color: 'var(--color-aged-paper)',
                   borderColor: 'var(--border-strong)',
                 }}

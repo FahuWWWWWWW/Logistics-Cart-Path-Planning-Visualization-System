@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { isElectronDesktop } from '../../../types';
 import { useComm } from '../../../contexts/CommContext';
+import ConSelect, { ConSelectOption } from '../../ui/ConSelect';
 
 /**
  * 01 · STM32H7 通信链路与离线/远程双模虚拟下位机 (MOCK) 卡片
@@ -261,27 +262,39 @@ export const SerialConnectionCard: React.FC = () => {
               </span>
             </div>
             <div className="flex gap-1.5">
-              <select
+              <ConSelect
                 value={selectedBridgePort}
                 disabled={isConnected}
-                onChange={(e) => setSelectedBridgePort(e.target.value)}
-                className="wb-input font-mono-num text-[11px] flex-1 min-w-0"
-              >
-                {bridgeMeta.remoteOpen && bridgeMeta.remotePort && (
-                  <option value={bridgeMeta.remotePort}>
-                    ★ {bridgeMeta.remotePort} (运行中 · 点击直接接入围观)
-                  </option>
-                )}
-                {bridgePorts.length === 0 ? (
-                  <option value="">未检测到串口（点击右侧刷新或用离线虚拟车）</option>
-                ) : (
-                  bridgePorts.map((p) => (
-                    <option key={p.path} value={p.path}>
-                      {p.path} {p.manufacturer || p.friendlyName ? `· ${p.manufacturer || p.friendlyName}` : ''}
-                    </option>
-                  ))
-                )}
-              </select>
+                onChange={setSelectedBridgePort}
+                size="sm"
+                className="flex-1 min-w-0 font-mono-num"
+                ariaLabel="选择串口设备"
+                options={(() => {
+                  const opts: ConSelectOption[] = [];
+                  if (bridgeMeta.remoteOpen && bridgeMeta.remotePort) {
+                    opts.push({
+                      value: bridgeMeta.remotePort,
+                      badge: 'LIVE',
+                      label: `${bridgeMeta.remotePort} (运行中·直接接入)`,
+                    });
+                  }
+                  if (bridgePorts.length === 0) {
+                    if (opts.length === 0) {
+                      opts.push({ value: '', label: '未检测到串口（点击刷新或用虚拟车）' });
+                    }
+                  } else {
+                    for (const p of bridgePorts) {
+                      if (opts.some((o) => o.value === p.path)) continue;
+                      opts.push({
+                        value: p.path,
+                        badge: 'COM',
+                        label: p.manufacturer || p.friendlyName ? `${p.path} · ${p.manufacturer || p.friendlyName}` : p.path,
+                      });
+                    }
+                  }
+                  return opts;
+                })()}
+              />
               {isDesktop && !desktopRemoteMode && (
                 <button
                   type="button"
@@ -302,33 +315,37 @@ export const SerialConnectionCard: React.FC = () => {
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className="wb-label">波特率</label>
-            <select
-              value={serialConfig.baudRate}
+            <ConSelect
+              value={String(serialConfig.baudRate)}
               disabled={isConnected}
-              onChange={(e) => setSerialConfig((p) => ({ ...p, baudRate: Number(e.target.value) }))}
-              className="wb-input font-mono-num"
-            >
-              {[115200, 921600, 57600, 38400, 9600].map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setSerialConfig((p) => ({ ...p, baudRate: Number(v) }))}
+              size="sm"
+              className="w-full font-mono-num"
+              ariaLabel="选择串口波特率"
+              options={[115200, 921600, 57600, 38400, 9600].map((b) => ({
+                value: String(b),
+                label: String(b),
+                meta: b === 921600 ? '高速' : b === 115200 ? '标准' : undefined,
+              }))}
+            />
           </div>
           <div>
             <label className="wb-label">帧格式</label>
-            <select
+            <ConSelect
               value={serialConfig.parity}
               disabled={isConnected}
-              onChange={(e) =>
-                setSerialConfig((p) => ({ ...p, parity: e.target.value as 'none' | 'even' | 'odd' }))
+              onChange={(v) =>
+                setSerialConfig((p) => ({ ...p, parity: v as 'none' | 'even' | 'odd' }))
               }
-              className="wb-input"
-            >
-              <option value="none">8N1 (默认)</option>
-              <option value="even">8E1</option>
-              <option value="odd">8O1</option>
-            </select>
+              size="sm"
+              className="w-full font-mono-num"
+              ariaLabel="选择串口帧格式"
+              options={[
+                { value: 'none', label: '8N1 (默认)' },
+                { value: 'even', label: '8E1' },
+                { value: 'odd', label: '8O1' },
+              ]}
+            />
           </div>
         </div>
       )}

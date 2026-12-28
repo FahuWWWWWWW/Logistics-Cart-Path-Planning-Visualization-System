@@ -223,8 +223,8 @@ const SegmentList: React.FC<SegmentListProps> = ({
                 isSelected ? 'con-angle-neg3' : ''
               }`}
               style={{
-                backgroundColor: isSelected ? 'var(--color-poster-red)' : 'var(--color-ink)',
-                color: 'var(--color-aged-paper)',
+                backgroundColor: isSelected ? 'var(--color-poster-red)' : 'var(--border-strong)',
+                color: isSelected ? 'var(--color-aged-paper)' : 'var(--bg-surface)',
                 borderColor: 'var(--border-strong)',
               }}
             >

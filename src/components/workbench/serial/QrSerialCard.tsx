@@ -1,6 +1,7 @@
 import React from 'react';
 import { Plug, QrCode, RefreshCw, Send, Square, Unplug } from 'lucide-react';
 import { useComm } from '../../../contexts/CommContext';
+import ConSelect from '../../ui/ConSelect';
 
 /**
  * QR · 独立二维码扫码模块纯 ASCII 第二串口卡片
@@ -34,42 +35,37 @@ export const QrSerialCard: React.FC = () => {
       </div>
 
       <div className="grid grid-cols-12 gap-1.5 items-center">
-        <select
+        <ConSelect
           value={selectedPort}
           disabled={status.open || busy}
-          onChange={(e) => setSelectedPort(e.target.value)}
-          className="col-span-7 px-2 py-1 rounded-lg border text-[11px] font-mono-num"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-subtle)',
-            color: 'var(--text-primary)',
-          }}
+          onChange={setSelectedPort}
+          size="sm"
+          className="col-span-7 font-mono-num"
           title="选择独立二维码扫码模块串口（与 H7 串口互不冲突）"
-        >
-          <option value="">{serial.bridgePorts.length > 0 ? '选择扫码串口…' : '点右侧刷新串口'}</option>
-          {serial.bridgePorts.map((p) => (
-            <option key={p.path} value={p.path}>
-              {p.path}{p.friendlyName ? ` · ${p.friendlyName}` : ''}
-            </option>
-          ))}
-        </select>
+          ariaLabel="选择扫码串口"
+          options={[
+            { value: '', label: serial.bridgePorts.length > 0 ? '选择扫码串口…' : '点右侧刷新串口' },
+            ...serial.bridgePorts.map((p) => ({
+              value: p.path,
+              badge: 'QR',
+              label: p.friendlyName ? `${p.path} · ${p.friendlyName}` : p.path,
+            })),
+          ]}
+        />
 
-        <select
-          value={baudRate}
+        <ConSelect
+          value={String(baudRate)}
           disabled={status.open || busy}
-          onChange={(e) => setBaudRate(Number(e.target.value))}
-          className="col-span-3 px-1.5 py-1 rounded-lg border text-[11px] font-mono-num"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-subtle)',
-            color: 'var(--text-primary)',
-          }}
+          onChange={(v) => setBaudRate(Number(v))}
+          size="sm"
+          className="col-span-3 font-mono-num"
           title="二维码模块默认波特率 9600"
-        >
-          {[9600, 19200, 38400, 57600, 115200].map((b) => (
-            <option key={b} value={b}>{b}</option>
-          ))}
-        </select>
+          ariaLabel="选择扫码波特率"
+          options={[9600, 19200, 38400, 57600, 115200].map((b) => ({
+            value: String(b),
+            label: String(b),
+          }))}
+        />
 
         <button
           type="button"
