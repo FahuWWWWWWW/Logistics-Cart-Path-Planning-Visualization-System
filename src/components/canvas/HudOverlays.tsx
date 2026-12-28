@@ -37,6 +37,8 @@ import { QrH7DeliveryStatus } from '../../hooks/useQrScannerSession';
 import { VisionRealtimeStatsBlock } from './PiCockpitView';
 
 export interface ActiveScaraTaskBanner {
+  /** 停站任务类型：qr=二维码扫码识别，scara=并联机械臂抓放作业 */
+  kind: 'qr' | 'scara';
   name: string;
   stepCount: number;
   source: 'sim' | 'live';
@@ -220,11 +222,19 @@ export const AttitudeCompactChip: React.FC<AttitudeCompassHudProps> = ({
     color: 'var(--text-primary)',
   };
   if (activeScaraTask) {
-    modeLabel =
-      activeScaraTask.remainS !== undefined
-        ? `SCARA ${activeScaraTask.remainS.toFixed(1)}s`
-        : 'SCARA 作业';
-    modeStyle = { backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)' };
+    if (activeScaraTask.kind === 'qr') {
+      modeLabel =
+        activeScaraTask.remainS !== undefined
+          ? `扫码 ${activeScaraTask.remainS.toFixed(1)}s`
+          : '扫码识别';
+      modeStyle = { backgroundColor: 'var(--color-gold)', color: 'var(--color-ink)' };
+    } else {
+      modeLabel =
+        activeScaraTask.remainS !== undefined
+          ? `SCARA ${activeScaraTask.remainS.toFixed(1)}s`
+          : 'SCARA 作业';
+      modeStyle = { backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)' };
+    }
   } else if (hasRealPose) {
     modeLabel = 'LIVE MCU';
     modeStyle = { backgroundColor: 'var(--color-ink)', color: 'var(--color-gold)' };

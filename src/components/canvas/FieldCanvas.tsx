@@ -1,4 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
+import { QrCode } from 'lucide-react';
 import {
   BuiltSegmentTrajectory,
   CanvasLayerVisibility,
@@ -645,9 +646,9 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
             />
           </div>
 
-          {/* 地图正下方唯一固定高度 h-7 通道：平时显操作提示/世界坐标，作业停顿时原地变身 SpaceX 任务播报胶囊（0叠层、0抖动、永不被右侧栏遮挡） */}
+          {/* 地图正下方唯一固定高度 h-7 通道：平时显操作提示/世界坐标，作业/扫码停顿时原地变身构成主义任务播报胶囊 */}
           {!monitorMode && (
-            <div className="mt-2 h-7 flex items-center justify-center w-full max-w-[calc(100%-88px)]">
+            <div className="mt-2 h-7 flex items-center justify-center w-full max-w-[calc(100%-24px)]">
               {activeScaraTask ? (
                 <div
                   className="lucian-fade-in hud-pill pointer-events-none relative h-7 max-w-full px-3.5 flex items-center gap-2.5 text-[11px] overflow-hidden"
@@ -655,20 +656,40 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
                     backgroundColor: 'var(--color-ink)',
                     borderColor: 'var(--border-strong)',
                     color: 'var(--color-aged-paper)',
-                    boxShadow: '4px 4px 0 var(--color-poster-red)',
+                    boxShadow:
+                      activeScaraTask.kind === 'qr'
+                        ? '4px 4px 0 var(--color-gold)'
+                        : '4px 4px 0 var(--color-poster-red)',
                   }}
                 >
                   <div className="flex flex-1 items-center gap-1.5 font-black min-w-0 overflow-hidden">
                     <span
                       className="w-2.5 h-2.5 hud-pulse-dot shrink-0"
-                      style={{ backgroundColor: 'var(--color-poster-red)' }}
+                      style={{
+                        backgroundColor:
+                          activeScaraTask.kind === 'qr' ? 'var(--color-gold)' : 'var(--color-poster-red)',
+                      }}
                     />
-                    <ScaraArmIcon className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-gold)' }} />
+                    {activeScaraTask.kind === 'qr' ? (
+                      <QrCode className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-gold)' }} />
+                    ) : (
+                      <ScaraArmIcon className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-gold)' }} />
+                    )}
                     <span
-                      className="stage-hide-xs font-display tracking-[0.06em] uppercase text-[10px] shrink-0 whitespace-nowrap px-1"
-                      style={{ backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)' }}
+                      className="stage-hide-xs font-display tracking-[0.06em] uppercase text-[10px] shrink-0 whitespace-nowrap px-1.5"
+                      style={
+                        activeScaraTask.kind === 'qr'
+                          ? { backgroundColor: 'var(--color-gold)', color: 'var(--color-ink)' }
+                          : { backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)' }
+                      }
                     >
-                      {activeScaraTask.source === 'live' ? 'LIVE EXEC' : 'SCARA EXEC'}
+                      {activeScaraTask.kind === 'qr'
+                        ? activeScaraTask.source === 'live'
+                          ? 'LIVE QR'
+                          : 'QR SCAN'
+                        : activeScaraTask.source === 'live'
+                          ? 'LIVE EXEC'
+                          : 'SCARA EXEC'}
                     </span>
                     <span className="min-w-0 truncate">
                       {activeScaraTask.stepCount > 0 ? (

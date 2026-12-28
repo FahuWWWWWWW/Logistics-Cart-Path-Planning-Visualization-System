@@ -1431,8 +1431,12 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
 
   // 14. 仿真小车模型（开启摆车位姿工具且车体停在起点附近时暂停绘制仿真车标签，避免压住发车轮廓）
   if (playbackPose && !startPoseToolActive) {
+    const activeSeg = segments[playbackPose.segmentIndex];
+    const isQrDwell =
+      activeSeg?.taskProfile?.op === 'scan_qr' ||
+      (!activeSeg?.taskProfile && activeSeg?.action === 'PRESET_ACT_SCAN_QR');
     const carLabel = playbackPose.isDwelling
-      ? `作业 T-${playbackPose.dwellRemainingS.toFixed(1)}s`
+      ? `${isQrDwell ? '扫码' : '作业'} T-${playbackPose.dwellRemainingS.toFixed(1)}s`
       : playbackPose.isPivoting
         ? `原地转身 ${playbackPose.yawDeg.toFixed(0)}°`
         : playbackPose.isMovingRotate

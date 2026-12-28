@@ -155,8 +155,20 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
       const profile = resolveSegmentTaskProfile(seg);
       const taskSummary = describeSegmentTaskSummary(seg, scaraManifest, scaraAllowFallback);
       const totalS = seg.dwellMs > 0 ? seg.dwellMs / 1000 : undefined;
+      if (profile.op === 'scan_qr') {
+        return {
+          kind: 'qr',
+          name: '二维码识别',
+          stepCount: 0,
+          source,
+          remainS,
+          totalS,
+          taskSummary,
+        };
+      }
       if (scaraMatch) {
         return {
+          kind: 'scara',
           name: scaraMatch.action.name,
           stepCount: scaraMatch.action.stepCount,
           source,
@@ -167,6 +179,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
       }
       if (profile.op !== 'none') {
         return {
+          kind: 'scara',
           name: seg.name,
           stepCount: 0,
           source,
