@@ -1,10 +1,12 @@
 import React from 'react';
 import { RouteSegmentConfig } from '../../types';
 import { TelemetryAnalysisReport } from '../../core/telemetryAnalysis';
+import { LidarScanUiController } from '../../hooks/useLidarScanUi';
 import SectionErrorBoundary from '../SectionErrorBoundary';
 import { SerialConnectionCard } from './serial/SerialConnectionCard';
 import { QrSerialCard } from './serial/QrSerialCard';
 import { TelemetryOverviewCard } from './serial/TelemetryOverviewCard';
+import { LidarScanCard } from './serial/LidarScanCard';
 import { RouteDispatchCard } from './serial/RouteDispatchCard';
 import { TelemetryRecordingCard } from './serial/TelemetryRecordingCard';
 
@@ -12,6 +14,7 @@ export interface SerialTelemetryTabProps {
   isFlashDirty?: boolean;
   hasAnyFlashRoute?: boolean;
   telemetryAnalysis: TelemetryAnalysisReport | null;
+  lidar: LidarScanUiController;
   onSendSingleSegment: (seg: RouteSegmentConfig) => void;
   onStartSequentialRace: (startIdx?: number) => void;
   onSaveRouteToFlash: () => void;
@@ -31,6 +34,7 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
   isFlashDirty = false,
   hasAnyFlashRoute = false,
   telemetryAnalysis,
+  lidar,
   onSendSingleSegment,
   onStartSequentialRace,
   onSaveRouteToFlash,
@@ -53,6 +57,10 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
 
       <SectionErrorBoundary name="实时遥测" compact>
         <TelemetryOverviewCard />
+      </SectionErrorBoundary>
+
+      <SectionErrorBoundary name="启停区 CYQM 雷达扫障" compact>
+        <LidarScanCard lidar={lidar} />
       </SectionErrorBoundary>
 
       <SectionErrorBoundary name="路径下发与黑匣子" compact>

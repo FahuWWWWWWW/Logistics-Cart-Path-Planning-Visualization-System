@@ -31,6 +31,8 @@ import { cteToHeatmapColor, RecordedCarPose, TelemetryAnalysisReport } from '../
 import { PlaybackPose } from '../../hooks/usePlayback';
 import { ScaraActionsManifest } from '../../core/scaraManifest';
 import { resolveSegmentScaraAction } from '../../core/missionPlaybook';
+import { buildCyqmGrid5x5Cells } from '../../core/cyqmLidar';
+import { LidarCanvasOverlay } from '../../hooks/useLidarScanUi';
 
 export type StartPoseInteractionState = 'none' | 'hover-body' | 'hover-rot' | 'drag-body' | 'drag-rot';
 
@@ -89,6 +91,7 @@ export interface FieldRenderParams {
   animPhase?: number; // 0..1 轨迹流动光粒相位
   scaraManifest?: ScaraActionsManifest | null;
   scaraAllowFallback?: boolean;
+  lidarOverlay?: LidarCanvasOverlay | null;
 }
 
 interface CanvasPalette {
@@ -433,6 +436,7 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
     animPhase = 0,
     scaraManifest = null,
     scaraAllowFallback = true,
+    lidarOverlay = null,
   } = params;
 
   const pal = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
@@ -1561,6 +1565,145 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
       ctx.arc(pRot.px, pRot.py, 2.2, 0, Math.PI * 2);
       ctx.fillStyle = rotActive ? '#08080b' : accentColor;
       ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 14.9 CYQM 启停区雷达扫障战术叠加层（5×5蛇形格图层 + 启停区雷达扫描扇波 + 障碍靶标铭牌）
+  if (lidarOverlay) {
+    ctx.save();
+    // (a) 可选 CYQM 5×5 蛇形方格编号参考图层（0..24）
+    if (lidarOverlay.showGrid5x5) {
+      const cells = buildCyqmGrid5x5Cells();
+      for (const cell of cells) {
+        const tl = worldToCanvas({ x: cell.xMin, y: cell.yMax }, w, h);
+        const br = worldToCanvas({ x: cell.xMax, y: cell.yMin }, w, h);
+        const cw = br.px - tl.px;
+        const ch = br.py - tl.py;
+
+        if (cell.edgeId) {
+          ctx.fillStyle = theme === 'dark' ? 'rgba(212, 168, 67, 0.08)' : 'rgba(212, 168, 67, 0.11)';
+          ctx.fillRect(tl.px, tl.py, cw, ch);
+        }
+        ctx.strokeStyle = theme === 'dark' ? 'rgba(212, 168, 67, 0.48)' : 'rgba(26, 26, 26, 0.42)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(tl.px, tl.py, cw, ch);
+        ctx.setLineDash([]);
+
+        const tag = `#${cell.grid}${cell.edgeId ? ` ${cell.edgeId}` : ''}`;
+        ctx.font = "800 9px 'JetBrains Mono', monospace";
+        const tw = ctx.measureText(tag).width + 6;
+        ctx.fillStyle = cell.edgeId ? 'rgba(26, 26, 26, 0.86)' : 'rgba(26, 26, 26, 0.55)';
+        ctx.fillRect(tl.px + 2, tl.py + 2, tw, 13);
+        ctx.fillStyle = cell.edgeId ? '#d4a843' : '#f2e8d5';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tag, tl.px + 5, tl.py + 8.5);
+      }
+    }
+
+    // (b) 启停区舵机伸出 / 14 圈扫描中的构成主义宣传红扇波动画
+    if (lidarOverlay.stage === 'extending' || lidarOverlay.stage === 'scanning') {
+      const originWorld = effectiveStartPose
+        ? { x: effectiveStartPose.x, y: effectiveStartPose.y }
+        : PARKING_BOXES[startParking].center;
+      const originPx = worldToCanvas(originWorld, w, h);
+      const maxR = Math.hypot(w, h) * 0.96;
+      const p = lidarOverlay.stage === 'extending' ? 0.18 : lidarOverlay.sweepPhase;
+
+      const startAng = startParking === 'parking1' ? -Math.PI : -Math.PI * 0.52;
+      const endAng = startParking === 'parking1' ? -Math.PI * 0.48 : 0;
+      const span = endAng - startAng;
+
+      for (let k = 0; k < 3; k++) {
+        const ringP = (p * 2.4 + k * 0.33) % 1;
+        const r = Math.max(12, ringP * maxR * 0.82);
+        ctx.beginPath();
+        ctx.arc(originPx.px, originPx.py, r, startAng, endAng);
+        ctx.strokeStyle = `rgba(204, 0, 0, ${(1 - ringP) * 0.72})`;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+      }
+
+      const pingPong = 1 - Math.abs(((p * 4) % 2) - 1);
+      const beamAng = startAng + pingPong * span;
+      const beamHalf = 0.14;
+      ctx.beginPath();
+      ctx.moveTo(originPx.px, originPx.py);
+      ctx.arc(originPx.px, originPx.py, maxR * 0.88, beamAng - beamHalf, beamAng + beamHalf);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(204, 0, 0, 0.20)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(originPx.px, originPx.py);
+      ctx.lineTo(
+        originPx.px + Math.cos(beamAng) * maxR * 0.88,
+        originPx.py + Math.sin(beamAng) * maxR * 0.88
+      );
+      ctx.strokeStyle = '#cc0000';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+
+      const label =
+        lidarOverlay.stage === 'extending'
+          ? 'CYQM 舵机伸出到位…'
+          : `CYQM 14-SCAN ${String(lidarOverlay.frameCount).padStart(2, '0')}/14`;
+      ctx.font = "900 10px 'JetBrains Mono', monospace";
+      const lw = ctx.measureText(label).width + 14;
+      const lx = Math.max(8, Math.min(w - lw - 8, originPx.px - lw / 2));
+      const ly = Math.max(12, originPx.py - 34);
+      ctx.fillStyle = '#1a1a1a';
+      ctx.fillRect(lx, ly, lw, 18);
+      ctx.strokeStyle = '#cc0000';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(lx, ly, lw, 18);
+      ctx.fillStyle = '#f2e8d5';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, lx + lw / 2, ly + 9);
+    }
+
+    // (c) 锁果障碍靶标（在 CYQM 转置世界坐标上钉出墨黑红心十字准星 + #格号/走廊/置信度铭牌）
+    if (lidarOverlay.lastScan && lidarOverlay.lastScan.items.length > 0) {
+      for (const item of lidarOverlay.lastScan.items) {
+        const pt = worldToCanvas(item.world, w, h);
+        ctx.fillStyle = '#cc0000';
+        ctx.fillRect(pt.px - 5, pt.py - 5, 10, 10);
+        ctx.strokeStyle = '#1a1a1a';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(pt.px - 8, pt.py - 8, 16, 16);
+
+        ctx.strokeStyle = '#d4a843';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(pt.px - 13, pt.py);
+        ctx.lineTo(pt.px - 6, pt.py);
+        ctx.moveTo(pt.px + 6, pt.py);
+        ctx.lineTo(pt.px + 13, pt.py);
+        ctx.moveTo(pt.px, pt.py - 13);
+        ctx.lineTo(pt.px, pt.py - 6);
+        ctx.moveTo(pt.px, pt.py + 6);
+        ctx.lineTo(pt.px, pt.py + 13);
+        ctx.stroke();
+
+        const gLabel = item.raw.grid === 255 ? 'FF' : String(item.raw.grid);
+        const badgeText = `#${gLabel} ${item.edgeId ?? 'OBS'} · ${item.raw.conf}%`;
+        ctx.font = "900 9.5px 'JetBrains Mono', monospace";
+        const bw = ctx.measureText(badgeText).width + 10;
+        const bx = Math.max(6, Math.min(w - bw - 6, pt.px - bw / 2));
+        const by = pt.py > 34 ? pt.py - 28 : pt.py + 13;
+        ctx.fillStyle = '#1a1a1a';
+        ctx.fillRect(bx, by, bw, 16);
+        ctx.strokeStyle = '#cc0000';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx, by, bw, 16);
+        ctx.fillStyle = '#f2e8d5';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badgeText, bx + bw / 2, by + 8);
+      }
     }
     ctx.restore();
   }

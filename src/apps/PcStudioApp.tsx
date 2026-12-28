@@ -66,6 +66,7 @@ import PreflightCompareModal, { GroupSyncRecord } from '../components/modals/Pre
 import BlackboxCalibrationModal from '../components/modals/BlackboxCalibrationModal';
 import MissionPlaybookModal from '../components/modals/MissionPlaybookModal';
 import CommandPalette, { CommandItem } from '../components/modals/CommandPalette';
+import { useLidarScanUi } from '../hooks/useLidarScanUi';
 
 // 扩展子工作台按需懒加载：切到哪个才挂载哪个，互不干扰
 const VisionScaraWorkspace = React.lazy(() => import('../workspaces/VisionScaraWorkspace'));
@@ -211,6 +212,19 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
     () => analyzeTelemetryRecording(serial.activeRecording, planner.segments, planner.trajectories),
     [serial.activeRecording, planner.segments, planner.trajectories]
   );
+
+  const lidarUi = useLidarScanUi({
+    startParking: planner.startParking,
+    onApplyObstacles: (blockedEdges, obstacles) => {
+      planner.applyLidarObstacles(blockedEdges, obstacles);
+      playback.reset();
+    },
+    onClearObstacles: () => {
+      planner.clearObstacles();
+      playback.reset();
+    },
+    onNotify: (msg, level = 'info') => pushToast(msg, level),
+  });
 
   const [activeWorkspace, setActiveWorkspace] = useState<PcWorkspaceId>('planner');
   const [toolMode, setToolMode] = useState<CanvasToolMode>('select');
@@ -1245,6 +1259,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
                   scaraManifest={scaraManifest}
                   scaraAllowFallback={scaraAllowFallback}
                   activeScaraTask={activeScaraTask}
+                  lidarOverlay={lidarUi.overlay}
                   pauseAmbientAnim={anyModalOpen}
                 />
               </SectionErrorBoundary>
@@ -1437,6 +1452,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
                       isFlashDirty={!isFlashSynced}
                       hasAnyFlashRoute={hasAnyFlashRoute}
                       telemetryAnalysis={telemetryAnalysis}
+                      lidar={lidarUi}
                       onSendSingleSegment={handleSendSingleSegment}
                       onStartSequentialRace={handleStartFullRace}
                       onSaveRouteToFlash={async () => {

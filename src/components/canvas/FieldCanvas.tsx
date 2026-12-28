@@ -29,6 +29,7 @@ import {
 } from '../../core/constants';
 import { canvasToWorld, clamp, dist2d, radToDeg, worldToCanvas, worldToGrid } from '../../core/coords';
 import { PlaybackPose } from '../../hooks/usePlayback';
+import { LidarCanvasOverlay } from '../../hooks/useLidarScanUi';
 import { RecordedCarPose, TelemetryAnalysisReport } from '../../core/telemetryAnalysis';
 import { ScaraActionsManifest } from '../../core/scaraManifest';
 import {
@@ -89,6 +90,7 @@ interface FieldCanvasProps {
   scaraManifest?: ScaraActionsManifest | null;
   scaraAllowFallback?: boolean;
   activeScaraTask?: ActiveScaraTaskBanner | null;
+  lidarOverlay?: LidarCanvasOverlay | null;
   /** 顶部大弹窗打开时暂停背后 25fps 光粒重绘，彻底释放 GPU 给前景表单交互 */
   pauseAmbientAnim?: boolean;
 }
@@ -159,6 +161,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     scaraManifest = null,
     scaraAllowFallback = true,
     activeScaraTask = null,
+    lidarOverlay = null,
     pauseAmbientAnim = false,
   } = props;
 
@@ -270,6 +273,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
       animPhase,
       scaraManifest,
       scaraAllowFallback,
+      lidarOverlay,
     });
   }, [
     size,
@@ -302,6 +306,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     animPhase,
     scaraManifest,
     scaraAllowFallback,
+    lidarOverlay,
   ]);
 
   const getPointerCoords = useCallback(

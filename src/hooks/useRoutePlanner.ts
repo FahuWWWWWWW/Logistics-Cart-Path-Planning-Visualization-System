@@ -619,6 +619,19 @@ export function useRoutePlanner() {
     );
   }, [mutateActiveGroup]);
 
+  const applyLidarObstacles = useCallback(
+    (nextBlockedEdges: TopoEdgeId[], nextObstacles: DynamicObstacle[]) => {
+      mutateActiveGroup((cur) =>
+        replanGroupSegments({
+          ...cur,
+          blockedEdges: nextBlockedEdges,
+          obstacles: nextObstacles,
+        })
+      );
+    },
+    [mutateActiveGroup]
+  );
+
   const generateRandomObstacles = useCallback(
     (count: number): boolean => {
       const pool = [...TOPO_EDGES].sort(() => Math.random() - 0.5);
@@ -1011,6 +1024,7 @@ export function useRoutePlanner() {
     removeObstacleNear,
     removeObstacleById,
     clearObstacles,
+    applyLidarObstacles,
     generateRandomObstacles,
     updateSegmentParam,
     batchUpdateSegmentDwells,
