@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { DynamicObstacle, ParkingId, TopoEdgeId } from '../types';
+import { DynamicObstacle, LidarCalibData, ParkingId, TopoEdgeId } from '../types';
 import {
   CyqmLidarScanPayload,
   mapCyqmScanToField,
@@ -12,6 +12,7 @@ export type LidarUiStage =
   | 'idle'
   | 'extending'
   | 'scanning'
+  | 'calibrating'
   | 'wait_confirm'
   | 'auto_sent'
   | 'fallback';
@@ -63,6 +64,7 @@ export function useLidarScanUi({
   const [frameCount, setFrameCount] = useState(0);
   const [showGrid5x5, setShowGrid5x5] = useState(false);
   const [lastScan, setLastScan] = useState<MappedLidarScanResult | null>(null);
+  const [calibInfo, setCalibInfo] = useState<LidarCalibData | null>(null);
 
   const setMode = useCallback((next: LidarDispatchMode) => {
     setModeState(next);
@@ -128,6 +130,30 @@ export function useLidarScanUi({
     );
   }, [lastScan, onDispatchPlannedRoute, onNotify]);
 
+  /** 接收 H7 回报的 LIDAR_CALIB（免拔线两点校准结果或雷达状态查询回报） */
+  const updateLidarCalib = useCallback(
+    (calib: LidarCalibData) => {
+      setCalibInfo(calib);
+      setStage((prev) => (prev === 'calibrating' ? 'idle' : prev));
+      if (calib.calibZone > 0) {
+        if (calib.ok) {
+          onNotify?.(
+            `CYQM P${calib.calibZone} 两点校准已保存（残差 ${calib.residualMm}mm · 柱距差 ${calib.pairErrMm}mm · FW ${calib.fw || '--'}）`,
+            'success'
+          );
+        } else {
+          onNotify?.(
+            `CYQM P${calib.calibZone} 两点校准失败：${calib.msg || '未知错误'}`,
+            'error'
+          );
+        }
+      } else if (!calib.online) {
+        onNotify?.(`CYQM 雷达离线：${calib.msg || '请检查 USART10 接线与 5V 供电'}`, 'warning');
+      }
+    },
+    [onNotify]
+  );
+
   /** 清空雷达扫障结果并复原干净无障地图 */
   const clearScan = useCallback(() => {
     setStage('idle');
@@ -153,8 +179,10 @@ export function useLidarScanUi({
     showGrid5x5,
     setShowGrid5x5,
     lastScan,
+    calibInfo,
     overlay,
     updateLidarProgress,
+    updateLidarCalib,
     applyLidarScanResult,
     confirmDispatch,
     clearScan,

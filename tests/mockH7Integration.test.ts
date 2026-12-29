@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { SerialBridge } from '../server/serialBridge.mjs';
 import { QrSerialBridge } from '../server/qrBridge.mjs';
 import { MOCK_H7_PORT_PATH } from '../server/mockH7Device.mjs';
-import { parseBlackboxData, parseIncomingProtocolLine, parseLidarScanData } from '../src/core/protocolSchema';
+import { parseBlackboxData, parseIncomingProtocolLine, parseLidarCalibData, parseLidarScanData } from '../src/core/protocolSchema';
 import { evaluateLidarReplanSafety, mapCyqmScanToField } from '../src/core/cyqmLidar';
 import { createBuiltinRouteGroups } from '../src/core/routeGroupBuilder';
 
@@ -249,5 +249,45 @@ describe('SerialBridge + MOCK://STM32H7 + QrSerialBridge 全链路协议集成�
     const badSafety = evaluateLidarReplanSafety(baseGroup, mapCyqmScanToField(badPayload, 'parking1'), 'parking1');
     expect(badSafety.isSafeToDispatch).toBe(false);
     expect(badSafety.reason).toContain('ok=0');
+  });
+
+  it('赛前维护 LIDAR_CTRL(extend / retract / calibrate / status) 与 LIDAR_CALIB 全流程闭环', async () => {
+    const bridge = await createFastMockBridge();
+    const frames: Array<{ type: string; data: Record<string, any> }> = [];
+    bridge.onRxLine((line: string) => {
+      const p = parseIncomingProtocolLine(line);
+      if (p.ok && p.frame) frames.push(p.frame);
+    });
+
+    await bridge.sendJsonFrame('LIDAR_CTRL', { action: 'extend', servo_ms: 300 });
+    let lastCalib = parseLidarCalibData([...frames].reverse().find((f) => f.type === 'LIDAR_CALIB')?.data);
+    expect(lastCalib.ok).toBe(true);
+    expect(lastCalib.servoExt).toBe(true);
+    expect(lastCalib.fw).toBe('1.37');
+
+    await bridge.sendJsonFrame('LIDAR_CTRL', { action: 'retract', servo_ms: 300 });
+    lastCalib = parseLidarCalibData([...frames].reverse().find((f) => f.type === 'LIDAR_CALIB')?.data);
+    expect(lastCalib.servoExt).toBe(false);
+
+    // 触发 P2 免拔线两点校准：应推送 calibrating 进度且不误发 LIDAR_SCAN，最终保存并返回残差
+    const scanCountBefore = frames.filter((f) => f.type === 'LIDAR_SCAN').length;
+    await bridge.sendJsonFrame('LIDAR_CTRL', { action: 'calibrate', zone: 2, servo_ms: 300 });
+    expect(frames.some((f) => f.type === 'LIDAR_STATUS' && f.data.reason === 'calibrating' && f.data.frame === 14)).toBe(true);
+    expect(frames.filter((f) => f.type === 'LIDAR_SCAN').length).toBe(scanCountBefore);
+
+    lastCalib = parseLidarCalibData([...frames].reverse().find((f) => f.type === 'LIDAR_CALIB')?.data);
+    expect(lastCalib.ok).toBe(true);
+    expect(lastCalib.calibZone).toBe(2);
+    expect(lastCalib.z2.valid).toBe(true);
+    expect(lastCalib.residualMm).toBe(4);
+    expect(lastCalib.servoExt).toBe(false);
+    expect(lastCalib.msg).toBe('calibration_saved_ok');
+
+    // 状态查询
+    await bridge.sendJsonFrame('LIDAR_CTRL', { action: 'status' });
+    lastCalib = parseLidarCalibData([...frames].reverse().find((f) => f.type === 'LIDAR_CALIB')?.data);
+    expect(lastCalib.online).toBe(true);
+    expect(lastCalib.z1.valid).toBe(true);
+    expect(lastCalib.z2.valid).toBe(true);
   });
 });

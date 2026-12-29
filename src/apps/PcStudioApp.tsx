@@ -261,10 +261,14 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
     onNotify: (msg, level = 'info') => pushToast(msg, level),
   });
 
-  // 订阅真实串口的 LIDAR_STATUS / LIDAR_SCAN 帧，实时联动 PC 实车联调卡与主画布扫描扇波
+  // 订阅真实串口的 LIDAR_STATUS / LIDAR_SCAN / LIDAR_CALIB 帧，实时联动 PC 实车联调卡与主画布扫描扇波
   useEffect(() => {
     return serial.subscribeLidarEvents({
       onStatus: (st) => {
+        if (st.reason === 'calibrating') {
+          lidarUi.updateLidarProgress('calibrating', st.frame);
+          return;
+        }
         if (st.stage === 'extending') {
           lidarUi.updateLidarProgress('extending', st.frame);
         } else if (st.stage === 'scanning') {
@@ -280,8 +284,11 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
       onScan: (payload) => {
         lidarUi.applyLidarScanResult(payload);
       },
+      onCalib: (calib) => {
+        lidarUi.updateLidarCalib(calib);
+      },
     });
-  }, [serial, lidarUi.updateLidarProgress, lidarUi.applyLidarScanResult, pushToast]);
+  }, [serial, lidarUi.updateLidarProgress, lidarUi.updateLidarCalib, lidarUi.applyLidarScanResult, pushToast]);
 
   const [activeWorkspace, setActiveWorkspace] = useState<PcWorkspaceId>('planner');
   const [toolMode, setToolMode] = useState<CanvasToolMode>('select');

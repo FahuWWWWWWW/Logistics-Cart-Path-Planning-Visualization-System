@@ -5,6 +5,7 @@ import {
   parseFsmStateData,
   parseHardwareDiagData,
   parseIncomingProtocolLine,
+  parseLidarCalibData,
   parseLidarScanData,
   parseLidarStatusData,
   parseScaraStateData,
@@ -197,5 +198,42 @@ describe('protocolSchema 协议解析与防崩溃校验', () => {
     expect(dirty.obs.length).toBe(1);
     expect(dirty.obs[0].grid).toBe(255);
     expect(dirty.obs[0].conf).toBe(0);
+  });
+
+  it('parseLidarCalibData 正确解析 LIDAR_CALIB 固件版本、Z1/Z2 位姿、残差与失败原因', () => {
+    const okCalib = parseLidarCalibData({
+      ok: 1,
+      online: 1,
+      fw: '1.37',
+      cur_zone: 1,
+      calib_zone: 1,
+      x_mm: 380,
+      y_mm: 2250,
+      heading_ddeg: 1800,
+      residual_mm: 4,
+      pair_err_mm: 6,
+      z1: { valid: 1, x_mm: 380, y_mm: 2250, heading_ddeg: 1800 },
+      z2: { valid: 0, x_mm: 0, y_mm: 0, heading_ddeg: 0 },
+      servo_ext: 0,
+      msg: 'calibration_saved_ok',
+    });
+    expect(okCalib.ok).toBe(true);
+    expect(okCalib.online).toBe(true);
+    expect(okCalib.fw).toBe('1.37');
+    expect(okCalib.curZone).toBe(1);
+    expect(okCalib.calibZone).toBe(1);
+    expect(okCalib.residualMm).toBe(4);
+    expect(okCalib.pairErrMm).toBe(6);
+    expect(okCalib.z1).toEqual({ valid: true, xMm: 380, yMm: 2250, headingDdeg: 1800 });
+    expect(okCalib.z2.valid).toBe(false);
+    expect(okCalib.servoExt).toBe(false);
+    expect(okCalib.msg).toBe('calibration_saved_ok');
+
+    // 脏字段降级不抛异常
+    const badCalib = parseLidarCalibData({ ok: 0, online: 0, cur_zone: 9, msg: 'lidar_offline' } as any);
+    expect(badCalib.ok).toBe(false);
+    expect(badCalib.online).toBe(false);
+    expect(badCalib.curZone).toBe(0);
+    expect(badCalib.msg).toBe('lidar_offline');
   });
 });

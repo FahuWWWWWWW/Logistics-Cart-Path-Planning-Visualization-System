@@ -53,6 +53,14 @@ export class MockH7Device {
     this.ramRoute = null;
     this.lidarScanSeq = 0;
     this.mockLidarPresetObs = null;
+    this.lidarState = {
+      online: true,
+      fw: '1.37',
+      curZone: 1,
+      servoExt: false,
+      z1: { valid: 1, x_mm: 380, y_mm: 2250, heading_ddeg: 1800 },
+      z2: { valid: 1, x_mm: 380, y_mm: 150, heading_ddeg: 1800 },
+    };
 
     // 黑匣子最近一圈模拟记录
     this.blackbox = {
@@ -637,6 +645,67 @@ export class MockH7Device {
           ts: Date.now(),
         };
         this.emitAck(seq, true, found ? 'arm_offset applied' : 'arm_offset miss acknowledged', { cmd: 'ARM_OFFSET' });
+        break;
+      }
+
+      case 'LIDAR_CTRL': {
+        const action = String(d.action ?? '').trim().toLowerCase();
+        const emitCalibSnapshot = (ok, calibZone, residualMm, pairErrMm, msg) => {
+          const zPose = calibZone === 2 ? this.lidarState.z2 : this.lidarState.z1;
+          this.emitFrame(
+            'LIDAR_CALIB',
+            {
+              ok: ok ? 1 : 0,
+              online: this.lidarState.online ? 1 : 0,
+              fw: this.lidarState.fw,
+              cur_zone: this.lidarState.curZone,
+              calib_zone: calibZone,
+              x_mm: zPose.x_mm,
+              y_mm: zPose.y_mm,
+              heading_ddeg: zPose.heading_ddeg,
+              residual_mm: residualMm,
+              pair_err_mm: pairErrMm,
+              z1: { ...this.lidarState.z1 },
+              z2: { ...this.lidarState.z2 },
+              servo_ext: this.lidarState.servoExt ? 1 : 0,
+              msg,
+            },
+            seq
+          );
+        };
+
+        if (action === 'extend') {
+          this.lidarState.servoExt = true;
+          this.emitAck(seq, true, 'lidar rack extended', { cmd: 'LIDAR_CTRL', action });
+          emitCalibSnapshot(true, 0, 0, 0, 'rack_extended');
+        } else if (action === 'retract') {
+          this.lidarState.servoExt = false;
+          this.emitAck(seq, true, 'lidar rack retracted', { cmd: 'LIDAR_CTRL', action });
+          emitCalibSnapshot(true, 0, 0, 0, 'rack_retracted');
+        } else if (action === 'status') {
+          this.emitAck(seq, true, 'lidar status ok', { cmd: 'LIDAR_CTRL', action });
+          emitCalibSnapshot(true, 0, 0, 0, 'status_ok');
+        } else if (action === 'calibrate') {
+          const zone = Number(d.zone) === 2 ? 2 : 1;
+          this.lidarState.curZone = zone;
+          this.emitAck(seq, true, `lidar calibrate z${zone} started`, { cmd: 'LIDAR_CTRL', action, zone });
+          this.emitFrame('LIDAR_STATUS', { stage: 'scanning', frame: 7, total: 14, reason: 'calibrating' });
+          this.emitFrame('LIDAR_STATUS', { stage: 'scanning', frame: 14, total: 14, reason: 'calibrating' });
+          if (this.faults.lidarOverflow) {
+            this.lidarState.servoExt = false;
+            emitCalibSnapshot(false, zone, 0, 0, 'calibration_failed_pillars_not_found');
+          } else {
+            const pose = zone === 2
+              ? { valid: 1, x_mm: 380, y_mm: 150, heading_ddeg: 1800 }
+              : { valid: 1, x_mm: 380, y_mm: 2250, heading_ddeg: 1800 };
+            if (zone === 2) this.lidarState.z2 = pose;
+            else this.lidarState.z1 = pose;
+            this.lidarState.servoExt = false;
+            emitCalibSnapshot(true, zone, 4, 6, 'calibration_saved_ok');
+          }
+        } else {
+          this.emitAck(seq, false, 'unknown lidar_ctrl action', { cmd: 'LIDAR_CTRL' });
+        }
         break;
       }
 

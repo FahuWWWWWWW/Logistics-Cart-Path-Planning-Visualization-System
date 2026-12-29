@@ -90,7 +90,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
     );
     const activeGroup = groups[activeIdx] ?? groups[0];
     const missionCfg = sanitizeMissionGlobalConfig(activeGroup.missionConfig ?? DEFAULT_MISSION_GLOBAL_CONFIG);
-    return { activeGroup, activeIdx, missionCfg };
+    return { groups, activeGroup, activeIdx, missionCfg };
   }, []);
 
   const [selectedParking, setSelectedParking] = useState<ParkingId>(initialStore.activeGroup.startParking);
@@ -114,6 +114,24 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
       timeoutTimerRef.current = null;
     }
   }, []);
+
+  /**
+   * 7 寸屏最终兜底 UI 看门狗（防串口彻底断开）：
+   * H7 固件自身已有两段看门狗（单次扫描进度静默 3.5s / 总上限 8s，及上报后等 ROUTE_COMMIT 3.5s）并主动回发 fallback，
+   * 故前端保底阈值放宽至 Math.max(timeoutMs + 6500, 10000)，且每次收到 LIDAR_STATUS 进度帧时自动续命，杜绝 12~14 圈或重扫时误报超时。
+   */
+  const armFallbackWatchdog = useCallback(
+    (timeoutMs: number) => {
+      clearLaunchTimers();
+      const guardMs = Math.max(timeoutMs + 6500, 10000);
+      timeoutTimerRef.current = window.setTimeout(() => {
+        timeoutTimerRef.current = null;
+        setLaunchPhase('fallback_running');
+        pushToast('启停区雷达链路长期无响应 · 已自动兜底改跑默认路线', 'warning');
+      }, guardMs);
+    },
+    [clearLaunchTimers, pushToast]
+  );
 
   useEffect(() => clearLaunchTimers, [clearLaunchTimers]);
 
@@ -194,21 +212,46 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
   }, [initialStore, selectedParking, liveBlockedEdges, liveObstacles]);
 
   const resolveStartRouteIdx = useCallback(() => {
-    let routeIdx = routeSnapshot.activeIdx;
+    let hasAnyFlash = false;
+    let flashGroupId: string | null = null;
     try {
       const raw = localStorage.getItem('gc2027_sync_records_v1');
       if (raw) {
         const recs = JSON.parse(raw);
         if (recs && typeof recs === 'object') {
-          const hasFlash = Object.values(recs).some((r: any) => Boolean(r?.flashFingerprint));
-          if (hasFlash) routeIdx = 0;
+          for (const [gid, r] of Object.entries<any>(recs)) {
+            if (r?.flashFingerprint) {
+              hasAnyFlash = true;
+              flashGroupId = gid;
+              break;
+            }
+          }
         }
       }
     } catch {
       // ignore
     }
-    return routeIdx;
-  }, [routeSnapshot.activeIdx]);
+
+    // 1) 若当前选中的启停区恰好对应已固化到 Flash G0 的路线组，直接走 Flash 槽 0
+    if (hasAnyFlash && flashGroupId) {
+      const flashedGroup = initialStore.groups.find((g) => g.id === flashGroupId);
+      if (flashedGroup && flashedGroup.startParking === selectedParking) {
+        return 0;
+      }
+    }
+
+    // 2) 否则优先匹配所选启停区（如随机切到 P2）对应的路线组索引，防 P2 误跑 P1 组撞墙
+    let matchedIdx = routeSnapshot.activeIdx;
+    if (initialStore.activeGroup.startParking !== selectedParking) {
+      const parkingIdx = initialStore.groups.findIndex((g) => g.startParking === selectedParking);
+      if (parkingIdx >= 0) {
+        matchedIdx = parkingIdx;
+      }
+    }
+
+    // 若 Flash G0 存着另一区路线，固件内置组索引按 +1 顺移（对齐 resolveMcuStartRouteIdx）
+    return hasAnyFlash ? matchedIdx + 1 : matchedIdx;
+  }, [initialStore.groups, initialStore.activeGroup.startParking, routeSnapshot.activeIdx, selectedParking]);
 
   const sendDirectStart = useCallback(
     async (isFallback = false) => {
@@ -296,21 +339,26 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
 
   // 订阅真实串口的 LIDAR_STATUS / LIDAR_SCAN 帧，自动驱动 7 寸屏进度大卡与 RAM 极速下发
   useEffect(() => {
+    const timeoutMs = initialStore.missionCfg.lidarScanTimeoutMs ?? 3500;
     return serial.subscribeLidarEvents({
       onStatus: (st) => {
+        // 赛前校准期间 H7 会推 reason="calibrating"，不干扰 7 寸屏发车相位
+        if (st.reason === 'calibrating') return;
         if (st.stage === 'extending') {
           setLaunchPhase('lidar_extending');
           setLidarFrameCount(st.frame);
+          armFallbackWatchdog(timeoutMs);
         } else if (st.stage === 'scanning') {
           setLaunchPhase('lidar_scanning');
           setLidarFrameCount(st.frame);
+          armFallbackWatchdog(timeoutMs);
         } else if (st.stage === 'locked') {
           setLidarFrameCount(st.total);
         } else if (st.stage === 'fallback') {
           clearLaunchTimers();
           setLaunchPhase('fallback_running');
           pushToast(
-            `H7 雷达上报兜底（${st.reason || '扫描异常'}）· 已改跑 Flash 默认路线`,
+            `H7 雷达上报兜底（${st.reason || '扫描异常'}）· 已改跑默认路线`,
             'warning'
           );
         }
@@ -319,7 +367,14 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
         void handleIncomingPiLidarScan(payload);
       },
     });
-  }, [serial, clearLaunchTimers, pushToast, handleIncomingPiLidarScan]);
+  }, [
+    serial,
+    initialStore.missionCfg.lidarScanTimeoutMs,
+    armFallbackWatchdog,
+    clearLaunchTimers,
+    pushToast,
+    handleIncomingPiLidarScan,
+  ]);
 
   // 挂载到 window 调试钩子，便于现场排查
   useEffect(() => {
@@ -363,12 +418,10 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
         });
     }
 
-    timeoutTimerRef.current = window.setTimeout(() => {
-      setLaunchPhase('fallback_running');
-      pushToast('启停区雷达超时未锁果 · 已自动兜底改跑 Flash 默认路线', 'warning');
-    }, timeoutMs);
+    armFallbackWatchdog(timeoutMs);
   }, [
     clearLaunchTimers,
+    armFallbackWatchdog,
     lidarEnabled,
     selectedParking,
     initialStore.missionCfg.lidarServoExtendMs,

@@ -5,6 +5,8 @@ import {
   BridgeMeta,
   BridgePortInfo,
   isElectronDesktop,
+  LidarCalibData,
+  LidarCtrlAction,
   LidarStatusData,
   LogEntry,
   MockFaultConfig,
@@ -21,6 +23,7 @@ import {
   parseBlackboxData,
   parseFsmStateData,
   parseHardwareDiagData,
+  parseLidarCalibData,
   parseLidarScanData,
   parseLidarStatusData,
   parseScaraStateData,
@@ -144,6 +147,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     Set<{
       onStatus?: (status: LidarStatusData) => void;
       onScan?: (payload: CyqmLidarScanPayload) => void;
+      onCalib?: (calib: LidarCalibData) => void;
     }>
   >(new Set());
 
@@ -151,6 +155,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     (handlers: {
       onStatus?: (status: LidarStatusData) => void;
       onScan?: (payload: CyqmLidarScanPayload) => void;
+      onCalib?: (calib: LidarCalibData) => void;
     }) => {
       lidarListenersRef.current.add(handlers);
       return () => {
@@ -521,6 +526,14 @@ export function useSerialSession(options: UseSerialSessionOptions) {
           const payload = parseLidarScanData(d);
           for (const listener of lidarListenersRef.current) {
             listener.onScan?.(payload);
+          }
+          break;
+        }
+
+        case 'LIDAR_CALIB': {
+          const calib = parseLidarCalibData(d);
+          for (const listener of lidarListenersRef.current) {
+            listener.onCalib?.(calib);
           }
           break;
         }
@@ -1183,6 +1196,30 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     [bridgeUrl, bridgeMeta.remotePort, selectedBridgePort, serialConfig.baudRate, onToast]
   );
 
+  const sendLidarCtrl = useCallback(
+    async (action: LidarCtrlAction, opts?: { zone?: 1 | 2; servoMs?: number }) => {
+      if (!client.isConnected()) {
+        onToast?.('请先连接 STM32H7 串口后再执行雷达维护指令', 'warning');
+        return false;
+      }
+      try {
+        await client.sendLidarCtrl({ action, zone: opts?.zone, servoMs: opts?.servoMs });
+        const labelMap: Record<LidarCtrlAction, string> = {
+          extend: '齿条伸出调平',
+          retract: '齿条收回检录',
+          calibrate: `免拔线两点校准 (P${opts?.zone === 2 ? 2 : 1})`,
+          status: '查询雷达在线与校准状态',
+        };
+        onToast?.(`已下发 LIDAR_CTRL：${labelMap[action]}`, 'info');
+        return true;
+      } catch (err: any) {
+        onToast?.(`下发 LIDAR_CTRL 失败: ${err?.message ?? err}`, 'error');
+        return false;
+      }
+    },
+    [client, onToast]
+  );
+
   const sendArmOffset = useCallback(
     async (dxMm: number, dyMm: number, found = true) => {
       try {
@@ -1244,6 +1281,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     emergencyStop,
     sendTargetPose,
     sendArmOffset,
+    sendLidarCtrl,
     sendRawLine,
     mcuAutoConnectOnBoot,
     setMcuAutoConnectOnBoot,

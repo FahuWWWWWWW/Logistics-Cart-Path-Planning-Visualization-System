@@ -668,6 +668,26 @@ export class H7SerialClient {
     return this.sendFrame('RESET', {});
   }
 
+  /** 发送赛前 CYQM 雷达齿条点动、免拔线两点校准或状态查询 (LIDAR_CTRL) */
+  async sendLidarCtrl(params: {
+    action: 'extend' | 'retract' | 'calibrate' | 'status';
+    zone?: 1 | 2;
+    servoMs?: number;
+  }): Promise<number> {
+    const data: Record<string, string | number> = { action: params.action };
+    if (params.action === 'calibrate') {
+      data.zone = params.zone === 2 ? 2 : 1;
+    }
+    if (
+      params.action !== 'status' &&
+      typeof params.servoMs === 'number' &&
+      Number.isFinite(params.servoMs)
+    ) {
+      data.servo_ms = Math.max(0, Math.round(params.servoMs));
+    }
+    return this.sendFrame('LIDAR_CTRL', data);
+  }
+
   /** 赛场 5 秒免编译换图：3 步原子事务写入 W25Q64 Flash（persist:0 时仅写入 H7 RAM 槽极速下发） */
   async sendRouteBegin(params: {
     name: string;

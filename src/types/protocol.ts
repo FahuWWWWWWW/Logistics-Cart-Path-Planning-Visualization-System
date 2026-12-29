@@ -19,6 +19,8 @@ export type TxFrameType =
   | 'ARM_OFFSET'
   | 'TASK_CODE'
   | 'RESET'
+  // 2027 启停区 CYQM 激光雷达维护与免拔线校准
+  | 'LIDAR_CTRL'
   // Phase 3/4 扩展草案帧（MOCK://STM32H7 已预置支持，待下位机按规范接入）
   | 'SCARA_MOVE'
   | 'SCARA_ACTION'
@@ -38,9 +40,10 @@ export type RxFrameType =
   | 'QR_RESULT'
   | 'TASK_CODE'
   | 'FIND_BLOCK'
-  // 2027 启停区 CYQM 激光雷达扫障协议帧
+  // 2027 启停区 CYQM 激光雷达扫障与维护校准协议帧
   | 'LIDAR_STATUS'
   | 'LIDAR_SCAN'
+  | 'LIDAR_CALIB'
   // Phase 3/4 扩展草案帧
   | 'SCARA_STATE'
   | 'FSM_STATE'
@@ -59,6 +62,36 @@ export interface StartLidarOptions {
   lidar?: 0 | 1;
   servoMs?: number;
   timeoutMs?: number;
+}
+
+/** 赛前维护指令 LIDAR_CTRL 动作枚举 */
+export type LidarCtrlAction = 'extend' | 'retract' | 'calibrate' | 'status';
+
+/** 雷达单区持久化校准位姿快照 */
+export interface LidarCalibZonePose {
+  valid: boolean;
+  xMm: number;
+  yMm: number;
+  headingDdeg: number;
+}
+
+/** H7 回报的雷达状态与两点校准结果帧 LIDAR_CALIB */
+export interface LidarCalibData {
+  ok: boolean;
+  online: boolean;
+  fw: string;
+  curZone: 0 | 1 | 2;
+  calibZone: 0 | 1 | 2;
+  xMm: number;
+  yMm: number;
+  headingDdeg: number;
+  residualMm: number;
+  pairErrMm: number;
+  z1: LidarCalibZonePose;
+  z2: LidarCalibZonePose;
+  servoExt: boolean;
+  msg: string;
+  receivedAtMs: number;
 }
 
 /** 工作台运行形态：PC 调试端（全功能编辑/无线串口固化/黑匣子复盘） vs Raspberry Pi 端侧（精简竞赛 HUD） */

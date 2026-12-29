@@ -4,6 +4,8 @@ import {
   BlackboxSegEntry,
   FsmState,
   HardwareDiagState,
+  LidarCalibData,
+  LidarCalibZonePose,
   LidarStatusData,
   PROTOCOL_VERSION,
   ProtocolFrame,
@@ -325,6 +327,46 @@ export function parseLidarScanData(
     ok,
     grids,
     obs,
+  };
+}
+
+function parseLidarCalibZonePose(raw: unknown): LidarCalibZonePose {
+  const z = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    valid: safeBool(z.valid, false),
+    xMm: Math.trunc(finiteNumber(z.x_mm, 0)),
+    yMm: Math.trunc(finiteNumber(z.y_mm, 0)),
+    headingDdeg: Math.trunc(finiteNumber(z.heading_ddeg, 0)),
+  };
+}
+
+/** 安全提取 H7 雷达维护与免拔线两点校准结果帧 LIDAR_CALIB */
+export function parseLidarCalibData(
+  data: Record<string, unknown> | null | undefined,
+  nowMs = Date.now()
+): LidarCalibData {
+  const d = data && typeof data === 'object' ? data : {};
+  const rawCur = Math.trunc(finiteNumber(d.cur_zone, 0));
+  const rawCalib = Math.trunc(finiteNumber(d.calib_zone, 0));
+  const curZone: 0 | 1 | 2 = rawCur === 1 ? 1 : rawCur === 2 ? 2 : 0;
+  const calibZone: 0 | 1 | 2 = rawCalib === 1 ? 1 : rawCalib === 2 ? 2 : 0;
+
+  return {
+    ok: safeBool(d.ok, false),
+    online: safeBool(d.online, false),
+    fw: safeString(d.fw, '').trim(),
+    curZone,
+    calibZone,
+    xMm: Math.trunc(finiteNumber(d.x_mm, 0)),
+    yMm: Math.trunc(finiteNumber(d.y_mm, 0)),
+    headingDdeg: Math.trunc(finiteNumber(d.heading_ddeg, 0)),
+    residualMm: Math.max(0, Math.trunc(finiteNumber(d.residual_mm, 0))),
+    pairErrMm: Math.max(0, Math.trunc(finiteNumber(d.pair_err_mm, 0))),
+    z1: parseLidarCalibZonePose(d.z1),
+    z2: parseLidarCalibZonePose(d.z2),
+    servoExt: safeBool(d.servo_ext, false),
+    msg: safeString(d.msg, '').trim(),
+    receivedAtMs: nowMs,
   };
 }
 

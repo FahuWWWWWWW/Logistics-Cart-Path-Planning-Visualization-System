@@ -3,12 +3,16 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Crosshair,
   Grid,
   Radar,
+  RefreshCw,
   Send,
   Trash2,
 } from 'lucide-react';
 import { LidarScanUiController, LidarUiStage } from '../../../hooks/useLidarScanUi';
+import { useComm } from '../../../contexts/CommContext';
+import { usePlannerContext } from '../../../contexts/PlannerContext';
 
 interface LidarScanCardProps {
   lidar: LidarScanUiController;
@@ -53,6 +57,12 @@ function getStageBadge(stage: LidarUiStage, frameCount: number): {
         bg: 'var(--color-poster-red)',
         fg: 'var(--color-aged-paper)',
       };
+    case 'calibrating':
+      return {
+        text: `校准 ${String(frameCount).padStart(2, '0')}/14`,
+        bg: 'var(--color-gold)',
+        fg: 'var(--color-ink)',
+      };
     case 'wait_confirm':
       return { text: '待确认放行', bg: 'var(--color-gold)', fg: 'var(--color-ink)' };
     case 'auto_sent':
@@ -71,11 +81,16 @@ function getStageBadge(stage: LidarUiStage, frameCount: number): {
  */
 export const LidarScanCard: React.FC<LidarScanCardProps> = ({ lidar }) => {
   const [collapsed, setCollapsed] = useState(false);
+  const { serial } = useComm();
+  const { planner } = usePlannerContext();
 
   const badge = getStageBadge(lidar.stage, lidar.frameCount);
   const activeIdx = getActiveMicroStep(lidar.stage);
-  const isBusy = lidar.stage === 'extending' || lidar.stage === 'scanning';
+  const isBusy =
+    lidar.stage === 'extending' || lidar.stage === 'scanning' || lidar.stage === 'calibrating';
   const scan = lidar.lastScan;
+  const calib = lidar.calibInfo;
+  const servoMs = planner.missionConfig.lidarServoExtendMs ?? 300;
 
   return (
     <div
@@ -315,9 +330,88 @@ export const LidarScanCard: React.FC<LidarScanCardProps> = ({ lidar }) => {
               }}
             >
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">8 段避障路径已重算就绪（待新对话接真实 RAM 下发）</span>
+              <span className="truncate">8 段避障路径已完成 0 碰撞校验并 RAM 放行</span>
             </div>
           )}
+
+          {/* 赛前维护：齿条伸收点动 + 免拔线双区两点校准 + 雷达状态查询 (LIDAR_CTRL / LIDAR_CALIB) */}
+          <div
+            className="p-1.5 border-2 space-y-1.5"
+            style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-elevated)' }}
+          >
+            <div className="flex items-center justify-between gap-1 text-[9.5px] font-bold">
+              <span className="flex items-center gap-1" style={{ color: 'var(--text-secondary)' }}>
+                <Crosshair className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+                <span>赛前维护 · 免拔线校准</span>
+              </span>
+              {calib && (
+                <span
+                  className="px-1.5 py-px font-mono-num text-[9px] font-black truncate max-w-[185px]"
+                  style={{
+                    backgroundColor: calib.ok && calib.online ? 'var(--color-ink)' : 'var(--color-poster-red)',
+                    color: calib.ok && calib.online ? 'var(--color-gold)' : 'var(--color-aged-paper)',
+                  }}
+                  title={
+                    `FW ${calib.fw || '--'} · Z1:${calib.z1.valid ? `(${calib.z1.xMm},${calib.z1.yMm})` : '未校'} ` +
+                    `Z2:${calib.z2.valid ? `(${calib.z2.xMm},${calib.z2.yMm})` : '未校'} · 残差${calib.residualMm}mm · ${calib.msg}`
+                  }
+                >
+                  {calib.ok && calib.online
+                    ? `FW v${calib.fw || '--'} · P1${calib.z1.valid ? '✓' : '✗'}/P2${calib.z2.valid ? '✓' : '✗'}${calib.residualMm > 0 || calib.calibZone > 0 ? ` · 残差${calib.residualMm}mm` : ''}`
+                    : `${calib.online ? '' : '离线 · '}${calib.msg || '校准异常'}`}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-5 gap-1">
+              <button
+                type="button"
+                disabled={!serial.isConnected || lidar.stage === 'calibrating'}
+                onClick={() => void serial.sendLidarCtrl('extend', { servoMs })}
+                className="wb-btn !py-1 !px-1 justify-center text-[9.5px] whitespace-nowrap"
+                title="齿条伸出至比赛位并锁止，检查雷达顶部气泡水平仪 <1° 居中"
+              >
+                伸出调平
+              </button>
+              <button
+                type="button"
+                disabled={!serial.isConnected || lidar.stage === 'calibrating'}
+                onClick={() => void serial.sendLidarCtrl('retract', { servoMs })}
+                className="wb-btn !py-1 !px-1 justify-center text-[9.5px] whitespace-nowrap"
+                title="齿条缩回 300×300mm 检具框并微退 1° 卸力"
+              >
+                收回检录
+              </button>
+              <button
+                type="button"
+                disabled={!serial.isConnected || lidar.stage === 'calibrating'}
+                onClick={() => void serial.sendLidarCtrl('calibrate', { zone: 1, servoMs })}
+                className="wb-btn wb-btn-cyan !py-1 !px-1 justify-center text-[9.5px] whitespace-nowrap"
+                title="免拔杜邦线一键两点校准启停区 P1（自动切区→伸齿条→14圈校准→保存→收回）"
+              >
+                校准 P1
+              </button>
+              <button
+                type="button"
+                disabled={!serial.isConnected || lidar.stage === 'calibrating'}
+                onClick={() => void serial.sendLidarCtrl('calibrate', { zone: 2, servoMs })}
+                className="wb-btn wb-btn-cyan !py-1 !px-1 justify-center text-[9.5px] whitespace-nowrap"
+                title="免拔杜邦线一键两点校准启停区 P2（自动切区→伸齿条→14圈校准→保存→收回）"
+              >
+                校准 P2
+              </button>
+              <button
+                type="button"
+                disabled={!serial.isConnected}
+                onClick={() => void serial.sendLidarCtrl('status')}
+                className="wb-btn !py-1 !px-1 justify-center text-[9.5px] whitespace-nowrap"
+                title="查询 CYQM 雷达在线状态、固件版本与 P1/P2 已存校准位姿"
+              >
+                <RefreshCw className="w-2.5 h-2.5 shrink-0" />
+                <span>查状态</span>
+              </button>
+            </div>
+          </div>
 
           {/* 底部操作条：5×5真实格图层开关 + 清空障碍 */}
           <div className="flex items-center gap-1.5">
