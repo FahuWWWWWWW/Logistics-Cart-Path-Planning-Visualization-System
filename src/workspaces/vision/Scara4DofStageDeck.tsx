@@ -15,13 +15,23 @@ import {
   normalizeDeg360,
   sampleScara4DofTransition,
   Scara4DofPose,
+  ScaraBlockColor,
   ScaraMotionPhase,
+  ScaraWorldBlocksState,
 } from '../../core/scaraMotion';
 import { usePlannerContext } from '../../contexts/PlannerContext';
+
+export const BLOCK_COLOR_STYLE: Record<ScaraBlockColor, { fill: string; stroke: string; tag: string }> = {
+  red: { fill: '#e02424', stroke: '#ffd1d1', tag: '红' },
+  green: { fill: '#22a06b', stroke: '#d3f9e6', tag: '绿' },
+  blue: { fill: '#2563eb', stroke: '#dbeafe', tag: '蓝' },
+};
 
 export interface ScaraExternalTarget {
   pose: Scara4DofPose;
   label: string;
+  sceneKind: 'turntable' | 'rings';
+  blocks: ScaraWorldBlocksState;
   nonce: number;
 }
 
@@ -30,8 +40,10 @@ export interface ScaraLiveFrame {
   phase: ScaraMotionPhase;
   branch: 0 | 1 | 2 | 3;
   source: 'deck' | 'acceptance';
+  sceneKind: 'turntable' | 'rings';
   label: string;
-  trail: Array<{ x: number; y: number; z: number }>;
+  blocks: ScaraWorldBlocksState;
+  trail: Array<{ x: number; y: number; liftServoDeg: number }>;
 }
 
 interface Scara4DofStageDeckProps {
@@ -75,17 +87,20 @@ interface DemoAction {
   id: string;
   name: string;
   source: 'manifest' | 'builtin';
+  scene: 'turntable' | 'rings';
+  initialRingL1?: boolean;
   branch: 0 | 1 | 2 | 3;
   estDurationMs: number;
   steps: DemoStep[];
 }
 
-/** 内置 2 套严格对齐《物流车2.1.STEP》0°避让 + 90°/180°/270°三槽规范的参考动作组（未导入 manifest 时立即可演示） */
+/** 内置 3 套严格对齐《物流车2.1.STEP》0°避让 + 90°/180°/270°三槽规范的参考动作组（转盘抓取 / 地面放三环 / 二层码垛） */
 const BUILTIN_STEP_ACTIONS: DemoAction[] = [
   {
     id: '__builtin_pick_turntable',
     name: 'pick_turntable_step (内置参考)',
     source: 'builtin',
+    scene: 'turntable',
     branch: 0,
     estDurationMs: 4650,
     steps: [
@@ -106,6 +121,7 @@ const BUILTIN_STEP_ACTIONS: DemoAction[] = [
     id: '__builtin_place_rings',
     name: 'place_rings_step (内置参考)',
     source: 'builtin',
+    scene: 'rings',
     branch: 0,
     estDurationMs: 3650,
     steps: [
@@ -118,10 +134,108 @@ const BUILTIN_STEP_ACTIONS: DemoAction[] = [
       { step: 7, x_mm: 0, y_mm: 145, z_mm: 90, dwell_s: 0.12, gripper: 'NONE', traySlot: 0, trayServoDeg: 0, liftServoDeg: 15, label: '回载台0°避让' },
     ],
   },
+  {
+    id: '__builtin_stack_l2',
+    name: 'stack_l2_step (内置二层码垛)',
+    source: 'builtin',
+    scene: 'rings',
+    initialRingL1: true,
+    branch: 0,
+    estDurationMs: 3850,
+    steps: [
+      { step: 1, x_mm: 0, y_mm: 145, z_mm: 40, dwell_s: 0.15, gripper: 'GRAB', traySlot: 1, trayServoDeg: 90, liftServoDeg: 55, label: '取槽S1(90°)' },
+      { step: 2, x_mm: -150, y_mm: 245, z_mm: 70, dwell_s: 0.22, gripper: 'RELEASE', traySlot: 1, trayServoDeg: 90, liftServoDeg: 85, label: '码垛左环L2' },
+      { step: 3, x_mm: 0, y_mm: 145, z_mm: 40, dwell_s: 0.15, gripper: 'GRAB', traySlot: 2, trayServoDeg: 180, liftServoDeg: 55, label: '取槽S2(180°)' },
+      { step: 4, x_mm: 0, y_mm: 245, z_mm: 70, dwell_s: 0.22, gripper: 'RELEASE', traySlot: 2, trayServoDeg: 180, liftServoDeg: 85, label: '码垛中环L2' },
+      { step: 5, x_mm: 0, y_mm: 145, z_mm: 40, dwell_s: 0.15, gripper: 'GRAB', traySlot: 3, trayServoDeg: 270, liftServoDeg: 55, label: '取槽S3(270°)' },
+      { step: 6, x_mm: 150, y_mm: 245, z_mm: 70, dwell_s: 0.22, gripper: 'RELEASE', traySlot: 3, trayServoDeg: 270, liftServoDeg: 85, label: '码垛右环L2' },
+      { step: 7, x_mm: 0, y_mm: 145, z_mm: 90, dwell_s: 0.12, gripper: 'NONE', traySlot: 0, trayServoDeg: 0, liftServoDeg: 15, label: '回载台0°避让' },
+    ],
+  },
 ];
 
+function computeWorldBlocksForStep(
+  action: DemoAction | undefined,
+  stepIdx: number,
+  includeCurrentAction: boolean
+): ScaraWorldBlocksState {
+  const state: ScaraWorldBlocksState = {
+    carried: null,
+    tray: { 1: null, 2: null, 3: null },
+    ringL1: { 1: null, 2: null, 3: null },
+    ringL2: { 1: null, 2: null, 3: null },
+    turntable: [],
+  };
+  if (!action) return state;
+
+  if (action.scene === 'turntable') {
+    state.turntable = [
+      { x: 0, y: 178, color: 'red' },
+      { x: 86.6, y: 328, color: 'green' },
+      { x: -86.6, y: 328, color: 'blue' },
+    ];
+  } else {
+    state.tray = { 1: 'red', 2: 'green', 3: 'blue' };
+    if (action.initialRingL1) {
+      state.ringL1 = { 1: 'red', 2: 'green', 3: 'blue' };
+    }
+  }
+
+  const endIdx = includeCurrentAction ? stepIdx : stepIdx - 1;
+  const fallbackOrder: ScaraBlockColor[] = ['red', 'green', 'blue'];
+  let grabCursor = 0;
+
+  for (let i = 0; i <= Math.min(endIdx, action.steps.length - 1); i++) {
+    const st = action.steps[i];
+    const atTray = Math.hypot(st.x_mm, st.y_mm - 145) < 28;
+    const nearestRing = SCARA_21_CFG.rings.find((r) => Math.hypot(st.x_mm - r.x, st.y_mm - r.y) < 42);
+
+    if (st.gripper === 'GRAB') {
+      if (atTray && st.traySlot >= 1 && st.traySlot <= 3) {
+        const slot = st.traySlot as 1 | 2 | 3;
+        state.carried = state.tray[slot] ?? fallbackOrder[(slot - 1) % 3];
+        state.tray[slot] = null;
+      } else if (action.scene === 'turntable') {
+        const idx = state.turntable.findIndex((b) => Math.hypot(b.x - st.x_mm, b.y - st.y_mm) < 45);
+        if (idx >= 0) {
+          state.carried = state.turntable[idx].color;
+          state.turntable.splice(idx, 1);
+        } else {
+          state.carried = fallbackOrder[grabCursor % 3];
+        }
+        grabCursor += 1;
+      } else if (nearestRing) {
+        const rid = nearestRing.id as 1 | 2 | 3;
+        if (state.ringL2[rid]) {
+          state.carried = state.ringL2[rid];
+          state.ringL2[rid] = null;
+        } else {
+          state.carried = state.ringL1[rid] ?? fallbackOrder[(rid - 1) % 3];
+          state.ringL1[rid] = null;
+        }
+      }
+    } else if (st.gripper === 'RELEASE') {
+      const col = state.carried ?? fallbackOrder[grabCursor % 3];
+      state.carried = null;
+      if (atTray && st.traySlot >= 1 && st.traySlot <= 3) {
+        state.tray[st.traySlot as 1 | 2 | 3] = col;
+      } else if (nearestRing) {
+        const rid = nearestRing.id as 1 | 2 | 3;
+        if (st.liftServoDeg <= 95 || state.ringL1[rid]) {
+          state.ringL2[rid] = col;
+        } else {
+          state.ringL1[rid] = col;
+        }
+      }
+    }
+  }
+
+  return state;
+}
+
 function inferLiftDegFromZ(zMm: number): number {
-  if (zMm >= 75) return 15;
+  if (zMm >= 80) return 15;
+  if (zMm >= 60) return 85;
   if (zMm >= 36) return 55;
   if (zMm >= 25) return 65;
   if (zMm >= 12) return 85;
@@ -136,10 +250,14 @@ function mapManifestActionToDemo(a: ScaraManifestAction): DemoAction {
     SCARA_BRANCH_II: 3,
   };
   let curSlot: 0 | 1 | 2 | 3 = 0;
+  const isTurntable = /turntable|grab|pick/i.test(a.name) || /GRAB/.test(a.presetAction);
+  const isStack = /stack|l2|batch2/i.test(a.name) || a.presetAction === 'PRESET_ACT_PLACE_TEMP_BATCH2';
   return {
     id: `mf-${a.index}-${a.name}`,
     name: a.name,
     source: 'manifest',
+    scene: isTurntable ? 'turntable' : 'rings',
+    initialRingL1: isStack,
     branch: branchMap[a.branch] ?? 0,
     estDurationMs: a.estDurationMs,
     steps: a.waypoints.map((w: ScaraManifestWaypoint, idx: number) => {
@@ -216,7 +334,10 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
 
   const [animPose, setAnimPose] = useState<Scara4DofPose>(() => stepToPose(curStep));
   const [motionPhase, setMotionPhase] = useState<ScaraMotionPhase>('idle');
-  const [trail, setTrail] = useState<Array<{ x: number; y: number; z: number }>>([]);
+  const [trail, setTrail] = useState<Array<{ x: number; y: number; liftServoDeg: number }>>([]);
+  const [liveBlocks, setLiveBlocks] = useState<ScaraWorldBlocksState>(() =>
+    computeWorldBlocksForStep(activeAction, safeStepIdx, true)
+  );
 
   const poseRef = useRef<Scara4DofPose>(animPose);
   poseRef.current = animPose;
@@ -242,6 +363,9 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
   );
   const activeGoalLabel = overrideTarget ? overrideTarget.label : curStep.label;
   const activeGoalSource: 'deck' | 'acceptance' = overrideTarget ? 'acceptance' : 'deck';
+  const activeSceneKind: 'turntable' | 'rings' = overrideTarget
+    ? overrideTarget.sceneKind
+    : (activeAction?.scene ?? 'turntable');
   const activeBranch: 0 | 1 | 2 | 3 = overrideTarget ? 0 : (activeAction?.branch ?? 0);
 
   useEffect(() => {
@@ -264,17 +388,27 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
 
   // 60fps requestAnimationFrame 真实 4DOF 门型运动插值 + 演练自动衔接 + 同步推送给右侧 YZ 侧视剖面
   useEffect(() => {
+    const blocksMoving = overrideTarget
+      ? overrideTarget.blocks
+      : computeWorldBlocksForStep(activeAction, safeStepIdx, false);
+    const blocksArrived = overrideTarget
+      ? overrideTarget.blocks
+      : computeWorldBlocksForStep(activeAction, safeStepIdx, true);
+
     const emitLive = (
       pose: Scara4DofPose,
       phase: ScaraMotionPhase,
-      tr: Array<{ x: number; y: number; z: number }>
+      tr: Array<{ x: number; y: number; liftServoDeg: number }>,
+      blocks: ScaraWorldBlocksState
     ) => {
       onLiveFrameRef.current?.({
         pose,
         phase,
         branch: activeBranch,
         source: activeGoalSource,
+        sceneKind: activeSceneKind,
         label: activeGoalLabel,
+        blocks,
         trail: tr,
       });
     };
@@ -283,8 +417,9 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
       isFirstMountRef.current = false;
       poseRef.current = targetPoseGoal;
       setAnimPose(targetPoseGoal);
+      setLiveBlocks(blocksArrived);
       setMotionPhase('idle');
-      emitLive(targetPoseGoal, 'idle', []);
+      emitLive(targetPoseGoal, 'idle', [], blocksArrived);
       return;
     }
 
@@ -296,9 +431,10 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
     let rafId = 0;
     let dwellTimer: number | null = null;
     let cancelled = false;
-    const trailBuf: Array<{ x: number; y: number; z: number }> = [
-      { x: fromPose.x_mm, y: fromPose.y_mm, z: fromPose.z_mm },
+    const trailBuf: Array<{ x: number; y: number; liftServoDeg: number }> = [
+      { x: fromPose.x_mm, y: fromPose.y_mm, liftServoDeg: fromPose.liftServoDeg },
     ];
+    setLiveBlocks(blocksMoving);
 
     const tick = (now: number) => {
       if (cancelled) return;
@@ -308,17 +444,28 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
       setAnimPose(sample.pose);
       setMotionPhase(sample.phase);
 
+      const frameBlocks = u >= 0.9 ? blocksArrived : blocksMoving;
+      if (u >= 0.9) setLiveBlocks(blocksArrived);
+
       const lastPt = trailBuf[trailBuf.length - 1];
       if (
         !lastPt ||
-        Math.hypot(sample.pose.x_mm - lastPt.x, sample.pose.y_mm - lastPt.y, sample.pose.z_mm - lastPt.z) >= 3.5
+        Math.hypot(
+          sample.pose.x_mm - lastPt.x,
+          sample.pose.y_mm - lastPt.y,
+          (sample.pose.liftServoDeg - lastPt.liftServoDeg) * 1.5
+        ) >= 3.5
       ) {
-        trailBuf.push({ x: sample.pose.x_mm, y: sample.pose.y_mm, z: sample.pose.z_mm });
-        if (trailBuf.length > 32) trailBuf.shift();
+        trailBuf.push({
+          x: sample.pose.x_mm,
+          y: sample.pose.y_mm,
+          liftServoDeg: sample.pose.liftServoDeg,
+        });
+        if (trailBuf.length > 36) trailBuf.shift();
         setTrail([...trailBuf]);
       }
 
-      emitLive(sample.pose, sample.phase, trailBuf);
+      emitLive(sample.pose, sample.phase, trailBuf, frameBlocks);
 
       if (u < 1) {
         rafId = window.requestAnimationFrame(tick);
@@ -329,11 +476,12 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
         };
         poseRef.current = finalPose;
         setAnimPose(finalPose);
+        setLiveBlocks(blocksArrived);
 
         const isWorkingGrip = !overrideTarget && (curStep.gripper === 'GRAB' || curStep.gripper === 'RELEASE');
         if (!overrideTarget && playingRef.current && activeAction && activeAction.steps.length > 1) {
           setMotionPhase('dwell');
-          emitLive(finalPose, 'dwell', trailBuf);
+          emitLive(finalPose, 'dwell', trailBuf, blocksArrived);
           dwellTimer = window.setTimeout(() => {
             if (cancelled) return;
             if (playingRef.current) {
@@ -341,22 +489,22 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
             } else {
               setMotionPhase('idle');
               setTrail([]);
-              emitLive(finalPose, 'idle', []);
+              emitLive(finalPose, 'idle', [], blocksArrived);
             }
           }, dwellMs);
         } else if (isWorkingGrip) {
           setMotionPhase('dwell');
-          emitLive(finalPose, 'dwell', trailBuf);
+          emitLive(finalPose, 'dwell', trailBuf, blocksArrived);
           dwellTimer = window.setTimeout(() => {
             if (cancelled) return;
             setMotionPhase('idle');
             setTrail([]);
-            emitLive(finalPose, 'idle', []);
+            emitLive(finalPose, 'idle', [], blocksArrived);
           }, 260);
         } else {
           setMotionPhase('idle');
           setTrail([]);
-          emitLive(finalPose, 'idle', []);
+          emitLive(finalPose, 'idle', [], blocksArrived);
         }
       }
     };
@@ -368,7 +516,18 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
       if (rafId) window.cancelAnimationFrame(rafId);
       if (dwellTimer !== null) window.clearTimeout(dwellTimer);
     };
-  }, [targetPoseGoal, overrideTarget, curStep, activeAction, speedScale, activeBranch, activeGoalLabel, activeGoalSource]);
+  }, [
+    targetPoseGoal,
+    overrideTarget,
+    curStep,
+    safeStepIdx,
+    activeAction,
+    speedScale,
+    activeBranch,
+    activeSceneKind,
+    activeGoalLabel,
+    activeGoalSource,
+  ]);
 
   // 点击「演练」从静止态立即启动流转到下一步
   useEffect(() => {
@@ -568,17 +727,54 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
               strokeWidth={1.2}
             />
 
-            {/* 三环参考位 (1 / 2 / 3) */}
-            {SCARA_21_CFG.rings.map((ring) => (
-              <g key={ring.id}>
-                <circle cx={sx(ring.x)} cy={sy(ring.y)} r={11} fill="none" stroke="#d4a843" strokeWidth={1.5} />
-                <text x={sx(ring.x)} y={sy(ring.y) + 3.5} textAnchor="middle" fill="#d4a843" fontSize={9} fontWeight={900} fontFamily="monospace">
-                  {ring.id}
-                </text>
-              </g>
+            {/* 三环参考位 (1 / 2 / 3) + 已放置的一层/二层动态物块 */}
+            {SCARA_21_CFG.rings.map((ring) => {
+              const rid = ring.id as 1 | 2 | 3;
+              const l1Col = liveBlocks.ringL1[rid];
+              const l2Col = liveBlocks.ringL2[rid];
+              const topCol = l2Col ?? l1Col;
+              return (
+                <g key={ring.id}>
+                  <circle cx={sx(ring.x)} cy={sy(ring.y)} r={11} fill="none" stroke="#d4a843" strokeWidth={1.5} />
+                  {topCol ? (
+                    <>
+                      <circle
+                        cx={sx(ring.x)}
+                        cy={sy(ring.y)}
+                        r={7.5}
+                        fill={BLOCK_COLOR_STYLE[topCol].fill}
+                        stroke={l2Col ? '#ffd166' : BLOCK_COLOR_STYLE[topCol].stroke}
+                        strokeWidth={l2Col ? 2 : 1.2}
+                      />
+                      {l2Col && (
+                        <text x={sx(ring.x)} y={sy(ring.y) + 2.8} textAnchor="middle" fill="#fff" fontSize={6.5} fontWeight={900} fontFamily="monospace">
+                          L2
+                        </text>
+                      )}
+                    </>
+                  ) : (
+                    <text x={sx(ring.x)} y={sy(ring.y) + 3.5} textAnchor="middle" fill="#d4a843" fontSize={9} fontWeight={900} fontFamily="monospace">
+                      {ring.id}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+
+            {/* 转盘上待抓取动态物块 */}
+            {liveBlocks.turntable.map((blk, i) => (
+              <circle
+                key={`tt-blk-${i}`}
+                cx={sx(blk.x)}
+                cy={sy(blk.y)}
+                r={7}
+                fill={BLOCK_COLOR_STYLE[blk.color].fill}
+                stroke={BLOCK_COLOR_STYLE[blk.color].stroke}
+                strokeWidth={1.3}
+              />
             ))}
 
-            {/* 真实 0°避让 / 90°/180°/270° 三托杯旋转储物盘 */}
+            {/* 真实 0°避让 / 90°/180°/270° 三托杯旋转储物盘（含杯内随盘旋转的物块） */}
             <g>
               <circle
                 cx={sx(trayCx)}
@@ -596,51 +792,54 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
                 width={10}
                 height={10}
                 fill="none"
-                stroke={curStep.traySlot === 0 ? '#f2e8d5' : '#cc0000'}
+                stroke={frontDock.dockedSlot === 0 ? '#f2e8d5' : '#cc0000'}
                 strokeWidth={1.4}
               />
-              {trayCups.map((cup) => (
-                <g key={cup.slot}>
-                  <line
-                    x1={sx(trayCx)}
-                    y1={sy(trayCy)}
-                    x2={sx(cup.x)}
-                    y2={sy(cup.y)}
-                    stroke={cup.isDocked ? '#cc0000' : 'rgba(212,168,67,0.45)'}
-                    strokeWidth={cup.isDocked ? 2 : 1.2}
-                  />
-                  {cup.isDocked && (
+              {trayCups.map((cup) => {
+                const cupBlk = liveBlocks.tray[cup.slot as 1 | 2 | 3];
+                return (
+                  <g key={cup.slot}>
+                    <line
+                      x1={sx(trayCx)}
+                      y1={sy(trayCy)}
+                      x2={sx(cup.x)}
+                      y2={sy(cup.y)}
+                      stroke={cup.isDocked ? '#cc0000' : 'rgba(212,168,67,0.45)'}
+                      strokeWidth={cup.isDocked ? 2 : 1.2}
+                    />
+                    {cup.isDocked && (
+                      <circle
+                        cx={sx(cup.x)}
+                        cy={sy(cup.y)}
+                        r={13}
+                        fill="none"
+                        stroke="#cc0000"
+                        strokeWidth={1.8}
+                        strokeDasharray="3 2"
+                      />
+                    )}
                     <circle
                       cx={sx(cup.x)}
                       cy={sy(cup.y)}
-                      r={13}
-                      fill="none"
-                      stroke="#cc0000"
-                      strokeWidth={1.8}
-                      strokeDasharray="3 2"
+                      r={9}
+                      fill={cupBlk ? BLOCK_COLOR_STYLE[cupBlk].fill : cup.isDocked ? '#cc0000' : '#242424'}
+                      stroke={cup.isDocked ? '#f2e8d5' : '#d4a843'}
+                      strokeWidth={1.6}
                     />
-                  )}
-                  <circle
-                    cx={sx(cup.x)}
-                    cy={sy(cup.y)}
-                    r={9}
-                    fill={cup.isDocked ? '#cc0000' : '#242424'}
-                    stroke={cup.isDocked ? '#f2e8d5' : '#d4a843'}
-                    strokeWidth={1.6}
-                  />
-                  <text
-                    x={sx(cup.x)}
-                    y={sy(cup.y) + 3}
-                    textAnchor="middle"
-                    fill="#f2e8d5"
-                    fontSize={7.5}
-                    fontWeight={900}
-                    fontFamily="monospace"
-                  >
-                    S{cup.slot}
-                  </text>
-                </g>
-              ))}
+                    <text
+                      x={sx(cup.x)}
+                      y={sy(cup.y) + 3}
+                      textAnchor="middle"
+                      fill="#f2e8d5"
+                      fontSize={7.5}
+                      fontWeight={900}
+                      fontFamily="monospace"
+                    >
+                      S{cup.slot}
+                    </text>
+                  </g>
+                );
+              })}
             </g>
 
             {/* 动作组航点折线预演 */}
@@ -718,16 +917,26 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
                       strokeDasharray="3 2"
                     />
                   )}
+                  {liveBlocks.carried && (
+                    <circle
+                      cx={ex}
+                      cy={ey}
+                      r={7.5}
+                      fill={BLOCK_COLOR_STYLE[liveBlocks.carried].fill}
+                      stroke={BLOCK_COLOR_STYLE[liveBlocks.carried].stroke}
+                      strokeWidth={1.5}
+                    />
+                  )}
                   <rect x={ex - jawOffset - 2.2} y={ey - 4} width={2.4} height={8} fill="#ffd166" />
                   <rect x={ex + jawOffset - 0.2} y={ey - 4} width={2.4} height={8} fill="#ffd166" />
                   <rect
-                    x={ex - 5}
-                    y={ey - 5}
-                    width={10}
-                    height={10}
-                    fill={eeFill}
-                    stroke="#1a1a1a"
-                    strokeWidth={1.8}
+                    x={ex - 4.5}
+                    y={ey - 4.5}
+                    width={9}
+                    height={9}
+                    fill={liveBlocks.carried ? 'none' : eeFill}
+                    stroke={liveBlocks.carried ? '#ffd166' : '#1a1a1a'}
+                    strokeWidth={1.6}
                   />
                 </g>
               );

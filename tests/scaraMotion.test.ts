@@ -3,9 +3,12 @@ import {
   computeFrontTrayDocking,
   computeTransitionDurationMs,
   cubicEaseInOut,
+  evaluateSideProfileClearance,
+  liftServoDegToWorldBottomZ,
   SAFE_CRUISE_LIFT_DEG,
   SAFE_CRUISE_Z_MM,
   sampleScara4DofTransition,
+  SCARA_STEP_Z,
   Scara4DofPose,
   shortestAngleDeltaDeg,
   shouldUseGateTrajectory,
@@ -124,5 +127,64 @@ describe('scaraMotion: 2.1 并联 SCARA 4DOF 连续插值与门型安全轨迹',
     expect(mid.dockedSlot).toBe(0);
     expect(mid.frontPresence).toBeGreaterThan(0);
     expect(mid.frontPresence).toBeLessThan(1);
+  });
+
+  it('STEP 2.1 真实离地标高映射与物块底面净空评估（60/70/80mm 物块、转盘 90mm、托杯 115~154.5mm）', () => {
+    // 5 个物理锚点精确对齐 STEP 与 2027 赛题
+    expect(liftServoDegToWorldBottomZ(120, 70)).toBe(SCARA_STEP_Z.GROUND);
+    expect(liftServoDegToWorldBottomZ(85, 70)).toBe(70);
+    expect(liftServoDegToWorldBottomZ(85, 80)).toBe(80);
+    expect(liftServoDegToWorldBottomZ(65, 70)).toBe(SCARA_STEP_Z.TURNTABLE_TOP);
+    expect(liftServoDegToWorldBottomZ(55, 70)).toBe(SCARA_STEP_Z.DECK_HIGH_TOP);
+    expect(liftServoDegToWorldBottomZ(15, 80)).toBe(SCARA_STEP_Z.CRUISE_BOTTOM);
+
+    // 高空巡航 (15°) 叼着 80mm 物块飞越满杯托杯 (115+80=195mm)：应有 +20mm 正净空、无干涉
+    const cruiseOverFullCup = evaluateSideProfileClearance({
+      pose: { x_mm: 0, y_mm: 145, z_mm: 90, liftServoDeg: 15, trayServoDeg: 90, gripperRatio: 1 },
+      phase: 'move',
+      blockHeightMm: 80,
+      hasCarriedBlock: true,
+      frontTrayHasCup: true,
+      frontTrayHasBlock: true,
+      turntableHasBlockUnderEE: false,
+      ringHasL1UnderEE: false,
+      sceneKind: 'turntable',
+    });
+    expect(cruiseOverFullCup.bottomZMm).toBe(215);
+    expect(cruiseOverFullCup.obstacleTopZMm).toBe(195);
+    expect(cruiseOverFullCup.clearanceMm).toBe(20);
+    expect(cruiseOverFullCup.collision).toBe(false);
+    expect(cruiseOverFullCup.gripCenterZMm).toBeGreaterThan(cruiseOverFullCup.bottomZMm);
+
+    // 放进空托杯 (55°)：底面落 115mm，夹爪夹在物块腰部 (> 154.5mm 杯口) 无干涉
+    const placeInCup = evaluateSideProfileClearance({
+      pose: { x_mm: 0, y_mm: 145, z_mm: 40, liftServoDeg: 55, trayServoDeg: 90, gripperRatio: 1 },
+      phase: 'descend',
+      blockHeightMm: 70,
+      hasCarriedBlock: true,
+      frontTrayHasCup: true,
+      frontTrayHasBlock: false,
+      turntableHasBlockUnderEE: false,
+      ringHasL1UnderEE: false,
+      sceneKind: 'turntable',
+    });
+    expect(placeInCup.bottomZMm).toBe(115);
+    expect(placeInCup.gripCenterZMm).toBeGreaterThan(SCARA_STEP_Z.TRAY_CUP_TOP);
+    expect(placeInCup.collision).toBe(false);
+
+    // 低位平移扫过已有 70mm 一层物块的圆环（liftServoDeg=120° → 底面 0mm < 一层顶 70mm）：必须触发碰撞告警
+    const smashL1 = evaluateSideProfileClearance({
+      pose: { x_mm: 0, y_mm: 245, z_mm: 0, liftServoDeg: 120, trayServoDeg: 0, gripperRatio: 1 },
+      phase: 'move',
+      blockHeightMm: 70,
+      hasCarriedBlock: true,
+      frontTrayHasCup: false,
+      frontTrayHasBlock: false,
+      turntableHasBlockUnderEE: false,
+      ringHasL1UnderEE: true,
+      sceneKind: 'rings',
+    });
+    expect(smashL1.collision).toBe(true);
+    expect(smashL1.clearanceMm).toBe(-70);
   });
 });

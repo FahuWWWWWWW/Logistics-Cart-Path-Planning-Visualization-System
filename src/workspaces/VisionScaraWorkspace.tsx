@@ -32,7 +32,7 @@ import {
   ScaraExternalTarget,
   ScaraLiveFrame,
 } from './vision/Scara4DofStageDeck';
-import { Scara4DofPose } from '../core/scaraMotion';
+import { Scara4DofPose, ScaraWorldBlocksState } from '../core/scaraMotion';
 import { LabColorTunerTab } from './vision/LabColorTunerTab';
 import { RingTunerTab } from './vision/RingTunerTab';
 import { IspScaraConfigTab } from './vision/IspScaraConfigTab';
@@ -96,9 +96,23 @@ const VisionScaraWorkspace: React.FC = () => {
   const [liveScaraFrame, setLiveScaraFrame] = useState<ScaraLiveFrame | null>(null);
   const [acceptancePreviewTarget, setAcceptancePreviewTarget] = useState<ScaraExternalTarget | null>(null);
 
-  const handlePreviewScaraTarget = useCallback((pose: Scara4DofPose, label: string) => {
-    setAcceptancePreviewTarget({ pose, label, nonce: Date.now() + Math.random() });
-  }, []);
+  const handlePreviewScaraTarget = useCallback(
+    (
+      pose: Scara4DofPose,
+      label: string,
+      sceneKind: 'turntable' | 'rings',
+      blocks: ScaraWorldBlocksState
+    ) => {
+      setAcceptancePreviewTarget({
+        pose,
+        label,
+        sceneKind,
+        blocks,
+        nonce: Date.now() + Math.random(),
+      });
+    },
+    []
+  );
 
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const didAutoConnectRef = useRef(false);
