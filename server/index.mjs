@@ -9,7 +9,8 @@ import { SerialBridge } from './serialBridge.mjs';
 import { QrSerialBridge } from './qrBridge.mjs';
 import { loadPortPrefs, savePortPrefs } from './portPrefs.mjs';
 import { OtaUpdater } from './otaUpdater.mjs';
-import { discoverLanVisionServices } from './visionDiscover.mjs';
+import { createLanBeacon, LAN_BEACON_PORT } from './lanBeacon.mjs';
+import { discoverLanDevices } from './visionDiscover.mjs';
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -152,7 +153,7 @@ export async function startWorkbenchServer(options = {}) {
   const distDir = options.distDir || DIST_DIR;
   const rootDir = options.rootDir || ROOT_DIR;
   const host = options.host || HOST;
-  const initialPort = Number(options.port || INITIAL_PORT);
+  const initialPort = Number(options.port ?? INITIAL_PORT);
   const bridgeOnly = Boolean(options.bridgeOnly);
   const silent = Boolean(options.silent);
   const autoBuild = options.autoBuild !== false;
@@ -179,6 +180,7 @@ export async function startWorkbenchServer(options = {}) {
   const qrBridge = new QrSerialBridge();
   const [driver] = await Promise.all([bridge.init(), qrBridge.init()]);
   qrBridge.bindH7Bridge(bridge);
+  let lanBeacon = null;
 
   const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url || '/', 'http://localhost');
@@ -197,7 +199,16 @@ export async function startWorkbenchServer(options = {}) {
     // REST API
     if (pathname === '/api/health') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify({ ok: true, name: 'gc2027-path-workbench', ...bridge.getStatus() }));
+      res.end(
+        JSON.stringify({
+          ok: true,
+          name: 'gc2027-path-workbench',
+          hostname: os.hostname(),
+          platform: process.platform,
+          version: pkgMeta.version || '0.0.0',
+          ...bridge.getStatus(),
+        })
+      );
       return;
     }
 
@@ -445,20 +456,49 @@ export async function startWorkbenchServer(options = {}) {
       return;
     }
 
+    if (pathname === '/api/lan/peers' && req.method === 'GET') {
+      const peers = lanBeacon ? lanBeacon.getActivePeers() : [];
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          beaconBound: Boolean(lanBeacon?.isBound()),
+          beaconPort: LAN_BEACON_PORT,
+          peers,
+        })
+      );
+      return;
+    }
+
     if (pathname === '/api/vision/discover' && req.method === 'GET') {
       try {
-        const portParam = Number(urlObj.searchParams.get('port') || 8080);
-        const hintParam = urlObj.searchParams.get('hint') || '';
+        const visionPortParam = Number(reqUrl.searchParams.get('port') || 8080);
+        const bridgePortParam = Number(reqUrl.searchParams.get('bridgePort') || 8899);
+        const hintParam = reqUrl.searchParams.get('hint') || '';
         const hints = hintParam
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean);
-        const result = await discoverLanVisionServices({ port: portParam, hints });
+        const scanSubnet = reqUrl.searchParams.get('subnet') !== '0';
+        const result = await discoverLanDevices({
+          visionPort: visionPortParam,
+          bridgePort: bridgePortParam,
+          hints,
+          beaconPeers: lanBeacon ? lanBeacon.getActivePeers() : [],
+          scanSubnet,
+        });
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify(result));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err), candidates: [] }));
+        res.end(
+          JSON.stringify({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            devices: [],
+            candidates: [],
+          })
+        );
       }
       return;
     }
@@ -532,6 +572,18 @@ export async function startWorkbenchServer(options = {}) {
   const localUrl = `http://localhost:${boundPort}`;
   const lanUrls = getLanUrls(boundPort);
 
+  // 启动零依赖 UDP 局域网广播信标（树莓派/服务端每 2s 广播自身 IP、:8899 串口桥与 :8080 视觉状态；PC 端零扫描秒级收包）
+  if (!options.disableLanBeacon) {
+    lanBeacon = createLanBeacon({
+      beaconPort: Number(options.lanBeaconPort ?? LAN_BEACON_PORT),
+      bridgePort: boundPort,
+      visionPort: Number(options.visionPort ?? 8080),
+      version: pkgMeta.version || '0.0.0',
+      getSerialStatus: () => bridge.getStatus(),
+    });
+    await lanBeacon.start().catch(() => {});
+  }
+
   // 开机自动连接策略：CLI / 环境变量 (--mcu-port / --qr-port) 优先；否则仅在用户勾选了「下次启动自连」时静默启用
   const savedPrefs = options.skipAutoConnect ? null : loadPortPrefs();
   const bootMcuPort = options.mcuPort ?? (CLI_MCU_PORT || (savedPrefs?.mcu?.autoConnectOnBoot ? savedPrefs.mcu.path : ''));
@@ -571,6 +623,7 @@ export async function startWorkbenchServer(options = {}) {
 
   const close = async () => {
     await Promise.all([
+      lanBeacon ? lanBeacon.stop().catch(() => {}) : Promise.resolve(),
       bridge.closePort('服务正在关闭').catch(() => {}),
       qrBridge.closePort('服务正在关闭').catch(() => {}),
     ]);
@@ -580,7 +633,7 @@ export async function startWorkbenchServer(options = {}) {
     });
   };
 
-  return { port: boundPort, localUrl, lanUrls, driver, server, bridge, qrBridge, otaUpdater, close };
+  return { port: boundPort, localUrl, lanUrls, driver, server, bridge, qrBridge, otaUpdater, lanBeacon, close };
 }
 
 async function main() {

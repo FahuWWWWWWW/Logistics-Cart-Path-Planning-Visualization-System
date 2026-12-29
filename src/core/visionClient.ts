@@ -105,6 +105,38 @@ export interface DiscoveredVisionEndpoint {
   fsmState?: string;
   source: string;
   latencyMs: number;
+  hostname?: string;
+  platform?: string;
+  bridgeUrl?: string | null;
+  bridgeOnline?: boolean;
+}
+
+export interface DiscoveredLanDevice {
+  host: string;
+  hostname: string;
+  platform: string;
+  version: string;
+  source: string;
+  latencyMs: number;
+  visionUrl: string | null;
+  visionOnline: boolean;
+  visionPort: number;
+  fps: number;
+  fsmState: string;
+  bridgeUrl: string | null;
+  bridgeHttpUrl: string | null;
+  bridgeOnline: boolean;
+  bridgePort: number;
+  serialOpen: boolean;
+  serialPort: string | null;
+  lastSeenMs?: number;
+}
+
+export interface LanDiscoveryResult {
+  devices: DiscoveredLanDevice[];
+  elapsedMs: number;
+  beaconCount: number;
+  mode: 'server' | 'client-fallback';
 }
 
 export function getSavedVisionHistory(): string[] {
@@ -142,18 +174,65 @@ export function saveVisionBaseUrl(url: string): string {
 }
 
 /**
- * 双层局域网树莓派视觉服务自动发现：
- * 1) 优先调用本地服务 GET /api/vision/discover（ARP 表 + mDNS + 同网段并发快扫 :8080）
- * 2) 若运行于旧版静态桌面壳（无此路由 404），自动降级为浏览器侧并发探测历史记录 + raspberrypi.local + 本机
+ * 0ms 读取服务端被动收到的 UDP 局域网广播信标列表（树莓派开机 2s 内主动现身）
  */
-export async function discoverVisionServices(currentUrl?: string): Promise<DiscoveredVisionEndpoint[]> {
+export async function fetchLanBeaconPeers(): Promise<DiscoveredLanDevice[]> {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 1200);
+    try {
+      const res = await fetch('/api/lan/peers', { signal: ctrl.signal, cache: 'no-store' });
+      if (!res.ok) return [];
+      const data = await res.json();
+      if (!data?.ok || !Array.isArray(data.peers)) return [];
+      return data.peers.map((p: any): DiscoveredLanDevice => {
+        const vp = Number(p.visionPort) || 8080;
+        const bp = Number(p.bridgePort) || 8899;
+        const visOn = Boolean(p.visionOnline);
+        const brOn = p.bridgeOnline !== false;
+        return {
+          host: String(p.host || ''),
+          hostname: String(p.hostname || ''),
+          platform: String(p.platform || ''),
+          version: String(p.version || ''),
+          source: 'udp-beacon',
+          latencyMs: 1,
+          visionUrl: visOn ? `http://${p.host}:${vp}` : null,
+          visionOnline: visOn,
+          visionPort: vp,
+          fps: typeof p.fps === 'number' ? p.fps : 0,
+          fsmState: String(p.fsmState || ''),
+          bridgeUrl: brOn ? `ws://${p.host}:${bp}/ws/serial` : null,
+          bridgeHttpUrl: brOn ? `http://${p.host}:${bp}` : null,
+          bridgeOnline: brOn,
+          bridgePort: bp,
+          serialOpen: Boolean(p.serialOpen),
+          serialPort: typeof p.serialPort === 'string' ? p.serialPort : null,
+          lastSeenMs: Number(p.lastSeenMs) || Date.now(),
+        };
+      }).filter((d: DiscoveredLanDevice) => Boolean(d.host));
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 三合一局域网树莓派自动发现（同时发现 :8080 视觉服务与 :8899 远程串口桥）：
+ * 1) 优先调用本地服务 GET /api/vision/discover（UDP 48899 广播信标 + ARP/mDNS + 原生 TCP 64 并发全网段双端口探活）
+ * 2) 若运行于旧版桌面壳（无此路由 404），自动降级为浏览器侧并发探测历史记录 + raspberrypi.local + 本机
+ */
+export async function discoverLanDevices(currentUrl?: string): Promise<LanDiscoveryResult> {
+  const t0 = performance.now();
   const hints = Array.from(new Set([currentUrl, ...getSavedVisionHistory()].filter((s): s is string => Boolean(s?.trim()))));
 
   try {
-    const qs = new URLSearchParams({ port: '8080' });
+    const qs = new URLSearchParams({ port: '8080', bridgePort: '8899' });
     if (hints.length > 0) qs.set('hint', hints.join(','));
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5000);
+    const timer = setTimeout(() => ctrl.abort(), 7000);
     try {
       const res = await fetch(`/api/vision/discover?${qs.toString()}`, {
         signal: ctrl.signal,
@@ -161,8 +240,42 @@ export async function discoverVisionServices(currentUrl?: string): Promise<Disco
       });
       if (res.ok) {
         const data = await res.json();
-        if (data?.ok && Array.isArray(data.candidates)) {
-          return data.candidates as DiscoveredVisionEndpoint[];
+        if (data?.ok) {
+          if (Array.isArray(data.devices)) {
+            return {
+              devices: data.devices as DiscoveredLanDevice[],
+              elapsedMs: Number(data.elapsedMs) || Math.round(performance.now() - t0),
+              beaconCount: Number(data.beaconCount) || 0,
+              mode: 'server',
+            };
+          }
+          if (Array.isArray(data.candidates)) {
+            const converted: DiscoveredLanDevice[] = data.candidates.map((c: DiscoveredVisionEndpoint) => ({
+              host: c.host,
+              hostname: c.hostname || '',
+              platform: c.platform || '',
+              version: '',
+              source: c.source,
+              latencyMs: c.latencyMs,
+              visionUrl: c.url,
+              visionOnline: true,
+              visionPort: c.port,
+              fps: c.fps,
+              fsmState: c.fsmState || '',
+              bridgeUrl: c.bridgeUrl || null,
+              bridgeHttpUrl: c.bridgeOnline ? `http://${c.host}:8899` : null,
+              bridgeOnline: Boolean(c.bridgeOnline),
+              bridgePort: 8899,
+              serialOpen: false,
+              serialPort: null,
+            }));
+            return {
+              devices: converted,
+              elapsedMs: Number(data.elapsedMs) || Math.round(performance.now() - t0),
+              beaconCount: 0,
+              mode: 'server',
+            };
+          }
         }
       }
     } finally {
@@ -184,19 +297,30 @@ export async function discoverVisionServices(currentUrl?: string): Promise<Disco
   );
 
   const probes = await Promise.all(
-    fallbackUrls.map(async (url): Promise<DiscoveredVisionEndpoint | null> => {
-      const t0 = performance.now();
+    fallbackUrls.map(async (url): Promise<DiscoveredLanDevice | null> => {
+      const p0 = performance.now();
       try {
         const h = await fetchVisionHealth(url);
         const parsed = new URL(url);
+        const port = Number(parsed.port || 8080);
         return {
-          url,
           host: parsed.hostname,
-          port: Number(parsed.port || 8080),
-          fps: Number((h.fps ?? 0).toFixed(1)),
-          fsmState: h.fsm_state,
+          hostname: '',
+          platform: '',
+          version: '',
           source: 'client-fallback',
-          latencyMs: Math.round(performance.now() - t0),
+          latencyMs: Math.max(1, Math.round(performance.now() - p0)),
+          visionUrl: url,
+          visionOnline: true,
+          visionPort: port,
+          fps: Number((h.fps ?? 0).toFixed(1)),
+          fsmState: h.fsm_state || '',
+          bridgeUrl: null,
+          bridgeHttpUrl: null,
+          bridgeOnline: false,
+          bridgePort: 8899,
+          serialOpen: false,
+          serialPort: null,
         };
       } catch {
         return null;
@@ -204,7 +328,31 @@ export async function discoverVisionServices(currentUrl?: string): Promise<Disco
     })
   );
 
-  return probes.filter((x): x is DiscoveredVisionEndpoint => x !== null);
+  return {
+    devices: probes.filter((x): x is DiscoveredLanDevice => x !== null),
+    elapsedMs: Math.round(performance.now() - t0),
+    beaconCount: 0,
+    mode: 'client-fallback',
+  };
+}
+
+export async function discoverVisionServices(currentUrl?: string): Promise<DiscoveredVisionEndpoint[]> {
+  const res = await discoverLanDevices(currentUrl);
+  return res.devices
+    .filter((d) => d.visionOnline && d.visionUrl)
+    .map((d) => ({
+      url: d.visionUrl!,
+      host: d.host,
+      port: d.visionPort,
+      fps: d.fps,
+      fsmState: d.fsmState,
+      source: d.source,
+      latencyMs: d.latencyMs,
+      hostname: d.hostname,
+      platform: d.platform,
+      bridgeUrl: d.bridgeUrl,
+      bridgeOnline: d.bridgeOnline,
+    }));
 }
 
 export function getVisionStreamUrl(baseUrl: string, view: VisionViewType, fps = 15, quality = 75): string {

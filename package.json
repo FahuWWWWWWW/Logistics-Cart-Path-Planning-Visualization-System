@@ -1,7 +1,7 @@
 {
   "name": "logistics-cart-path-planning",
   "private": true,
-  "version": "2.5.1",
+  "version": "2.5.2",
   "description": "2027 工创赛自主物流底盘路径规划与遥测 HUD 工作台",
   "author": "GC-2027 Logistics Team",
   "type": "module",

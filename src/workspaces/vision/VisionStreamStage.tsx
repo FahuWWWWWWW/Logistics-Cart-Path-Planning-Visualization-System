@@ -1,23 +1,37 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Check,
   Crosshair,
   Download,
   Eye,
   HardDriveDownload,
+  Link2,
   Pipette,
   Radar,
   RefreshCw,
   Video,
   Wifi,
+  X,
 } from 'lucide-react';
 import ConSelect from '../../components/ui/ConSelect';
 import {
+  DiscoveredLanDevice,
   getVisionStreamUrl,
   VisionHealthResponse,
   VisionPreviewMode,
   VisionViewType,
 } from '../../core/visionClient';
+
+const SOURCE_LABELS: Record<string, string> = {
+  'udp-beacon': 'UDP信标',
+  arp: 'ARP',
+  mdns: 'mDNS',
+  'tcp-subnet': 'TCP全网',
+  hint: '历史',
+  local: '本机',
+  'client-fallback': '降级探测',
+};
 
 interface CameraDevice {
   deviceId: string;
@@ -46,6 +60,11 @@ interface VisionStreamStageProps {
   capturing: boolean;
   onConnectRemote: () => void;
   onDiscoverRemote?: () => void;
+  discoveredDevices?: DiscoveredLanDevice[];
+  currentBridgeUrl?: string;
+  onSelectDeviceVision?: (device: DiscoveredLanDevice) => void;
+  onApplyDeviceBridge?: (device: DiscoveredLanDevice) => void;
+  onDismissDiscovered?: () => void;
   onImageClick: (e: React.MouseEvent<HTMLImageElement>) => void;
   onCaptureToPi: () => void;
   onDownloadSnapshot: () => void;
@@ -75,6 +94,11 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
   capturing,
   onConnectRemote,
   onDiscoverRemote,
+  discoveredDevices = [],
+  currentBridgeUrl = '',
+  onSelectDeviceVision,
+  onApplyDeviceBridge,
+  onDismissDiscovered,
   onImageClick,
   onCaptureToPi,
   onDownloadSnapshot,
@@ -214,7 +238,7 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
                   onClick={onDiscoverRemote}
                   disabled={discovering || connecting}
                   className="wb-btn wb-btn-cyan text-[11px] shrink-0"
-                  title="自动扫描同局域网 ARP / mDNS / 网段内的树莓派 :8080 视觉服务并一键填入连接"
+                  title="UDP 48899 信标零延迟感知 + ARP/mDNS + TCP 64并发全网段双端口(:8080视觉/:8899串口桥)自动发现"
                 >
                   <Radar className={`w-3.5 h-3.5 ${discovering ? 'animate-spin' : ''}`} />
                   <span>{discovering ? '搜寻中…' : '搜寻树莓派'}</span>
@@ -271,6 +295,121 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
               </button>
             </div>
           </div>
+
+          {/* 局域网发现设备紧凑点选条（支持多台树莓派切换 + 一键同步 :8899 远程串口桥） */}
+          {discoveredDevices.length > 0 && (
+            <div
+              className="shrink-0 border-[2.5px] px-2.5 py-1.5 flex flex-col gap-1.5 max-h-[112px] overflow-y-auto"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+                boxShadow: '2px 2px 0 var(--border-strong)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2 text-[10px]">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className="px-1.5 py-0.5 font-display font-black tracking-wider"
+                    style={{ backgroundColor: 'var(--color-ink)', color: 'var(--color-gold)' }}
+                  >
+                    LAN {discoveredDevices.length}
+                  </span>
+                  <span className="font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                    局域网发现设备（支持一键连视觉 / 同步远程串口桥）
+                  </span>
+                </div>
+                {onDismissDiscovered && (
+                  <button
+                    type="button"
+                    onClick={onDismissDiscovered}
+                    className="p-0.5 hover:opacity-75"
+                    style={{ color: 'var(--text-muted)' }}
+                    title="收起发现清单"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-1">
+                {discoveredDevices.map((dev) => {
+                  const isCurrentVision = Boolean(dev.visionUrl && visionUrl.replace(/\/+$/, '') === dev.visionUrl);
+                  const isCurrentBridge = Boolean(dev.bridgeUrl && currentBridgeUrl === dev.bridgeUrl);
+                  const srcLabel = SOURCE_LABELS[dev.source] || dev.source;
+                  return (
+                    <div
+                      key={`${dev.host}:${dev.visionPort}:${dev.bridgePort}`}
+                      className="flex flex-wrap items-center justify-between gap-2 px-2 py-1 border text-[10px] font-mono-num"
+                      style={{
+                        borderColor: isCurrentVision ? 'var(--color-poster-red)' : 'var(--border-subtle)',
+                        backgroundColor: 'var(--bg-app)',
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                          {dev.host}
+                        </span>
+                        {dev.hostname && (
+                          <span className="truncate max-w-[110px]" style={{ color: 'var(--text-secondary)' }}>
+                            {dev.hostname}
+                          </span>
+                        )}
+                        <span className="wb-badge !text-[9px] !py-0 !px-1.5">
+                          {srcLabel}
+                          {dev.source !== 'udp-beacon' ? ` ${dev.latencyMs}ms` : ''}
+                        </span>
+                        {dev.visionOnline ? (
+                          <span className="wb-badge wb-badge-success !text-[9px] !py-0 !px-1.5">
+                            :{dev.visionPort} {dev.fps.toFixed(1)}FPS
+                          </span>
+                        ) : (
+                          <span className="wb-badge wb-badge-warning !text-[9px] !py-0 !px-1.5">
+                            视觉未开
+                          </span>
+                        )}
+                        {dev.bridgeOnline && (
+                          <span className="wb-badge wb-badge-cyan !text-[9px] !py-0 !px-1.5">
+                            桥:{dev.bridgePort}{dev.serialOpen ? '·H7在线' : ''}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {dev.visionOnline && onSelectDeviceVision && (
+                          <button
+                            type="button"
+                            onClick={() => onSelectDeviceVision(dev)}
+                            disabled={connecting}
+                            className={`wb-btn !py-0.5 !px-2 !text-[10px] ${isCurrentVision && connected ? 'wb-btn-active' : 'wb-btn-primary'}`}
+                          >
+                            {isCurrentVision && connected ? (
+                              <>
+                                <Check className="w-3 h-3" />
+                                <span>已连视觉</span>
+                              </>
+                            ) : (
+                              <span>连视觉</span>
+                            )}
+                          </button>
+                        )}
+                        {dev.bridgeOnline && dev.bridgeUrl && onApplyDeviceBridge && (
+                          <button
+                            type="button"
+                            onClick={() => onApplyDeviceBridge(dev)}
+                            className={`wb-btn !py-0.5 !px-2 !text-[10px] ${isCurrentBridge ? 'wb-btn-active' : 'wb-btn-cyan'}`}
+                            title={`将实车联调远程串口桥切换为 ${dev.bridgeUrl}`}
+                          >
+                            <Link2 className="w-3 h-3" />
+                            <span>{isCurrentBridge ? '串口桥已同步' : '同步串口桥'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* 构成主义高亮视觉视口（离线时采用工业战术待机网格 + 高对比旧纸白提示 + 快捷入口，彻底消灭死黑洞） */}
           <div

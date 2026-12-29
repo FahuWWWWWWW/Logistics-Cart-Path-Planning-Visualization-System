@@ -7,7 +7,7 @@
 **2027 中国大学生工程实践与创新能力大赛「智能+」命题物流小车独立桌面地面站（v2.5 · 构成主义 × P5 战情重工业版）**  
 Electron 跨平台独立桌面端 · 0 秒零缓存 OTA 极速热更新 · 所见即所得物理轨迹规划 · 剧本总表（含 00 号启停区雷达扫障）· 2.1 SCARA 4DOF 分屏演练台 · 一屏硬件示波诊断台 · Pi 7 寸触控发车赛场驾驶舱
 
-[![Version](https://img.shields.io/badge/Version-2.5.0-cc0000?style=flat-square&labelColor=1a1a1a)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-2.5.2-cc0000?style=flat-square&labelColor=1a1a1a)](CHANGELOG.md)
 [![Style](https://img.shields.io/badge/Design-Constructivism-d4a843?style=flat-square&labelColor=1a1a1a)](#界面实景一览)
 [![OTA](https://img.shields.io/badge/OTA-Hot%20Update%20Ready-cc0000?style=flat-square&labelColor=1a1a1a)](#核心工程能力)
 [![Electron](https://img.shields.io/badge/Desktop-Electron%2045-1a1a1a?style=flat-square&labelColor=d4a843)](#快速开始与完整部署指南)

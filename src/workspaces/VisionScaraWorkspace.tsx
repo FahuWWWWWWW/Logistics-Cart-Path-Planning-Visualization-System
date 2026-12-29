@@ -3,7 +3,9 @@ import { Pipette, Save, ShieldCheck, Sliders, SunMedium } from 'lucide-react';
 import {
   CameraIspParams,
   captureVisionToPi,
-  discoverVisionServices,
+  DiscoveredLanDevice,
+  discoverLanDevices,
+  fetchLanBeaconPeers,
   fetchVisionHealth,
   fetchVisionParams,
   getVisionSnapshotUrl,
@@ -50,13 +52,14 @@ const clampByte = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
  * - 右侧 4 个紧凑子页：① 6色LAB / ② 圆环4参 / ③ ISP与高低位 / ④ 2.1 SCARA 落点可达性与执行验收
  */
 const VisionScaraWorkspace: React.FC = () => {
-  const { visionUrl, setVisionUrl } = useComm();
+  const { serial, visionUrl, setVisionUrl } = useComm();
   const { pushToast } = useAppToast();
 
   const [sourceMode, setSourceMode] = useState<VideoSourceMode>('remote');
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [discovering, setDiscovering] = useState(false);
+  const [discoveredDevices, setDiscoveredDevices] = useState<DiscoveredLanDevice[]>([]);
   const [remoteError, setRemoteError] = useState('');
   const [streamNonce, setStreamNonce] = useState(0);
 
@@ -118,11 +121,16 @@ const VisionScaraWorkspace: React.FC = () => {
     [visionUrl, setVisionUrl]
   );
 
-  // 首次进入工作台自动尝试静默探测一次远端视觉服务
+  // 首次进入工作台自动尝试静默探测一次远端视觉服务，同时 0ms 感知局域网 UDP 广播信标
   useEffect(() => {
     if (sourceMode === 'remote' && !didAutoConnectRef.current) {
       didAutoConnectRef.current = true;
       connectRemote();
+      fetchLanBeaconPeers()
+        .then((peers) => {
+          if (peers.length > 0) setDiscoveredDevices(peers);
+        })
+        .catch(() => {});
     }
   }, [sourceMode, connectRemote]);
 
@@ -303,28 +311,72 @@ const VisionScaraWorkspace: React.FC = () => {
     }
   };
 
+  const handleApplyDeviceBridge = useCallback(
+    (device: DiscoveredLanDevice) => {
+      if (!device.bridgeUrl) return;
+      serial.setTransportMode('ws-bridge');
+      serial.setBridgeUrl(device.bridgeUrl);
+      pushToast(`已同步实车远程串口桥至 ${device.bridgeUrl}（切回路径联调页即可直接连板）`, 'success');
+    },
+    [serial, pushToast]
+  );
+
+  const handleSelectDeviceVision = useCallback(
+    async (device: DiscoveredLanDevice) => {
+      if (!device.visionUrl) return;
+      await connectRemote(device.visionUrl);
+    },
+    [connectRemote]
+  );
+
   const handleDiscoverRemote = useCallback(async () => {
     setDiscovering(true);
     setRemoteError('');
     try {
-      const list = await discoverVisionServices(visionUrl);
-      if (list.length === 0) {
-        setRemoteError('未在同局域网发现 :8080 视觉服务，请确认树莓派视觉服务已启动或手动填入树莓派 IP');
-        pushToast('未扫描到同局域网视觉服务 (:8080)，请核对树莓派 IP', 'warning');
+      const res = await discoverLanDevices(visionUrl);
+      setDiscoveredDevices(res.devices);
+      if (res.devices.length === 0) {
+        const hint =
+          res.mode === 'client-fallback'
+            ? '未命中历史/本机视觉服务（当前桌面壳未含全网扫描后端，请升级新版桌面版或手动输入树莓派 IP）'
+            : `已扫完 UDP 信标 / ARP / 物理网段 (${res.elapsedMs}ms)，暂未发现开机在线的树莓派 (:8080 / :8899)`;
+        setRemoteError(hint);
+        pushToast(hint, 'warning');
         return;
       }
-      const best = list[0];
-      pushToast(
-        `已发现视觉服务 ${best.url}（${best.fps.toFixed(1)} FPS · ${best.latencyMs}ms），正在自动连接…`,
-        'success'
-      );
-      await connectRemote(best.url);
+
+      const visionReady = res.devices.filter((d) => d.visionOnline && d.visionUrl);
+      if (visionReady.length === 1) {
+        const best = visionReady[0];
+        const viaLabel = best.source === 'udp-beacon' ? 'UDP信标秒命中' : `${best.source} · ${best.latencyMs}ms`;
+        pushToast(
+          `已发现 ${best.hostname || best.host} 视觉服务 (${best.fps.toFixed(1)} FPS · ${viaLabel})，正在连接…`,
+          'success'
+        );
+        await connectRemote(best.visionUrl!);
+        // 若没有额外的串口桥联动需求且只有 1 台设备，自动收起清单保持画面清爽
+        if (res.devices.length === 1 && (!best.bridgeOnline || best.bridgeUrl === serial.bridgeUrl)) {
+          setDiscoveredDevices([]);
+        }
+        return;
+      }
+
+      if (visionReady.length > 1) {
+        pushToast(`在局域网发现 ${res.devices.length} 台设备（${visionReady.length} 台视觉在线），请在上方清单点选`, 'info');
+        return;
+      }
+
+      // 发现了树莓派 :8899 串口桥但 :8080 视觉未开
+      const first = res.devices[0];
+      const msg = `发现树莓派 ${first.hostname || first.host} 的串口桥 (:${first.bridgePort})，但 :8080 视觉服务未启动；可先一键同步远程串口桥`;
+      setRemoteError(msg);
+      pushToast(msg, 'info');
     } catch (err: any) {
-      pushToast(`搜寻视觉服务失败: ${err?.message ?? err}`, 'error');
+      pushToast(`搜寻局域网设备失败: ${err?.message ?? err}`, 'error');
     } finally {
       setDiscovering(false);
     }
-  }, [visionUrl, connectRemote, pushToast]);
+  }, [visionUrl, serial.bridgeUrl, connectRemote, pushToast]);
 
   const handleDownloadSnapshot = () => {
     if (!connected) return;
@@ -363,6 +415,11 @@ const VisionScaraWorkspace: React.FC = () => {
               capturing={capturing}
               onConnectRemote={() => connectRemote()}
               onDiscoverRemote={handleDiscoverRemote}
+              discoveredDevices={discoveredDevices}
+              currentBridgeUrl={serial.bridgeUrl}
+              onSelectDeviceVision={handleSelectDeviceVision}
+              onApplyDeviceBridge={handleApplyDeviceBridge}
+              onDismissDiscovered={() => setDiscoveredDevices([])}
               onImageClick={handleImageClick}
               onCaptureToPi={handleCaptureToPi}
               onDownloadSnapshot={handleDownloadSnapshot}
