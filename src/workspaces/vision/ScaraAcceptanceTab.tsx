@@ -139,149 +139,323 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
     <div className="space-y-2.5 text-[11px]">
       {/* 2.1 SCARA 2D 末端可达性图 */}
       <div
-        className="p-2.5 rounded-xl border space-y-2"
-        style={{ backgroundColor: 'var(--bg-elevated)', borderColor: ik.safe ? 'var(--border-subtle)' : 'var(--danger)' }}
+        className="p-2.5 border-2 space-y-2"
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: ik.safe ? 'var(--border-strong)' : 'var(--danger)',
+          boxShadow: '2px 2px 0 var(--border-strong)',
+        }}
       >
         <div className="flex items-center justify-between gap-1.5">
-          <span className="font-semibold flex items-center gap-1" style={{ color: 'var(--text-primary)' }}>
+          <span className="font-bold flex items-center gap-1.5 text-[11.5px]" style={{ color: 'var(--text-primary)' }}>
             {ik.safe ? (
-              <ShieldCheck className="w-3.5 h-3.5" style={{ color: 'var(--success)' }} />
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--success)' }} />
             ) : (
-              <AlertTriangle className="w-3.5 h-3.5" style={{ color: 'var(--danger)' }} />
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--danger)' }} />
             )}
             <span>2.1 末端可达性图</span>
           </span>
-          <span className="text-[10px] font-mono-num font-bold" style={{ color: statusColor }}>
-            {ik.safe ? `安全 · μ=${ik.muMinDeg.toFixed(0)}°` : ik.status}
+          <span
+            className="px-1.5 py-0.5 text-[10px] font-mono-num font-bold tracking-tight"
+            style={{
+              backgroundColor: ik.safe ? '#1a1a1a' : 'var(--danger)',
+              color: ik.safe ? '#e6bc5a' : '#fff',
+            }}
+          >
+            {ik.safe ? `安全 · μ=${ik.muMinDeg.toFixed(0)}°` : `⚠ ${ik.status}`}
           </span>
         </div>
 
-        {/* 2D SVG 五连杆 + 三环 + 转盘 + 300检具框简图 */}
+        {/* 2D SVG 五连杆 + 三环 + 转盘 + 300检具框高清蓝图 */}
         <svg
           viewBox={`0 0 ${SVG_W} ${SVG_H}`}
-          className="w-full h-[186px] border-2 block"
-          style={{ backgroundColor: '#1a1a1a', borderColor: 'var(--border-strong)' }}
+          className="w-full h-[204px] border-2 block"
+          style={{ backgroundColor: '#141414', borderColor: 'var(--border-strong)' }}
         >
-          {/* 300×300 检具框 */}
+          {/* 背景坐标网格 + 中轴线 */}
+          {[-200, -100, 0, 100, 200].map((gx) => (
+            <line
+              key={`gx-${gx}`}
+              x1={toSvgX(gx)}
+              y1={0}
+              x2={toSvgX(gx)}
+              y2={SVG_H}
+              stroke={gx === 0 ? 'rgba(242, 232, 213, 0.20)' : 'rgba(242, 232, 213, 0.08)'}
+              strokeDasharray={gx === 0 ? '3 3' : undefined}
+              strokeWidth={1}
+            />
+          ))}
+          {[0, 100, 200, 300, 400].map((gy) => (
+            <line
+              key={`gy-${gy}`}
+              x1={0}
+              y1={toSvgY(gy)}
+              x2={SVG_W}
+              y2={toSvgY(gy)}
+              stroke="rgba(242, 232, 213, 0.08)"
+              strokeWidth={1}
+            />
+          ))}
+
+          {/* 左侧 Y 轴刻度（mm） */}
+          {[0, 150, 300].map((gy) => (
+            <text
+              key={`yl-${gy}`}
+              x={4}
+              y={toSvgY(gy) - 2}
+              fill="rgba(242, 232, 213, 0.42)"
+              fontSize={7.5}
+              fontFamily="monospace"
+            >
+              {gy}
+            </text>
+          ))}
+
+          {/* 300×300 车体检具框 */}
           <rect
             x={toSvgX(SCARA_21_CFG.cage.xMin)}
             y={toSvgY(SCARA_21_CFG.cage.yMax)}
             width={toSvgX(SCARA_21_CFG.cage.xMax) - toSvgX(SCARA_21_CFG.cage.xMin)}
             height={toSvgY(SCARA_21_CFG.cage.yMin) - toSvgY(SCARA_21_CFG.cage.yMax)}
-            fill="rgba(242, 232, 213, 0.05)"
-            stroke="rgba(242, 232, 213, 0.35)"
+            fill="rgba(242, 232, 213, 0.04)"
+            stroke="rgba(242, 232, 213, 0.42)"
             strokeDasharray="4 3"
             strokeWidth={1.2}
           />
+          <text
+            x={toSvgX(SCARA_21_CFG.cage.xMax) - 4}
+            y={toSvgY(SCARA_21_CFG.cage.yMax) + 10}
+            textAnchor="end"
+            fill="rgba(242, 232, 213, 0.50)"
+            fontSize={7.5}
+            fontFamily="sans-serif"
+          >
+            300×300 检具
+          </text>
 
           {/* Ø200 转盘参考圆 */}
           <circle
             cx={toSvgX(SCARA_21_CFG.turntable.cx)}
             cy={toSvgY(SCARA_21_CFG.turntable.cy)}
             r={(SCARA_21_CFG.turntable.r / (X_MAX - X_MIN)) * SVG_W}
-            fill="rgba(204, 0, 0, 0.08)"
-            stroke="rgba(204, 0, 0, 0.65)"
+            fill="rgba(204, 0, 0, 0.10)"
+            stroke="rgba(255, 82, 82, 0.72)"
             strokeDasharray="3 3"
-            strokeWidth={1.2}
+            strokeWidth={1.3}
           />
+          <text
+            x={toSvgX(SCARA_21_CFG.turntable.cx)}
+            y={toSvgY(SCARA_21_CFG.turntable.cy + SCARA_21_CFG.turntable.r) - 4}
+            textAnchor="middle"
+            fill="rgba(255, 118, 118, 0.90)"
+            fontSize={8}
+            fontWeight="bold"
+            fontFamily="sans-serif"
+          >
+            转盘 Ø200
+          </text>
 
-          {/* 三环参考位 (1/2/3) */}
-          {SCARA_21_CFG.rings.map((ring) => (
-            <g key={ring.id}>
-              <circle
-                cx={toSvgX(ring.x)}
-                cy={toSvgY(ring.y)}
-                r={10}
-                fill="none"
-                stroke="#d4a843"
-                strokeWidth={1.5}
-              />
-              <text
-                x={toSvgX(ring.x)}
-                y={toSvgY(ring.y) + 3}
-                textAnchor="middle"
-                fill="#d4a843"
-                fontSize={8.5}
-                fontWeight="bold"
-                fontFamily="monospace"
-              >
-                {ring.id}
-              </text>
-            </g>
-          ))}
+          {/* 三环参考位 (R1 / R2 / R3)：编号置于外侧正上方，避免被末端靶心遮挡 */}
+          {SCARA_21_CFG.rings.map((ring) => {
+            const isTargetRing = Math.hypot(targetX - ring.x, targetY - ring.y) < 18;
+            return (
+              <g key={ring.id}>
+                <circle
+                  cx={toSvgX(ring.x)}
+                  cy={toSvgY(ring.y)}
+                  r={11.5}
+                  fill={isTargetRing ? 'rgba(230, 188, 90, 0.16)' : 'rgba(20, 20, 20, 0.65)'}
+                  stroke={isTargetRing ? '#ffd166' : '#d4a843'}
+                  strokeWidth={isTargetRing ? 2 : 1.5}
+                />
+                <text
+                  x={toSvgX(ring.x)}
+                  y={toSvgY(ring.y) - 15}
+                  textAnchor="middle"
+                  fill={isTargetRing ? '#ffd166' : '#e6bc5a'}
+                  fontSize={9}
+                  fontWeight="bold"
+                  fontFamily="monospace"
+                >
+                  环{ring.id}
+                </text>
+              </g>
+            );
+          })}
 
-          {/* 五连杆姿态简影（构成主义红黑金硬边机械示意） */}
+          {/* 2.1 并联五连杆高清姿态（与左侧 4DOF 蓝图统一：金=主动杆 L1，亮纸白=从动杆 L2，红=肘关节） */}
           {ik.elbowL && ik.elbowR && (
             <g>
+              {/* 主动杆 L1 (左/右) */}
               <line
                 x1={toSvgX(ik.baseL.x)}
                 y1={toSvgY(ik.baseL.y)}
                 x2={toSvgX(ik.elbowL.x)}
                 y2={toSvgY(ik.elbowL.y)}
-                stroke={ik.safe ? '#1a1a1a' : '#cc0000'}
-                strokeWidth={3}
-                strokeLinecap="square"
+                stroke={ik.safe ? '#e6bc5a' : '#ff3b30'}
+                strokeWidth={3.6}
+                strokeLinecap="round"
               />
               <line
                 x1={toSvgX(ik.baseR.x)}
                 y1={toSvgY(ik.baseR.y)}
                 x2={toSvgX(ik.elbowR.x)}
                 y2={toSvgY(ik.elbowR.y)}
-                stroke={ik.safe ? '#d4a843' : '#cc0000'}
-                strokeWidth={3}
-                strokeLinecap="square"
+                stroke={ik.safe ? '#e6bc5a' : '#ff3b30'}
+                strokeWidth={3.6}
+                strokeLinecap="round"
               />
+              {/* 从动杆 L2 (左/右) */}
               <line
                 x1={toSvgX(ik.elbowL.x)}
                 y1={toSvgY(ik.elbowL.y)}
                 x2={toSvgX(ik.ee.x)}
                 y2={toSvgY(ik.ee.y)}
-                stroke={ik.safe ? '#1a1a1a' : '#cc0000'}
-                strokeWidth={2.2}
+                stroke={ik.safe ? '#f5ebd6' : '#ff6b6b'}
+                strokeWidth={2.5}
+                strokeLinecap="round"
               />
               <line
                 x1={toSvgX(ik.elbowR.x)}
                 y1={toSvgY(ik.elbowR.y)}
                 x2={toSvgX(ik.ee.x)}
                 y2={toSvgY(ik.ee.y)}
-                stroke={ik.safe ? '#8b4513' : '#cc0000'}
-                strokeWidth={2.2}
+                stroke={ik.safe ? '#f5ebd6' : '#ff6b6b'}
+                strokeWidth={2.5}
+                strokeLinecap="round"
               />
-              <rect x={toSvgX(ik.elbowL.x) - 3.5} y={toSvgY(ik.elbowL.y) - 3.5} width={7} height={7} fill="#cc0000" stroke="#1a1a1a" strokeWidth={1.5} />
-              <rect x={toSvgX(ik.elbowR.x) - 3.5} y={toSvgY(ik.elbowR.y) - 3.5} width={7} height={7} fill="#d4a843" stroke="#1a1a1a" strokeWidth={1.5} />
+              {/* 左右肘关节节点 */}
+              <rect
+                x={toSvgX(ik.elbowL.x) - 4}
+                y={toSvgY(ik.elbowL.y) - 4}
+                width={8}
+                height={8}
+                fill="#e02424"
+                stroke="#f5ebd6"
+                strokeWidth={1.3}
+              />
+              <rect
+                x={toSvgX(ik.elbowR.x) - 4}
+                y={toSvgY(ik.elbowR.y) - 4}
+                width={8}
+                height={8}
+                fill="#e02424"
+                stroke="#f5ebd6"
+                strokeWidth={1.3}
+              />
             </g>
           )}
 
-          {/* 双电机基座 M1(L) / M2(R) */}
-          <rect x={toSvgX(ik.baseL.x) - 6} y={toSvgY(ik.baseL.y) - 6} width={12} height={12} fill="#1a1a1a" stroke="#cc0000" strokeWidth={2} />
-          <rect x={toSvgX(ik.baseR.x) - 6} y={toSvgY(ik.baseR.y) - 6} width={12} height={12} fill="#1a1a1a" stroke="#d4a843" strokeWidth={2} />
+          {/* 双电机基座 M1(L) / M2(R) + 清晰文字标注 */}
+          <g>
+            <rect
+              x={toSvgX(ik.baseL.x) - 6}
+              y={toSvgY(ik.baseL.y) - 6}
+              width={12}
+              height={12}
+              fill="#141414"
+              stroke="#f5ebd6"
+              strokeWidth={1.8}
+            />
+            <text
+              x={toSvgX(ik.baseL.x)}
+              y={toSvgY(ik.baseL.y) + 17}
+              textAnchor="middle"
+              fill="#f5ebd6"
+              fontSize={8.5}
+              fontWeight="bold"
+              fontFamily="monospace"
+            >
+              M1(L)
+            </text>
+            <rect
+              x={toSvgX(ik.baseR.x) - 6}
+              y={toSvgY(ik.baseR.y) - 6}
+              width={12}
+              height={12}
+              fill="#141414"
+              stroke="#f5ebd6"
+              strokeWidth={1.8}
+            />
+            <text
+              x={toSvgX(ik.baseR.x)}
+              y={toSvgY(ik.baseR.y) + 17}
+              textAnchor="middle"
+              fill="#f5ebd6"
+              fontSize={8.5}
+              fontWeight="bold"
+              fontFamily="monospace"
+            >
+              M2(R)
+            </text>
+          </g>
 
-          {/* 末端目标落点十字 */}
-          <rect
-            x={toSvgX(targetX) - 5}
-            y={toSvgY(targetY) - 5}
-            width={10}
-            height={10}
-            fill={ik.safe ? '#d4a843' : '#cc0000'}
-            stroke="#1a1a1a"
-            strokeWidth={2}
-          />
+          {/* 末端目标落点十字靶心（不完全遮挡下方圆环） */}
+          <g>
+            <line
+              x1={toSvgX(targetX) - 10}
+              y1={toSvgY(targetY)}
+              x2={toSvgX(targetX) + 10}
+              y2={toSvgY(targetY)}
+              stroke={ik.safe ? '#ffd166' : '#ff3b30'}
+              strokeWidth={1.4}
+            />
+            <line
+              x1={toSvgX(targetX)}
+              y1={toSvgY(targetY) - 10}
+              x2={toSvgX(targetX)}
+              y2={toSvgY(targetY) + 10}
+              stroke={ik.safe ? '#ffd166' : '#ff3b30'}
+              strokeWidth={1.4}
+            />
+            <circle
+              cx={toSvgX(targetX)}
+              cy={toSvgY(targetY)}
+              r={4.2}
+              fill={ik.safe ? '#ffd166' : '#ff3b30'}
+              stroke="#141414"
+              strokeWidth={1.5}
+            />
+          </g>
         </svg>
 
+        {/* 紧凑单行图例 */}
+        <div
+          className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-1 text-[9.5px]"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block w-2.5 h-1" style={{ backgroundColor: '#e6bc5a' }} />
+            主动杆
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block w-2.5 h-1 border border-black/40" style={{ backgroundColor: '#f5ebd6' }} />
+            从动杆
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block w-2 h-2" style={{ backgroundColor: '#e02424' }} />
+            肘关节
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="inline-block w-2 h-2 rounded-full border border-dashed" style={{ borderColor: '#e02424' }} />
+            转盘/检具
+          </span>
+        </div>
+
         {/* 量化诊断行 */}
-        <div className="grid grid-cols-3 gap-1 font-mono-num text-[10px]">
-          <div className="px-1.5 py-1 rounded-lg border text-center" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
-            <div className="text-[9px] font-sans" style={{ color: 'var(--text-muted)' }}>目标坐标</div>
-            <div className="font-bold">{targetX.toFixed(0)},{targetY.toFixed(0)}</div>
+        <div className="grid grid-cols-3 gap-1.5 font-mono-num text-[10px]">
+          <div className="px-1.5 py-1 border text-center" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}>
+            <div className="text-[9px] font-sans" style={{ color: 'var(--text-muted)' }}>目标 (mm)</div>
+            <div className="font-bold">X{targetX.toFixed(0)} Y{targetY.toFixed(0)}</div>
           </div>
-          <div className="px-1.5 py-1 rounded-lg border text-center" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
+          <div className="px-1.5 py-1 border text-center" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}>
             <div className="text-[9px] font-sans" style={{ color: 'var(--text-muted)' }}>关节 L / R</div>
-            <div className="font-bold">{ik.reachable ? `${ik.thetaLDeg.toFixed(0)}°/${ik.thetaRDeg.toFixed(0)}°` : '--'}</div>
+            <div className="font-bold">{ik.reachable ? `${ik.thetaLDeg.toFixed(0)}° / ${ik.thetaRDeg.toFixed(0)}°` : '--'}</div>
           </div>
-          <div className="px-1.5 py-1 rounded-lg border text-center" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
+          <div className="px-1.5 py-1 border text-center" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}>
             <div className="text-[9px] font-sans" style={{ color: 'var(--text-muted)' }}>连杆净空</div>
             <div className="font-bold" style={{ color: statusColor }}>
-              {ik.reachable ? `${ik.minClearanceMm.toFixed(1)}mm` : '超界'}
+              {ik.reachable ? `${ik.minClearanceMm.toFixed(1)} mm` : '超界'}
             </div>
           </div>
         </div>
