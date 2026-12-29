@@ -76,7 +76,7 @@ const RoleRouter: React.FC = () => {
   );
 
   return (
-    <CommProvider>
+    <CommProvider workbenchRole={role}>
       <Suspense
         fallback={
           <div

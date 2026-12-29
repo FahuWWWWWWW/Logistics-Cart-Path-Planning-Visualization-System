@@ -636,11 +636,8 @@ export function migrateGroupToLatestBaseline(g: RouteGroup): RouteGroup {
   return replanGroupSegments(patched);
 }
 
-export function loadSavedGroupsStore(): PersistedGroupsStore | null {
+export function sanitizePersistedGroupsStore(parsed: any): PersistedGroupsStore | null {
   try {
-    const raw = localStorage.getItem(ROUTE_GROUPS_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.groups) || parsed.groups.length === 0) {
       return null;
     }
@@ -659,6 +656,9 @@ export function loadSavedGroupsStore(): PersistedGroupsStore | null {
         ...(sanitizeStartPoseOffset(g.startPoseOffset)
           ? { startPoseOffset: sanitizeStartPoseOffset(g.startPoseOffset) }
           : {}),
+        ...(g.missionConfig && typeof g.missionConfig === 'object'
+          ? { missionConfig: g.missionConfig }
+          : {}),
         blockedEdges: Array.isArray(g.blockedEdges) ? g.blockedEdges : [],
         obstacles: Array.isArray(g.obstacles) ? g.obstacles : [],
         segments: g.segments.map((s: RouteSegmentConfig, idx: number) => ({
@@ -675,6 +675,16 @@ export function loadSavedGroupsStore(): PersistedGroupsStore | null {
       ? parsed.activeGroupId
       : validGroups[0].id;
     return { schemaVersion: ROUTE_GROUPS_SCHEMA_VERSION, activeGroupId, groups: validGroups };
+  } catch {
+    return null;
+  }
+}
+
+export function loadSavedGroupsStore(): PersistedGroupsStore | null {
+  try {
+    const raw = localStorage.getItem(ROUTE_GROUPS_STORAGE_KEY);
+    if (!raw) return null;
+    return sanitizePersistedGroupsStore(JSON.parse(raw));
   } catch {
     return null;
   }

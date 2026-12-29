@@ -8,16 +8,17 @@ import { execSync, spawn } from 'node:child_process';
 import { SerialBridge } from './serialBridge.mjs';
 import { QrSerialBridge } from './qrBridge.mjs';
 import { loadPortPrefs, savePortPrefs } from './portPrefs.mjs';
+import { getRouteStorePath, loadSharedRouteStore, saveSharedRouteStore } from './routeStore.mjs';
 import { OtaUpdater } from './otaUpdater.mjs';
 import { createLanBeacon, LAN_BEACON_PORT } from './lanBeacon.mjs';
 import { discoverLanDevices } from './visionDiscover.mjs';
 
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes = 16384) {
   return new Promise((resolve, reject) => {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 16384) reject(new Error('请求体过大'));
+      if (raw.length > maxBytes) reject(new Error('请求体过大'));
     });
     req.on('end', () => {
       if (!raw.trim()) return resolve({});
@@ -178,6 +179,7 @@ export async function startWorkbenchServer(options = {}) {
 
   const bridge = new SerialBridge();
   const qrBridge = new QrSerialBridge();
+  const routeStorePath = options.routeStorePath || getRouteStorePath();
   const [driver] = await Promise.all([bridge.init(), qrBridge.init()]);
   qrBridge.bindH7Bridge(bridge);
   let lanBeacon = null;
@@ -282,6 +284,34 @@ export async function startWorkbenchServer(options = {}) {
           const prefs = savePortPrefs(body);
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: true, prefs }));
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+        }
+        return;
+      }
+    }
+
+    // 车上树莓派路线组单一真源共享库（电控 PC 显式发布，7 寸屏 / 视觉 PC 自动拉取）
+    if (pathname === '/api/route-store') {
+      if (req.method === 'GET') {
+        const snapshot = loadSharedRouteStore(routeStorePath);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, ...snapshot }));
+        return;
+      }
+      if (req.method === 'POST') {
+        try {
+          const body = await readJsonBody(req, 2 * 1024 * 1024);
+          const saved = saveSharedRouteStore(body, routeStorePath);
+          bridge.broadcast({
+            kind: 'route_store_updated',
+            rev: saved.rev,
+            updatedAt: saved.updatedAt,
+            updatedBy: saved.updatedBy,
+          });
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: true, ...saved }));
         } catch (err) {
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));

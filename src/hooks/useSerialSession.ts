@@ -13,8 +13,10 @@ import {
   ParkingId,
   ProtocolFrame,
   RouteSegmentConfig,
+  RouteStoreUpdateNotice,
   SerialConfig,
   SerialTransportMode,
+  WorkbenchRole,
 } from '../types';
 import { MOCK_H7_PORT_PATH } from '../../server/mockH7Device.mjs';
 import { H7SerialClient } from '../core/serialProtocol';
@@ -54,6 +56,7 @@ export interface RaceRunnerState {
 
 interface UseSerialSessionOptions {
   startParking: ParkingId;
+  workbenchRole?: WorkbenchRole;
   taskInfo: ParsedTaskCode | null;
   onTaskCodeReceived: (raw: string) => void;
   setStats: React.Dispatch<React.SetStateAction<RaceStats>>;
@@ -68,7 +71,21 @@ const DEFAULT_MOCK_FAULTS: MockFaultConfig = {
 };
 
 export function useSerialSession(options: UseSerialSessionOptions) {
-  const { startParking, taskInfo, onTaskCodeReceived, setStats, onToast } = options;
+  const {
+    startParking,
+    workbenchRole = 'pc',
+    taskInfo,
+    onTaskCodeReceived,
+    setStats,
+    onToast,
+  } = options;
+
+  const clientRole: 'pi' | 'pc' = workbenchRole === 'pi' ? 'pi' : 'pc';
+  const clientLabel = clientRole === 'pi' ? 'Pi 7寸屏' : 'PC 工程台';
+  const clientRoleRef = useRef<'pi' | 'pc'>(clientRole);
+  clientRoleRef.current = clientRole;
+  const clientLabelRef = useRef<string>(clientLabel);
+  clientLabelRef.current = clientLabel;
 
   const startParkingRef = useRef<ParkingId>(startParking);
   startParkingRef.current = startParking;
@@ -115,7 +132,21 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     clients: 0,
     reconnecting: false,
     targetPort: null,
+    clientId: null,
+    isController: true,
+    controllerId: null,
+    controllerRole: null,
+    controllerLabel: null,
   });
+  const [sharedRouteMeta, setSharedRouteMeta] = useState<RouteStoreUpdateNotice | null>(null);
+  const routeStoreListenersRef = useRef<Set<(notice: RouteStoreUpdateNotice) => void>>(new Set());
+
+  const subscribeRouteStoreUpdates = useCallback((cb: (notice: RouteStoreUpdateNotice) => void) => {
+    routeStoreListenersRef.current.add(cb);
+    return () => {
+      routeStoreListenersRef.current.delete(cb);
+    };
+  }, []);
   const [bridgeLoading, setBridgeLoading] = useState(false);
   const [mcuAutoConnectOnBoot, setMcuAutoConnectOnBootState] = useState(false);
   const autoAttachedOnceRef = useRef(false);
@@ -697,7 +728,21 @@ export function useSerialSession(options: UseSerialSessionOptions) {
         remoteOpen: meta.remoteOpen,
         remotePort: meta.remotePort !== null ? meta.remotePort : prev.remotePort,
         clients: meta.clients > 0 ? meta.clients : prev.clients,
+        reconnecting: meta.reconnecting !== undefined ? meta.reconnecting : prev.reconnecting,
+        targetPort: meta.targetPort !== undefined ? meta.targetPort : prev.targetPort,
+        clientId: meta.clientId !== undefined ? meta.clientId : prev.clientId,
+        isController: meta.isController !== undefined ? meta.isController : prev.isController,
+        controllerId: meta.controllerId !== undefined ? meta.controllerId : prev.controllerId,
+        controllerRole: meta.controllerRole !== undefined ? meta.controllerRole : prev.controllerRole,
+        controllerLabel: meta.controllerLabel !== undefined ? meta.controllerLabel : prev.controllerLabel,
       }));
+    });
+
+    const unsubRouteStore = client.onRouteStoreUpdated((notice) => {
+      setSharedRouteMeta(notice);
+      for (const cb of routeStoreListenersRef.current) {
+        cb(notice);
+      }
     });
 
     return () => {
@@ -705,6 +750,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
       unsubConn();
       unsubFrame();
       unsubMeta();
+      unsubRouteStore();
       clearDwellTimer();
     };
   }, [client, enterDwellAndNext, onTaskCodeReceived, onToast, setStats, startRecording, stopRecording, stopSequentialRace]);
@@ -745,7 +791,11 @@ export function useSerialSession(options: UseSerialSessionOptions) {
         if ((res.open || res.reconnecting) && !client.isConnected() && !autoAttachedOnceRef.current) {
           autoAttachedOnceRef.current = true;
           client
-            .connectBridge(bridgeUrl, res.port || res.targetPort || '', serialConfig, { attachIfOpen: true })
+            .connectBridge(bridgeUrl, res.port || res.targetPort || '', serialConfig, {
+              attachIfOpen: true,
+              role: clientRoleRef.current,
+              label: clientLabelRef.current,
+            })
             .catch(() => {});
         }
 
@@ -780,7 +830,11 @@ export function useSerialSession(options: UseSerialSessionOptions) {
         const targetPort = bridgeMeta.remoteOpen && bridgeMeta.remotePort
           ? bridgeMeta.remotePort
           : selectedBridgePort;
-        await client.connectBridge(bridgeUrl, targetPort, serialConfig, { attachIfOpen: true });
+        await client.connectBridge(bridgeUrl, targetPort, serialConfig, {
+          attachIfOpen: true,
+          role: clientRoleRef.current,
+          label: clientLabelRef.current,
+        });
         if (mcuAutoConnectOnBoot && targetPort && targetPort !== MOCK_H7_PORT_PATH) {
           const origin = H7SerialClient.bridgeHttpOrigin(bridgeUrl);
           fetch(`${origin}/api/serial/prefs`, {
@@ -1248,6 +1302,85 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     URL.revokeObjectURL(url);
   }, [logs]);
 
+  // 在线时切换 PC / Pi 角色，自动同步客户端身份给串口桥
+  useEffect(() => {
+    if (isConnected && transportMode === 'ws-bridge') {
+      void client.identifyClient(clientRole, clientLabel);
+    }
+  }, [client, isConnected, transportMode, clientRole, clientLabel]);
+
+  // 单机 USB / 本地虚拟车永远是主控；远程串口桥严格按服务端双态锁判定
+  const isController =
+    transportMode !== 'ws-bridge' ? true : bridgeMeta.isController !== false;
+  const isReadonlyObserver =
+    isConnected && transportMode === 'ws-bridge' && !isController;
+
+  const claimControl = useCallback(
+    async (customLabel?: string): Promise<boolean> => {
+      if (transportMode !== 'ws-bridge' || !isConnected) return true;
+      try {
+        const res = await client.claimControl(clientRoleRef.current, customLabel || clientLabelRef.current);
+        setBridgeMeta((prev) => ({
+          ...prev,
+          isController: Boolean(res?.isController ?? true),
+          controllerId: res?.controllerId ?? prev.controllerId,
+          controllerRole: res?.controllerRole ?? clientRoleRef.current,
+          controllerLabel: res?.controllerLabel ?? (customLabel || clientLabelRef.current),
+        }));
+        onToast?.(`已接管整车写主控权（${customLabel || clientLabelRef.current}）`, 'success');
+        return true;
+      } catch (err: any) {
+        onToast?.(`接管主控失败: ${err?.message ?? err}`, 'error');
+        return false;
+      }
+    },
+    [client, transportMode, isConnected, onToast]
+  );
+
+  const releaseControl = useCallback(async (): Promise<boolean> => {
+    if (transportMode !== 'ws-bridge' || !isConnected) return false;
+    try {
+      const res = await client.releaseControl();
+      setBridgeMeta((prev) => ({
+        ...prev,
+        isController: Boolean(res?.isController ?? false),
+        controllerId: res?.controllerId ?? null,
+        controllerRole: res?.controllerRole ?? null,
+        controllerLabel: res?.controllerLabel ?? null,
+      }));
+      onToast?.('已切换为「只读围观」态（写指令已锁定，急停与视觉调参随时可用）', 'info');
+      return true;
+    } catch (err: any) {
+      onToast?.(`切换只读围观失败: ${err?.message ?? err}`, 'error');
+      return false;
+    }
+  }, [client, transportMode, isConnected, onToast]);
+
+  const publishRouteStoreToBridge = useCallback(
+    async (store: unknown, updatedBy?: string) => {
+      const res = await H7SerialClient.publishSharedRouteStore(
+        bridgeUrl,
+        store,
+        updatedBy || clientLabelRef.current
+      );
+      setSharedRouteMeta(res);
+      return res;
+    },
+    [bridgeUrl]
+  );
+
+  const fetchRouteStoreFromBridge = useCallback(async () => {
+    const res = await H7SerialClient.fetchSharedRouteStore(bridgeUrl);
+    if (res.hasStore) {
+      setSharedRouteMeta({
+        rev: res.rev,
+        updatedAt: res.updatedAt,
+        updatedBy: res.updatedBy,
+      });
+    }
+    return res;
+  }, [bridgeUrl]);
+
   return {
     client,
     isSupported: H7SerialClient.isWebSerialSupported(),
@@ -1261,6 +1394,14 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     bridgeMeta,
     bridgeLoading,
     refreshBridgePorts,
+    isController,
+    isReadonlyObserver,
+    claimControl,
+    releaseControl,
+    sharedRouteMeta,
+    publishRouteStoreToBridge,
+    fetchRouteStoreFromBridge,
+    subscribeRouteStoreUpdates,
     serialConfig,
     setSerialConfig,
     isConnected,

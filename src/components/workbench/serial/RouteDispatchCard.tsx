@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   ClipboardCopy,
+  CloudDownload,
+  CloudUpload,
   Crosshair,
   Database,
   Play,
@@ -18,6 +20,7 @@ import {
 import { RouteSegmentConfig } from '../../../types';
 import { buildMissionPresetPatches } from '../../../core/missionPlaybook';
 import { resolveMcuStartRouteIdx } from '../../../core/routeAnalytics';
+import { ROUTE_GROUPS_SCHEMA_VERSION, sanitizePersistedGroupsStore } from '../../../core/routeGroupBuilder';
 import { telemetryStore } from '../../../core/telemetryStore';
 import { useAppToast } from '../../../contexts/AppToastContext';
 import { useComm } from '../../../contexts/CommContext';
@@ -78,9 +81,14 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
   const [armDyMm, setArmDyMm] = useState(0);
   const [rawInput, setRawInput] = useState('');
   const [confirmRunningReset, setConfirmRunningReset] = useState(false);
+  const [routeSyncBusy, setRouteSyncBusy] = useState(false);
 
   const {
     isConnected,
+    isReadonlyObserver,
+    sharedRouteMeta,
+    publishRouteStoreToBridge,
+    fetchRouteStoreFromBridge,
     raceRunner,
     flashSyncing,
     blackbox,
@@ -92,6 +100,50 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
     sendArmOffset,
     sendRawLine,
   } = serial;
+
+  const writeLocked = !isConnected || isReadonlyObserver;
+
+  const handlePublishRoutesToCar = async () => {
+    setRouteSyncBusy(true);
+    try {
+      const storePayload = {
+        schemaVersion: ROUTE_GROUPS_SCHEMA_VERSION,
+        activeGroupId: planner.activeGroup.id,
+        groups: planner.groups,
+      };
+      const res = await publishRouteStoreToBridge(storePayload, '电控 PC');
+      pushToast(`已将 ${planner.groups.length} 组路线推送到车上共享库 v${res.rev}，7 寸屏将自动拉取`, 'success');
+    } catch (err: any) {
+      pushToast(`推送路线到车上失败: ${err?.message ?? err}`, 'error');
+    } finally {
+      setRouteSyncBusy(false);
+    }
+  };
+
+  const handlePullRoutesFromCar = async () => {
+    setRouteSyncBusy(true);
+    try {
+      const res = await fetchRouteStoreFromBridge();
+      if (!res.hasStore || !res.store) {
+        pushToast('车上共享路线库暂无已发布版本（请电控先点「推送到车上」）', 'info');
+        return;
+      }
+      const clean = sanitizePersistedGroupsStore(res.store);
+      if (!clean) {
+        pushToast('车上路线库数据格式不兼容，未能加载', 'warning');
+        return;
+      }
+      planner.loadRouteGroupsFile(clean.groups, clean.activeGroupId);
+      pushToast(
+        `已从车上拉取共享路线 v${res.rev}（${clean.groups.length} 组 · 由 ${res.updatedBy || '车端'} 发布）`,
+        'success'
+      );
+    } catch (err: any) {
+      pushToast(`拉取车上路线失败: ${err?.message ?? err}`, 'error');
+    } finally {
+      setRouteSyncBusy(false);
+    }
+  };
 
   const isRunnerActive =
     raceRunner.status === 'waiting_ack' ||
@@ -128,7 +180,7 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
         <div className="grid grid-cols-2 gap-1.5">
           <button
             onClick={() => onStartSequentialRace(0)}
-            disabled={!isConnected || isRunnerActive}
+            disabled={writeLocked || isRunnerActive}
             className="wb-btn wb-btn-primary"
           >
             <Play className="w-3.5 h-3.5" />
@@ -136,7 +188,7 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
           </button>
           <button
             onClick={() => onSendSingleSegment(planner.segments[planner.selectedSegmentIndex])}
-            disabled={!isConnected || !planner.segments[planner.selectedSegmentIndex]}
+            disabled={writeLocked || !planner.segments[planner.selectedSegmentIndex]}
             className="wb-btn"
           >
             <Send className="w-3.5 h-3.5" />
@@ -181,7 +233,7 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
                     .sendStart(parkNum, startTarget.routeIdx)
                     .catch(() => {})
                 }
-                disabled={!isConnected}
+                disabled={writeLocked}
                 className={`wb-btn text-[11px] ${startTarget.isFlashSlot ? 'wb-btn-cyan' : ''}`}
                 title={
                   startTarget.isFlashSlot
@@ -204,7 +256,7 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
           </button>
           <button
             onClick={() => serial.client.sendReset().catch(() => {})}
-            disabled={!isConnected}
+            disabled={writeLocked}
             className="wb-btn text-[11px]"
             title="仅向下位机发送 RESET 帧"
           >
@@ -288,16 +340,16 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
           <div className="grid grid-cols-3 gap-1.5">
             <button
               onClick={onSaveRouteToFlash}
-              disabled={!isConnected || flashSyncing || isRunnerActive}
+              disabled={writeLocked || flashSyncing || isRunnerActive}
               className="wb-btn wb-btn-primary col-span-2 text-[11px]"
-              title="将当前激活路线组（含障碍绕行、原料/二维码随机位与微调）写入 STM32 W25Q64 Flash，掉电保存、上电优先加载"
+              title="将当前激活路线组（含障碍绕行、原料/二维码随机位与微调）写入 STM32 W25Q64 Flash，并同步到车上共享库"
             >
               <Zap className="w-3.5 h-3.5" />
               <span>{flashSyncing ? '正在写入 W25Q64…' : '一键固化到 MCU Flash'}</span>
             </button>
             <button
               onClick={onClearFlashRoute}
-              disabled={!isConnected || flashSyncing || isRunnerActive}
+              disabled={writeLocked || flashSyncing || isRunnerActive}
               className="wb-btn text-[11px]"
               style={{ color: 'var(--danger)' }}
               title="擦除板端 Flash 路线，恢复内置 .h 默认路线组"
@@ -305,6 +357,40 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
               <Trash2 className="w-3 h-3" />
               <span>清 Flash</span>
             </button>
+          </div>
+
+          {/* 车上树莓派 :8899 共享路线库显式发布 / 拉取（彻底解决多端 localStorage 路线漂移） */}
+          <div className="pt-1.5 border-t space-y-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="flex items-center justify-between gap-2 text-[10px]">
+              <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                车上共享路线库 (:8899)
+              </span>
+              <span className="font-mono-num" style={{ color: 'var(--text-muted)' }}>
+                {sharedRouteMeta?.rev ? `v${sharedRouteMeta.rev} · ${sharedRouteMeta.updatedBy || '已发布'}` : '未同步'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                disabled={routeSyncBusy}
+                onClick={() => void handlePublishRoutesToCar()}
+                className="wb-btn wb-btn-cyan text-[10.5px] !py-1"
+                title="将当前路线组显式发布到树莓派服务端，7 寸屏将自动拉取对齐（本地平时试错不会误覆盖车上）"
+              >
+                <CloudUpload className="w-3.5 h-3.5" />
+                <span>推送到车上</span>
+              </button>
+              <button
+                type="button"
+                disabled={routeSyncBusy}
+                onClick={() => void handlePullRoutesFromCar()}
+                className="wb-btn text-[10.5px] !py-1"
+                title="从树莓派服务端拉取最新已发布的路线组（视觉/电控随时同步）"
+              >
+                <CloudDownload className="w-3.5 h-3.5" />
+                <span>从车上拉取</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
-import { ParkingId } from '../types';
+import { ParkingId, WorkbenchRole } from '../types';
 import { getDefaultVisionBaseUrl } from '../core/visionClient';
 import { parseTaskCode } from '../utils/taskCode';
 import { useTaskCodeState } from '../hooks/useTaskCodeState';
@@ -28,8 +28,9 @@ const CommContext = createContext<CommContextValue | null>(null);
 
 export const CommProvider: React.FC<{
   startParking?: ParkingId;
+  workbenchRole?: WorkbenchRole;
   children: React.ReactNode;
-}> = ({ startParking = 'parking1', children }) => {
+}> = ({ startParking = 'parking1', workbenchRole = 'pc', children }) => {
   const { pushToast } = useAppToast();
   const { taskCode, taskInfo, handleTaskCodeChange } = useTaskCodeState();
   const { stats, setStats } = useRaceStats();
@@ -54,6 +55,7 @@ export const CommProvider: React.FC<{
 
   const serial = useSerialSession({
     startParking,
+    workbenchRole,
     taskInfo,
     onTaskCodeReceived: (raw) => {
       handleTaskCodeChange(raw);

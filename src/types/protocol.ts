@@ -175,6 +175,18 @@ export interface BridgeMeta {
   clients: number;
   reconnecting?: boolean;
   targetPort?: string | null;
+  /** 多端协同主控锁状态（1 写主控 + N 只读围观） */
+  clientId?: string | null;
+  isController?: boolean;
+  controllerId?: string | null;
+  controllerRole?: 'pi' | 'pc' | null;
+  controllerLabel?: string | null;
+}
+
+export interface RouteStoreUpdateNotice {
+  rev: number;
+  updatedAt: string | null;
+  updatedBy: string | null;
 }
 
 export interface LogEntry {

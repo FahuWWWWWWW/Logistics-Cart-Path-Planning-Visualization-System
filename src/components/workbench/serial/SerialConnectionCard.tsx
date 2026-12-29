@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
   Cpu,
+  Eye,
   OctagonAlert,
   Plug,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Unplug,
   Usb,
   Users,
@@ -48,6 +50,10 @@ export const SerialConnectionCard: React.FC = () => {
     bridgeMeta,
     bridgeLoading,
     refreshBridgePorts,
+    isController,
+    isReadonlyObserver,
+    claimControl,
+    releaseControl,
     serialConfig,
     setSerialConfig,
     connect,
@@ -97,6 +103,60 @@ export const SerialConnectionCard: React.FC = () => {
             : '未连接'}
         </span>
       </div>
+
+      {/* 多端协同双态锁条（电控主控调试 vs 视觉只读围观 · 任何端永远可拍 E-STOP 与调 :8080 视觉） */}
+      {isConnected && transportMode === 'ws-bridge' && (
+        <div
+          className="px-2 py-1.5 border-2 flex items-center justify-between gap-2 text-[10.5px]"
+          style={{
+            backgroundColor: isReadonlyObserver ? 'var(--bg-elevated)' : 'var(--color-ink)',
+            borderColor: 'var(--border-strong)',
+            color: isReadonlyObserver ? 'var(--text-primary)' : 'var(--color-aged-paper)',
+          }}
+        >
+          <div className="min-w-0 flex items-center gap-1.5">
+            {isReadonlyObserver ? (
+              <Eye className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-poster-red)' }} />
+            ) : (
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-gold)' }} />
+            )}
+            <div className="min-w-0 leading-tight">
+              <div className="font-black truncate">
+                {isReadonlyObserver
+                  ? `只读围观 · 主控: ${bridgeMeta.controllerLabel || '他端'}`
+                  : `主控调试中 · ${bridgeMeta.clients} 端在线`}
+              </div>
+              <div
+                className="text-[9.5px] truncate"
+                style={{ color: isReadonlyObserver ? 'var(--text-muted)' : 'var(--color-gold)' }}
+              >
+                {isReadonlyObserver
+                  ? '已锁写指令防打架 · 急停与 :8080 视觉随时可用'
+                  : '唯一允许发车与响应 LIDAR 下发 RAM'}
+              </div>
+            </div>
+          </div>
+          {isController ? (
+            <button
+              type="button"
+              onClick={() => void releaseControl()}
+              className="wb-btn !py-0.5 !px-2 text-[10px] shrink-0"
+              title="交出整车写主控权，切换为只读围观态（适合视觉调参旁观）"
+            >
+              切只读围观
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void claimControl('PC 工程台')}
+              className="wb-btn wb-btn-primary !py-0.5 !px-2 text-[10px] shrink-0"
+              title="平滑接管整车写主控权（原主控将自动降为只读围观）"
+            >
+              接管主控
+            </button>
+          )}
+        </div>
+      )}
 
       {/* 通道切换：Electron 桌面端走本机 COM / Pi WS；浏览器走 Web Serial / 串口桥 */}
       {isDesktop ? (

@@ -242,6 +242,13 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
         );
         return 'offline';
       }
+      if (serial.isReadonlyObserver) {
+        pushToast(
+          `只读围观态：已在本地地图同步避障预演（由主控「${serial.bridgeMeta.controllerLabel || '车端'}」负责 RAM 放行）`,
+          'info'
+        );
+        return 'offline';
+      }
       const startPose = getEffectiveStartPose(
         safety.group.startParking,
         safety.group.startPoseOffset
@@ -1556,6 +1563,19 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
                             [{ id: planner.activeGroupId, fingerprint: activeGroupFingerprint }],
                             'flash'
                           );
+                          // 固化到 H7 Flash 成功时顺带同步至树莓派 :8899 共享路线库，确保 7 寸屏零漂移
+                          if (serial.transportMode === 'ws-bridge') {
+                            void serial
+                              .publishRouteStoreToBridge(
+                                {
+                                  schemaVersion: 8,
+                                  activeGroupId: planner.activeGroup.id,
+                                  groups: planner.groups,
+                                },
+                                '电控 PC (Flash同步)'
+                              )
+                              .catch(() => {});
+                          }
                         }
                       }}
                       onClearFlashRoute={async () => {

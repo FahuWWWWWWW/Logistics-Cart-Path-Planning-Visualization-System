@@ -7,6 +7,33 @@ import { MOCK_H7_PORT_PATH, MockH7Device } from './mockH7Device.mjs';
 const execFileAsync = promisify(execFile);
 const JSON_LINE_MAX_LEN = 2048;
 
+/**
+ * 判定一帧上位机 TX 指令是否允许非主控（只读围观）端直接发送：
+ * - 急停 EMERGENCY_STOP 或 priority=true 永远放行（安全第一）
+ * - 纯查询/心跳（PING / REQ_DIAG / REQ_BLACKBOX / LIDAR_CTRL(status)）放行，不改变车体运动状态
+ */
+function isAlwaysAllowedTxLine(line, priority = false) {
+  if (priority) return true;
+  try {
+    const parsed = JSON.parse(String(line || '').trim());
+    const type = String(parsed?.type || '').toUpperCase();
+    if (
+      type === 'EMERGENCY_STOP' ||
+      type === 'PING' ||
+      type === 'REQ_DIAG' ||
+      type === 'REQ_BLACKBOX'
+    ) {
+      return true;
+    }
+    if (type === 'LIDAR_CTRL' && parsed?.data?.action === 'status') {
+      return true;
+    }
+  } catch {
+    // 非法 JSON 仍交由主控检查拦截
+  }
+  return false;
+}
+
 let serialportPkg = null;
 let serialportChecked = false;
 
@@ -33,6 +60,9 @@ async function loadSerialPortPkg() {
 export class SerialBridge {
   constructor() {
     this.clients = new Set();
+    this.clientMeta = new Map();
+    this.controllerWs = null;
+    this.clientSeq = 0;
     this.driver = 'uninitialized';
     this.isOpen = false;
     this.currentPortPath = null;
@@ -144,6 +174,54 @@ export class SerialBridge {
     return this.driver;
   }
 
+  getControlSummary() {
+    const ctrl = this.controllerWs ? this.clientMeta.get(this.controllerWs) : null;
+    return {
+      controllerId: ctrl?.id ?? null,
+      controllerRole: ctrl?.role ?? null,
+      controllerLabel: ctrl?.label ?? null,
+      clients: this.clients.size,
+    };
+  }
+
+  getControlPayloadFor(ws) {
+    const meta = this.clientMeta.get(ws);
+    return {
+      ...this.getControlSummary(),
+      clientId: meta?.id ?? null,
+      isController: Boolean(ws && this.controllerWs === ws),
+    };
+  }
+
+  broadcastControlState(reason = '') {
+    for (const clientWs of this.clients) {
+      if (clientWs.readyState === 1) {
+        clientWs.send(
+          JSON.stringify({
+            kind: 'control',
+            ...this.getControlPayloadFor(clientWs),
+            ...(reason ? { reason } : {}),
+          })
+        );
+      }
+    }
+  }
+
+  reassignControllerOnLeave() {
+    // 当前主控离场后：优先回落给在线的树莓派 7 寸屏，其次顺延给最早在线的客户端
+    let fallbackPi = null;
+    let firstClient = null;
+    for (const clientWs of this.clients) {
+      if (!firstClient) firstClient = clientWs;
+      const meta = this.clientMeta.get(clientWs);
+      if (meta?.role === 'pi') {
+        fallbackPi = clientWs;
+        break;
+      }
+    }
+    this.controllerWs = fallbackPi ?? firstClient ?? null;
+  }
+
   getStatus() {
     return {
       driver: this.driver,
@@ -154,6 +232,7 @@ export class SerialBridge {
       platform: process.platform,
       reconnecting: this.reconnecting,
       targetPort: this.desiredPortPath,
+      ...this.getControlSummary(),
     };
   }
 
@@ -623,9 +702,28 @@ export class SerialBridge {
 
     wss.on('connection', async (ws) => {
       this.clients.add(ws);
+      this.clientSeq += 1;
+      const defaultMeta = {
+        id: `c${this.clientSeq}`,
+        role: 'pc',
+        label: `客户端 #${this.clientSeq}`,
+      };
+      this.clientMeta.set(ws, defaultMeta);
+      // 首个连入的客户端自动成为写主控；后续连入默认进入只读围观，绝不暗中抢占控制权
+      if (!this.controllerWs) {
+        this.controllerWs = ws;
+      }
+
       const ports = await this.listPorts().catch(() => []);
-      ws.send(JSON.stringify({ kind: 'welcome', ...this.getStatus(), ports }));
-      this.broadcast({ kind: 'clients', count: this.clients.size }, ws);
+      ws.send(
+        JSON.stringify({
+          kind: 'welcome',
+          ...this.getStatus(),
+          ...this.getControlPayloadFor(ws),
+          ports,
+        })
+      );
+      this.broadcastControlState();
 
       ws.on('message', async (raw) => {
         let msg;
@@ -645,6 +743,53 @@ export class SerialBridge {
 
         try {
           switch (msg.kind) {
+            case 'hello': {
+              const cur = this.clientMeta.get(ws) ?? defaultMeta;
+              const role = msg.role === 'pi' ? 'pi' : 'pc';
+              const label =
+                typeof msg.label === 'string' && msg.label.trim()
+                  ? msg.label.trim().slice(0, 32)
+                  : role === 'pi'
+                    ? 'Pi 7寸屏'
+                    : cur.label;
+              this.clientMeta.set(ws, { ...cur, role, label });
+              if (msg.preferReadonly && this.controllerWs === ws && this.clients.size > 1) {
+                this.controllerWs = null;
+                this.reassignControllerOnLeave();
+              } else if (!this.controllerWs && !msg.preferReadonly) {
+                this.controllerWs = ws;
+              }
+              reply({ kind: 'hello_ok', ...this.getControlPayloadFor(ws) });
+              this.broadcastControlState();
+              break;
+            }
+            case 'claim_control': {
+              const cur = this.clientMeta.get(ws) ?? defaultMeta;
+              const role = msg.role === 'pi' ? 'pi' : cur.role;
+              const label =
+                typeof msg.label === 'string' && msg.label.trim()
+                  ? msg.label.trim().slice(0, 32)
+                  : cur.label;
+              this.clientMeta.set(ws, { ...cur, role, label });
+              const prevCtrl = this.controllerWs;
+              this.controllerWs = ws;
+              reply({ kind: 'control_ok', ...this.getControlPayloadFor(ws) });
+              this.broadcastControlState(
+                prevCtrl && prevCtrl !== ws ? `主控权已切换至 ${label}` : `${label} 已接管主控权`
+              );
+              break;
+            }
+            case 'release_control': {
+              if (this.controllerWs === ws) {
+                const cur = this.clientMeta.get(ws);
+                this.controllerWs = null;
+                reply({ kind: 'control_ok', ...this.getControlPayloadFor(ws) });
+                this.broadcastControlState(`${cur?.label ?? '原主控'} 已切为只读围观`);
+              } else {
+                reply({ kind: 'control_ok', ...this.getControlPayloadFor(ws) });
+              }
+              break;
+            }
             case 'ping':
               reply({ kind: 'pong', ts: Date.now() });
               break;
@@ -654,17 +799,51 @@ export class SerialBridge {
               break;
             }
             case 'open': {
+              if (!this.controllerWs) {
+                this.controllerWs = ws;
+              } else if (this.isOpen && this.controllerWs !== ws) {
+                const ctrlLabel = this.clientMeta.get(this.controllerWs)?.label ?? '主控端';
+                reply({
+                  kind: 'error',
+                  code: 'READONLY_CLIENT',
+                  message: `串口已由 [${ctrlLabel}] 打开，当前为只读围观态；如需切换串口请先点「接管主控」`,
+                });
+                break;
+              }
               const st = await this.openPort(msg.path, msg.config);
-              reply({ kind: 'open_ok', ...st });
+              reply({ kind: 'open_ok', ...st, ...this.getControlPayloadFor(ws) });
+              this.broadcastControlState();
               break;
             }
             case 'close': {
+              if (this.controllerWs && this.controllerWs !== ws) {
+                const ctrlLabel = this.clientMeta.get(this.controllerWs)?.label ?? '主控端';
+                reply({
+                  kind: 'error',
+                  code: 'READONLY_CLIENT',
+                  message: `当前为只读围观态，仅主控 [${ctrlLabel}] 可断开整车串口`,
+                });
+                break;
+              }
               await this.closePort('客户端请求断开');
-              reply({ kind: 'close_ok', ...this.getStatus() });
+              reply({ kind: 'close_ok', ...this.getStatus(), ...this.getControlPayloadFor(ws) });
               break;
             }
             case 'tx': {
-              await this.enqueueTx(String(msg.line ?? ''), Boolean(msg.priority), ws);
+              const lineStr = String(msg.line ?? '');
+              const isPriority = Boolean(msg.priority);
+              if (this.controllerWs !== ws && !isAlwaysAllowedTxLine(lineStr, isPriority)) {
+                const ctrlLabel = this.controllerWs
+                  ? this.clientMeta.get(this.controllerWs)?.label ?? '主控端'
+                  : '无主控';
+                reply({
+                  kind: 'error',
+                  code: 'READONLY_CLIENT',
+                  message: `当前为只读围观态，已拦截写指令（当前主控：${ctrlLabel}；急停随时可用，或点击「接管主控」）`,
+                });
+                break;
+              }
+              await this.enqueueTx(lineStr, isPriority, ws);
               reply({ kind: 'tx_ok' });
               break;
             }
@@ -677,8 +856,23 @@ export class SerialBridge {
       });
 
       ws.on('close', () => {
+        const wasController = this.controllerWs === ws;
+        const leftLabel = this.clientMeta.get(ws)?.label ?? '客户端';
         this.clients.delete(ws);
-        this.broadcast({ kind: 'clients', count: this.clients.size });
+        this.clientMeta.delete(ws);
+        if (wasController) {
+          this.reassignControllerOnLeave();
+        }
+        const nextLabel = this.controllerWs
+          ? this.clientMeta.get(this.controllerWs)?.label
+          : null;
+        this.broadcastControlState(
+          wasController
+            ? nextLabel
+              ? `${leftLabel} 已离线，主控权已自动交接给 ${nextLabel}`
+              : `${leftLabel} 已离线`
+            : ''
+        );
       });
     });
 

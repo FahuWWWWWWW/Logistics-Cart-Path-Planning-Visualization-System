@@ -17,7 +17,10 @@ import { planTopologySegment } from '../core/topology';
 import {
   createBuiltinRouteGroups,
   loadSavedGroupsStore,
+  PersistedGroupsStore,
   replanGroupSegments,
+  ROUTE_GROUPS_STORAGE_KEY,
+  sanitizePersistedGroupsStore,
 } from '../core/routeGroupBuilder';
 import { DEFAULT_MISSION_GLOBAL_CONFIG, sanitizeMissionGlobalConfig } from '../core/missionPlaybook';
 import {
@@ -82,18 +85,61 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
     }
   }, [qrScanner.status.forwardMode, qrScanner.setForwardMode]);
 
-  // 初始加载已保存/固化的基线路线组（支持在 7 寸屏现场切换 P1/P2 与接收动态雷达障碍重算）
+  // 加载路线组真源：默认读本机 localStorage，连上树莓派 :8899 后自动拉取服务端共享真源并监听热更新
+  const [syncedStore, setSyncedStore] = useState<PersistedGroupsStore | null>(() => loadSavedGroupsStore());
   const initialStore = useMemo(() => {
-    const saved = loadSavedGroupsStore();
-    const groups = saved?.groups?.length ? saved.groups : createBuiltinRouteGroups();
+    const groups = syncedStore?.groups?.length ? syncedStore.groups : createBuiltinRouteGroups();
     const activeIdx = Math.max(
       0,
-      groups.findIndex((g) => g.id === saved?.activeGroupId)
+      groups.findIndex((g) => g.id === syncedStore?.activeGroupId)
     );
     const activeGroup = groups[activeIdx] ?? groups[0];
     const missionCfg = sanitizeMissionGlobalConfig(activeGroup.missionConfig ?? DEFAULT_MISSION_GLOBAL_CONFIG);
     return { groups, activeGroup, activeIdx, missionCfg };
-  }, []);
+  }, [syncedStore]);
+
+  const pullSharedRoutesToPi = useCallback(
+    async (silentIfEmpty = true) => {
+      try {
+        const res = await serial.fetchRouteStoreFromBridge();
+        if (!res.hasStore || !res.store) return;
+        const clean = sanitizePersistedGroupsStore(res.store);
+        if (!clean) return;
+        setSyncedStore(clean);
+        try {
+          localStorage.setItem(ROUTE_GROUPS_STORAGE_KEY, JSON.stringify(clean));
+        } catch {
+          // ignore storage errors
+        }
+        const active = clean.groups.find((g) => g.id === clean.activeGroupId) ?? clean.groups[0];
+        if (active) {
+          setSelectedParking(active.startParking);
+          setLiveBlockedEdges(active.blockedEdges);
+          setLiveObstacles(active.obstacles);
+          if (active.missionConfig?.preStartLidarEnabled !== undefined) {
+            setLidarEnabled(Boolean(active.missionConfig.preStartLidarEnabled));
+          }
+        }
+        if (!silentIfEmpty) {
+          pushToast(
+            `已同步最新车上路线 v${res.rev}（${active?.name ?? `${clean.groups.length}组`} · ${res.updatedBy || '电控发布'}）`,
+            'success'
+          );
+        }
+      } catch {
+        // 离线或无共享库时静默使用本地基线
+      }
+    },
+    [serial, pushToast]
+  );
+
+  // 7 寸屏启动及每次收到电控发布广播时自动拉取最新路线真源
+  useEffect(() => {
+    void pullSharedRoutesToPi(true);
+    return serial.subscribeRouteStoreUpdates(() => {
+      void pullSharedRoutesToPi(false);
+    });
+  }, [serial, pullSharedRoutesToPi]);
 
   const [selectedParking, setSelectedParking] = useState<ParkingId>(initialStore.activeGroup.startParking);
   const [lidarEnabled, setLidarEnabled] = useState<boolean>(
@@ -314,6 +360,16 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
       setLiveBlockedEdges(mapped.blockedEdges);
       setLiveObstacles(mapped.obstacles);
 
+      // 若当前 7 寸屏处于只读围观态（电控 PC 正在桌面接管调雷达），只更新屏上障碍地图预览，绝不重复下发 RAM 撞车
+      if (serial.isReadonlyObserver) {
+        setLaunchPhase('running');
+        pushToast(
+          `只读围观：已同步雷达避障预演（由主控「${serial.bridgeMeta.controllerLabel || 'PC端'}」负责 RAM 放行）`,
+          'info'
+        );
+        return;
+      }
+
       const startPose = getEffectiveStartPose(
         safety.group.startParking,
         safety.group.startPoseOffset
@@ -430,9 +486,12 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
     };
   }, [handleIncomingPiLidarScan]);
 
-  /** 7 寸屏按住 0.5s 确认发车入口 */
-  const handleLaunchConfirmed = useCallback(() => {
+  /** 7 寸屏按住 0.5s 确认发车入口（若此时控制权临时在 PC 端，先自动抢回赛场发车唯一主控再发车） */
+  const handleLaunchConfirmed = useCallback(async () => {
     clearLaunchTimers();
+    if (serial.isConnected && serial.isReadonlyObserver) {
+      await serial.claimControl('Pi 7寸屏');
+    }
     if (!lidarEnabled) {
       if (serial.isConnected) {
         pushToast(`P${selectedParking === 'parking1' ? 1 : 2} 直发默认路线起跑！`, 'success');
@@ -473,6 +532,8 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
     initialStore.missionCfg.lidarServoExtendMs,
     initialStore.missionCfg.lidarScanTimeoutMs,
     serial.isConnected,
+    serial.isReadonlyObserver,
+    serial.claimControl,
     serial.client,
     resolveStartRouteIdx,
     pushToast,

@@ -5,6 +5,7 @@ import {
   MockFaultConfig,
   PROTOCOL_VERSION,
   ProtocolFrame,
+  RouteStoreUpdateNotice,
   SerialConfig,
   SerialTransportMode,
   TxFrameType,
@@ -55,6 +56,7 @@ export class H7SerialClient {
   private onLogCb: ((entry: LogEntry) => void) | null = null;
   private onConnCb: ((connected: boolean) => void) | null = null;
   private onBridgeMetaCb: ((meta: BridgeMeta) => void) | null = null;
+  private onRouteStoreUpdatedCb: ((notice: RouteStoreUpdateNotice) => void) | null = null;
 
   static isWebSerialSupported(): boolean {
     // Electron 桌面端无浏览器原生 Web Serial 选口弹窗，统一由内嵌原生 serialport 桥接驱动
@@ -192,6 +194,52 @@ export class H7SerialClient {
     };
   }
 
+  /** 从树莓派 / 串口桥服务端拉取最新共享路线组真源 */
+  static async fetchSharedRouteStore(wsUrl: string): Promise<{
+    hasStore: boolean;
+    rev: number;
+    updatedAt: string | null;
+    updatedBy: string | null;
+    store: unknown | null;
+  }> {
+    const origin = H7SerialClient.bridgeHttpOrigin(wsUrl);
+    const res = await fetch(`${origin}/api/route-store`, { cache: 'no-store' });
+    if (!res.ok) {
+      throw new Error(`拉取车上路线库失败: HTTP ${res.status}`);
+    }
+    const json = await res.json();
+    return {
+      hasStore: Boolean(json?.hasStore),
+      rev: Number(json?.rev) || 0,
+      updatedAt: typeof json?.updatedAt === 'string' ? json.updatedAt : null,
+      updatedBy: typeof json?.updatedBy === 'string' ? json.updatedBy : null,
+      store: json?.store ?? null,
+    };
+  }
+
+  /** 将当前路线组显式发布到树莓派 / 串口桥共享真源，自动广播通知 7 寸屏与围观端 */
+  static async publishSharedRouteStore(
+    wsUrl: string,
+    store: unknown,
+    updatedBy = 'PC 工程台'
+  ): Promise<{ rev: number; updatedAt: string | null; updatedBy: string | null }> {
+    const origin = H7SerialClient.bridgeHttpOrigin(wsUrl);
+    const res = await fetch(`${origin}/api/route-store`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ store, updatedBy }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json?.ok) {
+      throw new Error(String(json?.error || `发布车上路线库失败: HTTP ${res.status}`));
+    }
+    return {
+      rev: Number(json.rev) || 1,
+      updatedAt: typeof json.updatedAt === 'string' ? json.updatedAt : null,
+      updatedBy: typeof json.updatedBy === 'string' ? json.updatedBy : updatedBy,
+    };
+  }
+
   /** 模式 1：本机 Web Serial 直连 */
   async connect(config: SerialConfig): Promise<void> {
     if (!H7SerialClient.isWebSerialSupported()) {
@@ -234,7 +282,12 @@ export class H7SerialClient {
     wsUrl: string,
     portPath: string,
     config: SerialConfig,
-    options?: { attachIfOpen?: boolean }
+    options?: {
+      attachIfOpen?: boolean;
+      role?: 'pi' | 'pc';
+      label?: string;
+      preferReadonly?: boolean;
+    }
   ): Promise<void> {
     if (this.activeMode !== null) {
       await this.disconnect(false);
@@ -291,6 +344,14 @@ export class H7SerialClient {
     await welcomePromise;
 
     try {
+      if (options?.role || options?.label) {
+        await this.sendBridgeControl('hello', {
+          role: options.role ?? 'pc',
+          label: options.label ?? (options.role === 'pi' ? 'Pi 7寸屏' : 'PC 工程台'),
+          preferReadonly: Boolean(options.preferReadonly),
+        }).catch(() => {});
+      }
+
       const alreadyOpenSame =
         options?.attachIfOpen &&
         welcomeMeta?.open &&
@@ -317,6 +378,29 @@ export class H7SerialClient {
       await this.disconnect(false);
       throw err;
     }
+  }
+
+  /** 向远程串口桥申报本端身份（Pi 7寸屏 / PC 工程台） */
+  async identifyClient(role: 'pi' | 'pc', label: string): Promise<void> {
+    if (this.activeMode !== 'ws-bridge' || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    await this.sendBridgeControl('hello', { role, label }).catch(() => {});
+  }
+
+  /** 接管整车写主控权（原主控平滑降级为只读围观） */
+  async claimControl(role: 'pi' | 'pc', label: string): Promise<any> {
+    return this.sendBridgeControl('claim_control', { role, label });
+  }
+
+  /** 主动交出写主控权，切换为只读围观态 */
+  async releaseControl(): Promise<any> {
+    return this.sendBridgeControl('release_control', {});
+  }
+
+  onRouteStoreUpdated(cb: (notice: RouteStoreUpdateNotice) => void): () => void {
+    this.onRouteStoreUpdatedCb = cb;
+    return () => {
+      if (this.onRouteStoreUpdatedCb === cb) this.onRouteStoreUpdatedCb = null;
+    };
   }
 
   private sendBridgeControl(kind: string, payload: Record<string, unknown> = {}): Promise<any> {
@@ -370,8 +454,38 @@ export class H7SerialClient {
           clients: Number(msg.clients ?? 1),
           reconnecting: Boolean(msg.reconnecting),
           targetPort: msg.targetPort ?? null,
+          clientId: msg.clientId ?? null,
+          isController: typeof msg.isController === 'boolean' ? msg.isController : true,
+          controllerId: msg.controllerId ?? null,
+          controllerRole: msg.controllerRole ?? null,
+          controllerLabel: msg.controllerLabel ?? null,
         });
         onWelcome?.(msg);
+        break;
+
+      case 'control':
+        this.onBridgeMetaCb?.({
+          driver: '',
+          remoteOpen: this.wsBridgeConnected,
+          remotePort: null,
+          clients: Number(msg.clients ?? 1),
+          clientId: msg.clientId ?? null,
+          isController: typeof msg.isController === 'boolean' ? msg.isController : undefined,
+          controllerId: msg.controllerId ?? null,
+          controllerRole: msg.controllerRole ?? null,
+          controllerLabel: msg.controllerLabel ?? null,
+        });
+        if (typeof msg.reason === 'string' && msg.reason.trim()) {
+          this.emitLog('SYS', `[多端协同] ${msg.reason}`, 'CONTROL_CHANGE');
+        }
+        break;
+
+      case 'route_store_updated':
+        this.onRouteStoreUpdatedCb?.({
+          rev: Number(msg.rev) || 0,
+          updatedAt: typeof msg.updatedAt === 'string' ? msg.updatedAt : null,
+          updatedBy: typeof msg.updatedBy === 'string' ? msg.updatedBy : null,
+        });
         break;
 
       case 'status':
@@ -382,6 +496,9 @@ export class H7SerialClient {
           clients: Number(msg.clients ?? 1),
           reconnecting: Boolean(msg.reconnecting),
           targetPort: msg.targetPort ?? null,
+          controllerId: msg.controllerId ?? null,
+          controllerRole: msg.controllerRole ?? null,
+          controllerLabel: msg.controllerLabel ?? null,
         });
         if (!msg.open && this.wsBridgeConnected) {
           this.wsBridgeConnected = false;

@@ -366,7 +366,7 @@ export const LidarScanCard: React.FC<LidarScanCardProps> = ({ lidar }) => {
             <div className="grid grid-cols-5 gap-1">
               <button
                 type="button"
-                disabled={!serial.isConnected || lidar.stage === 'calibrating'}
+                disabled={!serial.isConnected || serial.isReadonlyObserver || lidar.stage === 'calibrating'}
                 onClick={() => void serial.sendLidarCtrl('extend', { servoMs })}
                 className="wb-btn !py-1 !px-1 justify-center text-[9.5px] whitespace-nowrap"
                 title="齿条伸出至比赛位并锁止，检查雷达顶部气泡水平仪 <1° 居中"
@@ -375,7 +375,7 @@ export const LidarScanCard: React.FC<LidarScanCardProps> = ({ lidar }) => {
               </button>
               <button
                 type="button"
-                disabled={!serial.isConnected || lidar.stage === 'calibrating'}
+                disabled={!serial.isConnected || serial.isReadonlyObserver || lidar.stage === 'calibrating'}
                 onClick={() => void serial.sendLidarCtrl('retract', { servoMs })}
                 className="wb-btn !py-1 !px-1 justify-center text-[9.5px] whitespace-nowrap"
                 title="齿条缩回 300×300mm 检具框并微退 1° 卸力"
@@ -384,7 +384,7 @@ export const LidarScanCard: React.FC<LidarScanCardProps> = ({ lidar }) => {
               </button>
               <button
                 type="button"
-                disabled={!serial.isConnected || lidar.stage === 'calibrating'}
+                disabled={!serial.isConnected || serial.isReadonlyObserver || lidar.stage === 'calibrating'}
                 onClick={() => void serial.sendLidarCtrl('calibrate', { zone: 1, servoMs })}
                 className="wb-btn wb-btn-cyan !py-1 !px-1 justify-center text-[9.5px] whitespace-nowrap"
                 title="免拔杜邦线一键两点校准启停区 P1（自动切区→伸齿条→14圈校准→保存→收回）"
@@ -393,7 +393,7 @@ export const LidarScanCard: React.FC<LidarScanCardProps> = ({ lidar }) => {
               </button>
               <button
                 type="button"
-                disabled={!serial.isConnected || lidar.stage === 'calibrating'}
+                disabled={!serial.isConnected || serial.isReadonlyObserver || lidar.stage === 'calibrating'}
                 onClick={() => void serial.sendLidarCtrl('calibrate', { zone: 2, servoMs })}
                 className="wb-btn wb-btn-cyan !py-1 !px-1 justify-center text-[9.5px] whitespace-nowrap"
                 title="免拔杜邦线一键两点校准启停区 P2（自动切区→伸齿条→14圈校准→保存→收回）"
