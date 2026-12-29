@@ -44,8 +44,9 @@ Electron 跨平台独立桌面端 · 0 秒零缓存 OTA 极速热更新 · 所�
 
 <img src="docs/images/v25-pi-7inch-launch.png" alt="树莓派 7 寸触控发车赛场驾驶舱" width="100%" />
 
-> 📘 **下一阶段开发交接文档（v2.5.0 基线）**：
-> - 上位机 & 树莓派端侧交接文档：[**`docs/NEXT_PHASE_UPPER_COMPUTER_GUIDE.md`**](docs/NEXT_PHASE_UPPER_COMPUTER_GUIDE.md)
+> 📘 **团队协作 & 开发交接文档置顶入口**：
+> - 👥 **视觉 × 电控 × 7 寸屏 团队协同调车实战手册（必读）**：[**`docs/TEAM_COLLAB_PLAYBOOK.md`**](docs/TEAM_COLLAB_PLAYBOOK.md)（主控锁防打架 / 路线共享库 / 赛前 60 秒 SOP / 十大翻车排障）
+> - 上位机 & 树莓派端侧开发交接文档：[**`docs/NEXT_PHASE_UPPER_COMPUTER_GUIDE.md`**](docs/NEXT_PHASE_UPPER_COMPUTER_GUIDE.md)
 > - STM32H7 下位机固件交接文档：[**`docs/NEXT_PHASE_MCU_FIRMWARE_GUIDE.md`**](docs/NEXT_PHASE_MCU_FIRMWARE_GUIDE.md)
 
 ---
