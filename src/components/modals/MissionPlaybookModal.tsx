@@ -231,7 +231,8 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
             <ConPlaybookIcon className="w-5 h-5 shrink-0" />
             <div className="min-w-0">
               <h2 className="text-sm font-black tracking-wide truncate" style={{ color: 'var(--color-aged-paper)' }}>
-                赛程工作点剧本总表 · {planner.activeGroup.name}（{segments.length} 段）
+                赛程工作点剧本总表 · {planner.activeGroup.name}
+                {/\(\s*\d+\s*段\s*\)/.test(planner.activeGroup.name) ? '' : `（${segments.length} 段）`}
               </h2>
               <p className="text-[11px] truncate font-normal" style={{ color: 'var(--color-gold)' }}>
                 正交积木编排（介质 × 原子动作 × 动态码组 × 视觉校准 × SCARA 动作组），实时生成 32-bit{' '}
@@ -455,12 +456,15 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
           </div>
         </div>
 
-        {/* 主体横向总表（8~16 段一屏尽览） */}
-        <div className="flex-1 min-h-0 overflow-auto p-3" style={{ backgroundColor: 'var(--bg-app)' }}>
-          <div className="border-[3px]" style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}>
-            <table className="w-full border-collapse text-[11px]">
-              <thead>
-                <tr className="con-playbook-thead text-left sticky top-0 z-10">
+        {/* 主体横向总表（滚动容器紧贴表格边框，th 严格吸顶杜绝滚行漏顶） */}
+        <div className="flex-1 min-h-0 p-3 flex flex-col overflow-hidden" style={{ backgroundColor: 'var(--bg-app)' }}>
+          <div
+            className="flex-1 min-h-0 overflow-auto border-[3px]"
+            style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}
+          >
+            <table className="w-full border-separate border-spacing-0 text-[11px]">
+              <thead className="con-playbook-thead">
+                <tr className="text-left">
                   <th className="py-2.5 px-2.5 font-display text-[11px] uppercase tracking-wider w-[170px]">
                     段 / 目标工作点
                   </th>
@@ -492,13 +496,11 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                   const timeoutMs = missionConfig.lidarScanTimeoutMs ?? 3500;
                   return (
                     <tr
-                      className="border-b-[3px]"
                       style={{
-                        borderColor: 'var(--border-strong)',
                         backgroundColor: lidarOn ? 'rgba(212, 168, 67, 0.16)' : 'var(--bg-elevated)',
                       }}
                     >
-                      <td className="py-2.5 px-2.5 align-top">
+                      <td className="py-2.5 px-2.5 align-top border-b-[3px]" style={{ borderColor: 'var(--border-strong)' }}>
                         <div className="flex items-center gap-1.5">
                           <span
                             className="inline-flex items-center justify-center px-1.5 py-0.5 font-display text-[10px] font-black shrink-0"
@@ -531,7 +533,7 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                         </div>
                       </td>
 
-                      <td className="py-2.5 px-2 align-top">
+                      <td className="py-2.5 px-2 align-top border-b-[3px]" style={{ borderColor: 'var(--border-strong)' }}>
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
@@ -548,7 +550,7 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                         </div>
                       </td>
 
-                      <td className="py-2.5 px-2 align-top font-mono-num">
+                      <td className="py-2.5 px-2 align-top font-mono-num border-b-[3px]" style={{ borderColor: 'var(--border-strong)' }}>
                         <div className="flex items-center gap-1.5">
                           <span className="font-sans text-[10px]" style={{ color: 'var(--text-muted)' }}>舵机伸出</span>
                           <input
@@ -572,7 +574,7 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                         </div>
                       </td>
 
-                      <td className="py-2.5 px-2 align-top font-mono-num">
+                      <td className="py-2.5 px-2 align-top font-mono-num border-b-[3px]" style={{ borderColor: 'var(--border-strong)' }}>
                         <div className="flex items-center gap-1.5">
                           <span className="font-sans text-[10px]" style={{ color: 'var(--text-muted)' }}>超时兜底</span>
                           <input
@@ -596,7 +598,7 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                         </div>
                       </td>
 
-                      <td className="py-2.5 px-2 align-top">
+                      <td className="py-2.5 px-2 align-top border-b-[3px]" style={{ borderColor: 'var(--border-strong)' }}>
                         <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
                           <span
                             className="px-1.5 py-0.5 font-mono-num font-black border"

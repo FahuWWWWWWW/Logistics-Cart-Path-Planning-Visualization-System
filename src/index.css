@@ -1132,22 +1132,27 @@ svg.lucide {
     --con-accent-ink: var(--color-gold);
   }
 
-  .con-playbook-thead {
+  .con-playbook-thead th {
+    position: sticky;
+    top: 0;
+    z-index: 20;
     background-color: var(--color-ink);
     color: var(--color-aged-paper);
     border-bottom: 4px solid var(--color-poster-red);
   }
-  .dark .con-playbook-thead {
+  .dark .con-playbook-thead th {
     background-color: var(--bg-elevated);
     color: var(--color-aged-paper);
     border-bottom: 4px solid var(--color-poster-red);
   }
 
   .con-playbook-row {
-    border-bottom: 1px solid rgba(26, 26, 26, 0.28);
     transition: background-color 80ms linear;
   }
-  .dark .con-playbook-row {
+  .con-playbook-row td {
+    border-bottom: 1px solid rgba(26, 26, 26, 0.28);
+  }
+  .dark .con-playbook-row td {
     border-bottom: 1px solid rgba(242, 232, 213, 0.22);
   }
   .con-playbook-row:nth-child(even) {
@@ -1155,9 +1160,11 @@ svg.lucide {
   }
   .con-playbook-row:hover {
     background-color: var(--bg-subtle);
+  }
+  .con-playbook-row:hover td:first-child {
     box-shadow: inset 4px 0 0 var(--color-poster-red);
   }
-  .dark .con-playbook-row:hover {
+  .dark .con-playbook-row:hover td:first-child {
     box-shadow: inset 4px 0 0 var(--color-gold);
   }
 
