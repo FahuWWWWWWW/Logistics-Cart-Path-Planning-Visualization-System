@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,6 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { SCARA_21_CFG, solveScara21IK } from '../../core/scaraKinematics';
+import { cubicEaseInOut, lerp } from '../../core/scaraMotion';
 import { VisionHealthResponse } from '../../core/visionClient';
 import { useComm } from '../../contexts/CommContext';
 import { useAppToast } from '../../contexts/AppToastContext';
@@ -73,7 +74,70 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
   const targetX = anchor.x + dxMm;
   const targetY = anchor.y + dyMm;
 
+  // 60fps 平滑摆臂动画状态（切换基准工位或填入视觉偏置时，从当前臂位丝滑摆动至目标落点）
+  const [animXY, setAnimXY] = useState<{ x: number; y: number }>({ x: targetX, y: targetY });
+  const [movingTrail, setMovingTrail] = useState<Array<{ x: number; y: number }>>([]);
+  const animXYRef = useRef<{ x: number; y: number }>(animXY);
+  animXYRef.current = animXY;
+  const firstMountRef = useRef(true);
+
+  useEffect(() => {
+    if (firstMountRef.current) {
+      firstMountRef.current = false;
+      animXYRef.current = { x: targetX, y: targetY };
+      setAnimXY({ x: targetX, y: targetY });
+      return;
+    }
+    const from = { ...animXYRef.current };
+    const dist = Math.hypot(targetX - from.x, targetY - from.y);
+    if (dist < 0.5) {
+      animXYRef.current = { x: targetX, y: targetY };
+      setAnimXY({ x: targetX, y: targetY });
+      setMovingTrail([]);
+      return;
+    }
+
+    const durationMs = Math.max(220, Math.min(460, 180 + dist * 1.1));
+    const t0 = performance.now();
+    let rafId = 0;
+    let cancelled = false;
+    const pts: Array<{ x: number; y: number }> = [from];
+
+    const stepFrame = (now: number) => {
+      if (cancelled) return;
+      const u = Math.min(1, (now - t0) / durationMs);
+      const e = cubicEaseInOut(u);
+      const nx = lerp(from.x, targetX, e);
+      const ny = lerp(from.y, targetY, e);
+      animXYRef.current = { x: nx, y: ny };
+      setAnimXY({ x: nx, y: ny });
+
+      const last = pts[pts.length - 1];
+      if (!last || Math.hypot(nx - last.x, ny - last.y) >= 4) {
+        pts.push({ x: nx, y: ny });
+        if (pts.length > 20) pts.shift();
+        setMovingTrail([...pts]);
+      }
+
+      if (u < 1) {
+        rafId = window.requestAnimationFrame(stepFrame);
+      } else {
+        animXYRef.current = { x: targetX, y: targetY };
+        setAnimXY({ x: targetX, y: targetY });
+        setMovingTrail([]);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(stepFrame);
+    return () => {
+      cancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [targetX, targetY]);
+
+  // 最终落点安全校验（用于按钮拦截），以及当前动画帧实时五连杆 IK（用于平滑渲染）
   const ik = useMemo(() => solveScara21IK(targetX, targetY, 0), [targetX, targetY]);
+  const liveIk = useMemo(() => solveScara21IK(animXY.x, animXY.y, 0), [animXY.x, animXY.y]);
 
   const visionTarget = visionOnline ? visionHealth?.target : undefined;
   const hasVisionPhys =
@@ -283,51 +347,64 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
             );
           })}
 
-          {/* 2.1 并联五连杆高清姿态（与左侧 4DOF 蓝图统一：金=主动杆 L1，亮纸白=从动杆 L2，红=肘关节） */}
-          {ik.elbowL && ik.elbowR && (
+          {/* 摆臂过程微轨迹弧线 */}
+          {movingTrail.length >= 2 && (
+            <polyline
+              fill="none"
+              stroke="#ffd166"
+              strokeOpacity={0.7}
+              strokeWidth={1.8}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              points={movingTrail.map((p) => `${toSvgX(p.x).toFixed(1)},${toSvgY(p.y).toFixed(1)}`).join(' ')}
+            />
+          )}
+
+          {/* 2.1 并联五连杆高清姿态（60fps 实时随 liveIk 丝滑摆臂） */}
+          {liveIk.elbowL && liveIk.elbowR && (
             <g>
               {/* 主动杆 L1 (左/右) */}
               <line
-                x1={toSvgX(ik.baseL.x)}
-                y1={toSvgY(ik.baseL.y)}
-                x2={toSvgX(ik.elbowL.x)}
-                y2={toSvgY(ik.elbowL.y)}
-                stroke={ik.safe ? '#e6bc5a' : '#ff3b30'}
+                x1={toSvgX(liveIk.baseL.x)}
+                y1={toSvgY(liveIk.baseL.y)}
+                x2={toSvgX(liveIk.elbowL.x)}
+                y2={toSvgY(liveIk.elbowL.y)}
+                stroke={liveIk.safe ? '#e6bc5a' : '#ff3b30'}
                 strokeWidth={3.6}
                 strokeLinecap="round"
               />
               <line
-                x1={toSvgX(ik.baseR.x)}
-                y1={toSvgY(ik.baseR.y)}
-                x2={toSvgX(ik.elbowR.x)}
-                y2={toSvgY(ik.elbowR.y)}
-                stroke={ik.safe ? '#e6bc5a' : '#ff3b30'}
+                x1={toSvgX(liveIk.baseR.x)}
+                y1={toSvgY(liveIk.baseR.y)}
+                x2={toSvgX(liveIk.elbowR.x)}
+                y2={toSvgY(liveIk.elbowR.y)}
+                stroke={liveIk.safe ? '#e6bc5a' : '#ff3b30'}
                 strokeWidth={3.6}
                 strokeLinecap="round"
               />
               {/* 从动杆 L2 (左/右) */}
               <line
-                x1={toSvgX(ik.elbowL.x)}
-                y1={toSvgY(ik.elbowL.y)}
-                x2={toSvgX(ik.ee.x)}
-                y2={toSvgY(ik.ee.y)}
-                stroke={ik.safe ? '#f5ebd6' : '#ff6b6b'}
+                x1={toSvgX(liveIk.elbowL.x)}
+                y1={toSvgY(liveIk.elbowL.y)}
+                x2={toSvgX(liveIk.ee.x)}
+                y2={toSvgY(liveIk.ee.y)}
+                stroke={liveIk.safe ? '#f5ebd6' : '#ff6b6b'}
                 strokeWidth={2.5}
                 strokeLinecap="round"
               />
               <line
-                x1={toSvgX(ik.elbowR.x)}
-                y1={toSvgY(ik.elbowR.y)}
-                x2={toSvgX(ik.ee.x)}
-                y2={toSvgY(ik.ee.y)}
-                stroke={ik.safe ? '#f5ebd6' : '#ff6b6b'}
+                x1={toSvgX(liveIk.elbowR.x)}
+                y1={toSvgY(liveIk.elbowR.y)}
+                x2={toSvgX(liveIk.ee.x)}
+                y2={toSvgY(liveIk.ee.y)}
+                stroke={liveIk.safe ? '#f5ebd6' : '#ff6b6b'}
                 strokeWidth={2.5}
                 strokeLinecap="round"
               />
               {/* 左右肘关节节点 */}
               <rect
-                x={toSvgX(ik.elbowL.x) - 4}
-                y={toSvgY(ik.elbowL.y) - 4}
+                x={toSvgX(liveIk.elbowL.x) - 4}
+                y={toSvgY(liveIk.elbowL.y) - 4}
                 width={8}
                 height={8}
                 fill="#e02424"
@@ -335,8 +412,8 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
                 strokeWidth={1.3}
               />
               <rect
-                x={toSvgX(ik.elbowR.x) - 4}
-                y={toSvgY(ik.elbowR.y) - 4}
+                x={toSvgX(liveIk.elbowR.x) - 4}
+                y={toSvgY(liveIk.elbowR.y) - 4}
                 width={8}
                 height={8}
                 fill="#e02424"
@@ -349,8 +426,8 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
           {/* 双电机基座 M1(L) / M2(R) + 清晰文字标注 */}
           <g>
             <rect
-              x={toSvgX(ik.baseL.x) - 6}
-              y={toSvgY(ik.baseL.y) - 6}
+              x={toSvgX(liveIk.baseL.x) - 6}
+              y={toSvgY(liveIk.baseL.y) - 6}
               width={12}
               height={12}
               fill="#141414"
@@ -358,8 +435,8 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
               strokeWidth={1.8}
             />
             <text
-              x={toSvgX(ik.baseL.x)}
-              y={toSvgY(ik.baseL.y) + 17}
+              x={toSvgX(liveIk.baseL.x)}
+              y={toSvgY(liveIk.baseL.y) + 17}
               textAnchor="middle"
               fill="#f5ebd6"
               fontSize={8.5}
@@ -369,8 +446,8 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
               M1(L)
             </text>
             <rect
-              x={toSvgX(ik.baseR.x) - 6}
-              y={toSvgY(ik.baseR.y) - 6}
+              x={toSvgX(liveIk.baseR.x) - 6}
+              y={toSvgY(liveIk.baseR.y) - 6}
               width={12}
               height={12}
               fill="#141414"
@@ -378,8 +455,8 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
               strokeWidth={1.8}
             />
             <text
-              x={toSvgX(ik.baseR.x)}
-              y={toSvgY(ik.baseR.y) + 17}
+              x={toSvgX(liveIk.baseR.x)}
+              y={toSvgY(liveIk.baseR.y) + 17}
               textAnchor="middle"
               fill="#f5ebd6"
               fontSize={8.5}
@@ -390,7 +467,7 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
             </text>
           </g>
 
-          {/* 末端目标落点十字靶心（不完全遮挡下方圆环） */}
+          {/* 目标落点固定十字靶心 + 实时末端圆点 */}
           <g>
             <line
               x1={toSvgX(targetX) - 10}
@@ -398,7 +475,8 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
               x2={toSvgX(targetX) + 10}
               y2={toSvgY(targetY)}
               stroke={ik.safe ? '#ffd166' : '#ff3b30'}
-              strokeWidth={1.4}
+              strokeOpacity={0.75}
+              strokeWidth={1.3}
             />
             <line
               x1={toSvgX(targetX)}
@@ -406,13 +484,14 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
               x2={toSvgX(targetX)}
               y2={toSvgY(targetY) + 10}
               stroke={ik.safe ? '#ffd166' : '#ff3b30'}
-              strokeWidth={1.4}
+              strokeOpacity={0.75}
+              strokeWidth={1.3}
             />
             <circle
-              cx={toSvgX(targetX)}
-              cy={toSvgY(targetY)}
-              r={4.2}
-              fill={ik.safe ? '#ffd166' : '#ff3b30'}
+              cx={toSvgX(animXY.x)}
+              cy={toSvgY(animXY.y)}
+              r={4.5}
+              fill={liveIk.safe ? '#ffd166' : '#ff3b30'}
               stroke="#141414"
               strokeWidth={1.5}
             />
@@ -450,12 +529,12 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
           </div>
           <div className="px-1.5 py-1 border text-center" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}>
             <div className="text-[9px] font-sans" style={{ color: 'var(--text-muted)' }}>关节 L / R</div>
-            <div className="font-bold">{ik.reachable ? `${ik.thetaLDeg.toFixed(0)}° / ${ik.thetaRDeg.toFixed(0)}°` : '--'}</div>
+            <div className="font-bold">{liveIk.reachable ? `${liveIk.thetaLDeg.toFixed(0)}° / ${liveIk.thetaRDeg.toFixed(0)}°` : '--'}</div>
           </div>
           <div className="px-1.5 py-1 border text-center" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}>
             <div className="text-[9px] font-sans" style={{ color: 'var(--text-muted)' }}>连杆净空</div>
             <div className="font-bold" style={{ color: statusColor }}>
-              {ik.reachable ? `${ik.minClearanceMm.toFixed(1)} mm` : '超界'}
+              {liveIk.reachable ? `${liveIk.minClearanceMm.toFixed(1)} mm` : '超界'}
             </div>
           </div>
         </div>

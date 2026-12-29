@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   ConPauseIcon,
@@ -8,7 +8,34 @@ import {
 import ConSelect from '../../components/ui/ConSelect';
 import { SCARA_21_CFG, solveScara21IK } from '../../core/scaraKinematics';
 import { ScaraManifestAction, ScaraManifestWaypoint } from '../../core/scaraManifest';
+import {
+  computeTransitionDurationMs,
+  gripperToRatio,
+  normalizeDeg360,
+  sampleScara4DofTransition,
+  Scara4DofPose,
+  ScaraMotionPhase,
+} from '../../core/scaraMotion';
 import { usePlannerContext } from '../../contexts/PlannerContext';
+
+const PHASE_BADGE: Record<ScaraMotionPhase, { label: string; bg: string; fg: string } | null> = {
+  idle: null,
+  lift: { label: '▲ 抬升避障', bg: '#d4a843', fg: '#141414' },
+  move: { label: '➜ 高空平移', bg: '#f2e8d5', fg: '#141414' },
+  descend: { label: '▼ 垂直下压', bg: '#cc0000', fg: '#f2e8d5' },
+  dwell: { label: '● 到位作业', bg: '#cc0000', fg: '#ffd166' },
+};
+
+function stepToPose(st: DemoStep): Scara4DofPose {
+  return {
+    x_mm: st.x_mm,
+    y_mm: st.y_mm,
+    z_mm: st.z_mm,
+    liftServoDeg: st.liftServoDeg,
+    trayServoDeg: st.trayServoDeg,
+    gripperRatio: gripperToRatio(st.gripper),
+  };
+}
 
 interface DemoStep {
   step: number;
@@ -156,10 +183,22 @@ export const Scara4DofStageDeck: React.FC = () => {
   const [selectedActionId, setSelectedActionId] = useState<string>(actions[0]?.id ?? '');
   const [stepIdx, setStepIdx] = useState<number>(0);
   const [playing, setPlaying] = useState<boolean>(false);
+  const [speedScale, setSpeedScale] = useState<0.5 | 1 | 2>(1);
 
   const activeAction = actions.find((a) => a.id === selectedActionId) ?? actions[0];
   const safeStepIdx = Math.min(stepIdx, Math.max(0, (activeAction?.steps.length ?? 1) - 1));
   const curStep = activeAction?.steps[safeStepIdx] ?? BUILTIN_STEP_ACTIONS[0].steps[0];
+
+  const [animPose, setAnimPose] = useState<Scara4DofPose>(() => stepToPose(curStep));
+  const [motionPhase, setMotionPhase] = useState<ScaraMotionPhase>('idle');
+  const [trail, setTrail] = useState<Array<{ x: number; y: number }>>([]);
+
+  const poseRef = useRef<Scara4DofPose>(animPose);
+  poseRef.current = animPose;
+  const playingRef = useRef<boolean>(playing);
+  playingRef.current = playing;
+  const stepBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const isFirstMountRef = useRef<boolean>(true);
 
   useEffect(() => {
     if (!actions.some((a) => a.id === selectedActionId) && actions[0]) {
@@ -169,39 +208,133 @@ export const Scara4DofStageDeck: React.FC = () => {
     }
   }, [actions, selectedActionId]);
 
+  // 当前步骤变化时，在步骤列表中平滑滚屏高亮可见
+  useEffect(() => {
+    const el = stepBtnRefs.current[safeStepIdx];
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [safeStepIdx, selectedActionId]);
+
+  // 60fps requestAnimationFrame 真实 4DOF 门型运动插值 + 演练自动衔接
+  useEffect(() => {
+    const targetPose = stepToPose(curStep);
+    if (isFirstMountRef.current) {
+      isFirstMountRef.current = false;
+      poseRef.current = targetPose;
+      setAnimPose(targetPose);
+      setMotionPhase('idle');
+      return;
+    }
+
+    const fromPose: Scara4DofPose = { ...poseRef.current };
+    const durationMs = computeTransitionDurationMs(fromPose, targetPose, speedScale);
+    const dwellMs = Math.max(180, Math.round(((curStep.dwell_s || 0.16) * 1000) / speedScale));
+    const t0 = performance.now();
+
+    let rafId = 0;
+    let dwellTimer: number | null = null;
+    let cancelled = false;
+    const trailBuf: Array<{ x: number; y: number }> = [{ x: fromPose.x_mm, y: fromPose.y_mm }];
+
+    const tick = (now: number) => {
+      if (cancelled) return;
+      const u = Math.min(1, (now - t0) / Math.max(1, durationMs));
+      const sample = sampleScara4DofTransition(fromPose, targetPose, u);
+      poseRef.current = sample.pose;
+      setAnimPose(sample.pose);
+      setMotionPhase(sample.phase);
+
+      const lastPt = trailBuf[trailBuf.length - 1];
+      if (!lastPt || Math.hypot(sample.pose.x_mm - lastPt.x, sample.pose.y_mm - lastPt.y) >= 4) {
+        trailBuf.push({ x: sample.pose.x_mm, y: sample.pose.y_mm });
+        if (trailBuf.length > 26) trailBuf.shift();
+        setTrail([...trailBuf]);
+      }
+
+      if (u < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        // 规范化最终角度并落地目标态
+        const finalPose: Scara4DofPose = {
+          ...targetPose,
+          trayServoDeg: normalizeDeg360(targetPose.trayServoDeg),
+        };
+        poseRef.current = finalPose;
+        setAnimPose(finalPose);
+
+        const isWorkingGrip = curStep.gripper === 'GRAB' || curStep.gripper === 'RELEASE';
+        if (playingRef.current && activeAction && activeAction.steps.length > 1) {
+          setMotionPhase('dwell');
+          dwellTimer = window.setTimeout(() => {
+            if (cancelled) return;
+            if (playingRef.current) {
+              setStepIdx((prev) => (prev + 1) % activeAction.steps.length);
+            } else {
+              setMotionPhase('idle');
+              setTrail([]);
+            }
+          }, dwellMs);
+        } else if (isWorkingGrip) {
+          setMotionPhase('dwell');
+          dwellTimer = window.setTimeout(() => {
+            if (cancelled) return;
+            setMotionPhase('idle');
+            setTrail([]);
+          }, 260);
+        } else {
+          setMotionPhase('idle');
+          setTrail([]);
+        }
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+
+    return () => {
+      cancelled = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (dwellTimer !== null) window.clearTimeout(dwellTimer);
+    };
+  }, [curStep, activeAction, speedScale]);
+
+  // 点击「演练」从静止态立即启动流转到下一步
   useEffect(() => {
     if (!playing || !activeAction || activeAction.steps.length <= 1) return;
-    const id = window.setInterval(() => {
-      setStepIdx((prev) => (prev + 1) % activeAction.steps.length);
-    }, 680);
-    return () => window.clearInterval(id);
-  }, [playing, activeAction]);
+    if (motionPhase === 'idle') {
+      const id = window.setTimeout(() => {
+        if (playingRef.current) {
+          setStepIdx((prev) => (prev + 1) % activeAction.steps.length);
+        }
+      }, 120);
+      return () => window.clearTimeout(id);
+    }
+  }, [playing, motionPhase, activeAction]);
 
   const ik = useMemo(
-    () => solveScara21IK(curStep.x_mm, curStep.y_mm, activeAction?.branch ?? 0),
-    [curStep.x_mm, curStep.y_mm, activeAction?.branch]
+    () => solveScara21IK(animPose.x_mm, animPose.y_mm, activeAction?.branch ?? 0),
+    [animPose.x_mm, animPose.y_mm, activeAction?.branch]
   );
 
   // 真实 STEP 储物盘中心位于载台正下方 (0, 82)，三托杯半径 63mm：
-  // trayServoDeg=0°(避让位) 时 3 个托杯位于 左(-90°)/后(180°)/右(+90°)，正前 (0,145) 完全无阻挡；
-  // 旋转 90°/180°/270° 时依次把 S1/S2/S3 精准旋至正前方 (0, 145) 对接末端。
+  // 旋转角使用连续插值的 animPose.trayServoDeg，托杯与轮辐平滑旋转到位
   const trayCx = 0;
   const trayCy = 82;
   const trayCupR = 63;
+  const trayDisplayDeg = normalizeDeg360(animPose.trayServoDeg);
   const trayCups = [1, 2, 3].map((slot) => {
-    // 0° 避让位时：S1 在左(-90°/270°)、S2 在后(180°)、S3 在右(+90°)；顺时针转 90*slot 后正好落到正前 0°(90°math)
-    const baseOffsetDeg = -90 * slot; // S1=-90, S2=-180, S3=-270
-    const worldAngleDeg = 90 - (baseOffsetDeg + curStep.trayServoDeg);
+    const baseOffsetDeg = -90 * slot;
+    const worldAngleDeg = 90 - (baseOffsetDeg + animPose.trayServoDeg);
     const rad = (worldAngleDeg * Math.PI) / 180;
-    return {
-      slot,
-      x: trayCx + Math.cos(rad) * trayCupR,
-      y: trayCy + Math.sin(rad) * trayCupR,
-      isDocked: curStep.traySlot === slot,
-    };
+    const x = trayCx + Math.cos(rad) * trayCupR;
+    const y = trayCy + Math.sin(rad) * trayCupR;
+    const isDocked = Math.hypot(x - 0, y - 145) < 9;
+    return { slot, x, y, isDocked };
   });
 
-  const liftRatio = Math.max(0, Math.min(1, (curStep.liftServoDeg - 15) / (120 - 15)));
+  const liftRatio = Math.max(0, Math.min(1, (animPose.liftServoDeg - 15) / (120 - 15)));
+  const isMoving = motionPhase === 'lift' || motionPhase === 'move' || motionPhase === 'descend';
+  const phaseBadge = PHASE_BADGE[motionPhase];
 
   return (
     <section
@@ -257,6 +390,14 @@ export const Scara4DofStageDeck: React.FC = () => {
               meta: `${a.steps.length}步`,
             }))}
           />
+          <button
+            type="button"
+            onClick={() => setSpeedScale((s) => (s === 1 ? 0.5 : s === 0.5 ? 2 : 1))}
+            className="wb-btn !py-1 !px-1.5 text-[10px] font-mono-num"
+            title="切换 4DOF 演练倍速 (0.5× 慢放检查避让 / 1× 标准 / 2× 速览)"
+          >
+            {speedScale}×
+          </button>
           <button
             type="button"
             onClick={() => setPlaying((p) => !p)}
@@ -426,20 +567,48 @@ export const Scara4DofStageDeck: React.FC = () => {
             {activeAction && activeAction.steps.length >= 2 && (
               <polyline
                 fill="none"
-                stroke="rgba(242,232,213,0.35)"
+                stroke="rgba(242,232,213,0.22)"
                 strokeDasharray="3 3"
-                strokeWidth={1.2}
+                strokeWidth={1.1}
                 points={activeAction.steps.map((s) => `${sx(s.x_mm).toFixed(1)},${sy(s.y_mm).toFixed(1)}`).join(' ')}
               />
+            )}
+
+            {/* 实时运动轨迹拖尾 + 目标落点预瞄虚影 */}
+            {trail.length >= 2 && (
+              <polyline
+                fill="none"
+                stroke="#ffd166"
+                strokeOpacity={0.78}
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                points={trail.map((p) => `${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(' ')}
+              />
+            )}
+            {isMoving && (
+              <g opacity={0.85}>
+                <circle
+                  cx={sx(curStep.x_mm)}
+                  cy={sy(curStep.y_mm)}
+                  r={7}
+                  fill="none"
+                  stroke="#ffd166"
+                  strokeDasharray="2 2"
+                  strokeWidth={1.3}
+                />
+                <line x1={sx(curStep.x_mm) - 4} y1={sy(curStep.y_mm)} x2={sx(curStep.x_mm) + 4} y2={sy(curStep.y_mm)} stroke="#ffd166" strokeWidth={1.2} />
+                <line x1={sx(curStep.x_mm)} y1={sy(curStep.y_mm) - 4} x2={sx(curStep.x_mm)} y2={sy(curStep.y_mm) + 4} stroke="#ffd166" strokeWidth={1.2} />
+              </g>
             )}
 
             {/* 2.1 并联五连杆实时姿态 */}
             {ik.elbowL && ik.elbowR && (
               <g>
-                <line x1={sx(ik.baseL.x)} y1={sy(ik.baseL.y)} x2={sx(ik.elbowL.x)} y2={sy(ik.elbowL.y)} stroke="#d4a843" strokeWidth={3.2} strokeLinecap="square" />
-                <line x1={sx(ik.baseR.x)} y1={sy(ik.baseR.y)} x2={sx(ik.elbowR.x)} y2={sy(ik.elbowR.y)} stroke="#d4a843" strokeWidth={3.2} strokeLinecap="square" />
-                <line x1={sx(ik.elbowL.x)} y1={sy(ik.elbowL.y)} x2={sx(ik.ee.x)} y2={sy(ik.ee.y)} stroke="#f2e8d5" strokeWidth={2.4} strokeLinecap="square" />
-                <line x1={sx(ik.elbowR.x)} y1={sy(ik.elbowR.y)} x2={sx(ik.ee.x)} y2={sy(ik.ee.y)} stroke="#f2e8d5" strokeWidth={2.4} strokeLinecap="square" />
+                <line x1={sx(ik.baseL.x)} y1={sy(ik.baseL.y)} x2={sx(ik.elbowL.x)} y2={sy(ik.elbowL.y)} stroke={ik.safe ? '#d4a843' : '#ff3b30'} strokeWidth={3.2} strokeLinecap="square" />
+                <line x1={sx(ik.baseR.x)} y1={sy(ik.baseR.y)} x2={sx(ik.elbowR.x)} y2={sy(ik.elbowR.y)} stroke={ik.safe ? '#d4a843' : '#ff3b30'} strokeWidth={3.2} strokeLinecap="square" />
+                <line x1={sx(ik.elbowL.x)} y1={sy(ik.elbowL.y)} x2={sx(ik.ee.x)} y2={sy(ik.ee.y)} stroke={ik.safe ? '#f2e8d5' : '#ff6b6b'} strokeWidth={2.4} strokeLinecap="square" />
+                <line x1={sx(ik.elbowR.x)} y1={sy(ik.elbowR.y)} x2={sx(ik.ee.x)} y2={sy(ik.ee.y)} stroke={ik.safe ? '#f2e8d5' : '#ff6b6b'} strokeWidth={2.4} strokeLinecap="square" />
                 <rect x={sx(ik.elbowL.x) - 3.5} y={sy(ik.elbowL.y) - 3.5} width={7} height={7} fill="#cc0000" stroke="#f2e8d5" strokeWidth={1.2} />
                 <rect x={sx(ik.elbowR.x) - 3.5} y={sy(ik.elbowR.y) - 3.5} width={7} height={7} fill="#cc0000" stroke="#f2e8d5" strokeWidth={1.2} />
               </g>
@@ -449,25 +618,60 @@ export const Scara4DofStageDeck: React.FC = () => {
             <rect x={sx(ik.baseL.x) - 5.5} y={sy(ik.baseL.y) - 5.5} width={11} height={11} fill="#1a1a1a" stroke="#f2e8d5" strokeWidth={1.8} />
             <rect x={sx(ik.baseR.x) - 5.5} y={sy(ik.baseR.y) - 5.5} width={11} height={11} fill="#1a1a1a" stroke="#f2e8d5" strokeWidth={1.8} />
 
-            {/* 末端执行器 */}
-            <rect
-              x={sx(curStep.x_mm) - 5.5}
-              y={sy(curStep.y_mm) - 5.5}
-              width={11}
-              height={11}
-              fill={curStep.gripper === 'GRAB' ? '#cc0000' : curStep.gripper === 'RELEASE' ? '#d4a843' : '#f2e8d5'}
-              stroke="#1a1a1a"
-              strokeWidth={1.8}
-            />
+            {/* 末端执行器 + 动态开合机械钳口（随 gripperRatio 张开/夹紧 + dwell 脉冲环） */}
+            {(() => {
+              const ex = sx(animPose.x_mm);
+              const ey = sy(animPose.y_mm);
+              const jawOffset = 9.5 - animPose.gripperRatio * 4.2;
+              const eeFill =
+                animPose.gripperRatio > 0.72 ? '#cc0000' : animPose.gripperRatio < 0.25 ? '#d4a843' : '#f2e8d5';
+              return (
+                <g>
+                  {motionPhase === 'dwell' && (
+                    <circle
+                      cx={ex}
+                      cy={ey}
+                      r={13}
+                      fill="none"
+                      stroke={curStep.gripper === 'GRAB' ? '#ff4d4f' : '#ffd166'}
+                      strokeWidth={1.8}
+                      strokeDasharray="3 2"
+                    />
+                  )}
+                  <rect x={ex - jawOffset - 2.2} y={ey - 4} width={2.4} height={8} fill="#ffd166" />
+                  <rect x={ex + jawOffset - 0.2} y={ey - 4} width={2.4} height={8} fill="#ffd166" />
+                  <rect
+                    x={ex - 5}
+                    y={ey - 5}
+                    width={10}
+                    height={10}
+                    fill={eeFill}
+                    stroke="#1a1a1a"
+                    strokeWidth={1.8}
+                  />
+                </g>
+              );
+            })()}
           </svg>
 
-          {/* 左上角角标 */}
+          {/* 左上角储物盘实时角标 */}
           <div
             className="pointer-events-none absolute top-1.5 left-1.5 px-1.5 py-0.5 text-[9.5px] font-mono-num font-black"
             style={{ backgroundColor: 'rgba(26,26,26,0.9)', color: '#d4a843', border: '1.5px solid #d4a843' }}
           >
-            {curStep.traySlot === 0 ? 'TRAY 0° 避让位' : `TRAY S${curStep.traySlot} · ${curStep.trayServoDeg}°`}
+            {Math.abs(trayDisplayDeg) < 3 || Math.abs(trayDisplayDeg - 360) < 3
+              ? 'TRAY 0° 避让位'
+              : `TRAY ${Math.round(trayDisplayDeg)}°${curStep.traySlot > 0 ? ` · S${curStep.traySlot}` : ''}`}
           </div>
+          {/* 右上角实时运动阶段徽章 */}
+          {phaseBadge && (
+            <div
+              className="pointer-events-none absolute top-1.5 right-1.5 px-1.5 py-0.5 text-[9.5px] font-mono-num font-black"
+              style={{ backgroundColor: phaseBadge.bg, color: phaseBadge.fg, border: '1.5px solid #141414' }}
+            >
+              {phaseBadge.label}
+            </div>
+          )}
           <div
             className="pointer-events-none absolute bottom-1.5 right-1.5 px-1.5 py-0.5 text-[9.5px] font-mono-num font-black"
             style={{
@@ -491,14 +695,14 @@ export const Scara4DofStageDeck: React.FC = () => {
         >
           <div className="flex items-center justify-between text-[9.5px] font-black border-b-2 pb-1" style={{ borderColor: 'var(--border-strong)' }}>
             <span>Z 升降</span>
-            <span style={{ color: 'var(--accent-text)' }}>{curStep.liftServoDeg}°</span>
+            <span style={{ color: 'var(--accent-text)' }}>{Math.round(animPose.liftServoDeg)}°</span>
           </div>
 
           <div className="relative flex-1 my-1.5 flex items-stretch gap-2">
-            {/* 轨道 */}
+            {/* 轨道（60fps rAF 直接驱动，取消 CSS 延迟拖影） */}
             <div className="relative w-3 border-2 shrink-0" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}>
               <div
-                className="absolute left-0 right-0 h-2.5 -translate-y-1/2 transition-all duration-150"
+                className="absolute left-0 right-0 h-2.5 -translate-y-1/2"
                 style={{
                   top: `${Math.max(8, Math.min(92, liftRatio * 100))}%`,
                   backgroundColor: 'var(--color-poster-red)',
@@ -508,11 +712,11 @@ export const Scara4DofStageDeck: React.FC = () => {
               />
             </div>
 
-            {/* 5 档高度刻度（仅高亮唯一最近档位，杜绝双档同亮） */}
+            {/* 5 档高度刻度（随实时升降角度平滑切换高亮） */}
             <div className="flex-1 flex flex-col justify-between text-[9px] leading-none py-0.5">
               {(() => {
                 const closestDeg = LIFT_MARKS.reduce((best, item) =>
-                  Math.abs(item.deg - curStep.liftServoDeg) < Math.abs(best.deg - curStep.liftServoDeg)
+                  Math.abs(item.deg - animPose.liftServoDeg) < Math.abs(best.deg - animPose.liftServoDeg)
                     ? item
                     : best
                 ).deg;
@@ -537,18 +741,18 @@ export const Scara4DofStageDeck: React.FC = () => {
             </div>
           </div>
 
-          {/* 夹爪实时硬章 */}
+          {/* 夹爪实时硬章（带作业脉冲态） */}
           <div
-            className="py-1 text-center text-[10px] font-black border-2"
+            className={`py-1 text-center text-[10px] font-black border-2 transition-colors ${motionPhase === 'dwell' ? 'animate-pulse' : ''}`}
             style={
-              curStep.gripper === 'GRAB'
+              animPose.gripperRatio > 0.72
                 ? { backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)', borderColor: 'var(--border-strong)' }
-                : curStep.gripper === 'RELEASE'
+                : animPose.gripperRatio < 0.25
                   ? { backgroundColor: 'var(--color-gold)', color: 'var(--color-ink)', borderColor: 'var(--border-strong)' }
                   : { backgroundColor: 'var(--bg-surface)', color: 'var(--text-muted)', borderColor: 'var(--border-strong)' }
             }
           >
-            {curStep.gripper === 'GRAB' ? '夹爪 · 抓取' : curStep.gripper === 'RELEASE' ? '夹爪 · 释放' : '夹爪 · 巡航'}
+            {animPose.gripperRatio > 0.72 ? '夹爪 · 抓取' : animPose.gripperRatio < 0.25 ? '夹爪 · 释放' : '夹爪 · 巡航'}
           </div>
         </div>
 
@@ -559,7 +763,7 @@ export const Scara4DofStageDeck: React.FC = () => {
             <div className="con-meter-cell flex-1 min-w-0">
               <span className="text-[8.5px] uppercase" style={{ color: 'var(--text-muted)' }}>EE XYZ (MM)</span>
               <strong className="text-[11px] font-black truncate" style={{ color: 'var(--text-primary)' }}>
-                {curStep.x_mm.toFixed(0)}, {curStep.y_mm.toFixed(0)}, {curStep.z_mm.toFixed(0)}
+                {Math.round(animPose.x_mm)}, {Math.round(animPose.y_mm)}, {Math.round(animPose.z_mm)}
               </strong>
             </div>
             <div className="con-meter-cell w-[86px] shrink-0">
@@ -590,6 +794,9 @@ export const Scara4DofStageDeck: React.FC = () => {
               return (
                 <button
                   key={`${st.step}-${idx}`}
+                  ref={(el) => {
+                    stepBtnRefs.current[idx] = el;
+                  }}
                   type="button"
                   onClick={() => {
                     setPlaying(false);
