@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { QrCode, Radio, RotateCcw, Target, X } from 'lucide-react';
 import { COLOR_CODE, COLOR_MAP, ParsedTaskCode, RING_SCORE_DESC } from '../../utils/taskCode';
 import { RaceStats } from '../../hooks/useRaceStats';
@@ -25,6 +25,18 @@ const TaskScoreModal: React.FC<TaskScoreModalProps> = ({
   stats,
   onResetStats,
 }) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (

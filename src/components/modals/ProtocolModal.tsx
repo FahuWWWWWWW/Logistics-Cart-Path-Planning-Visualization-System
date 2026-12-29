@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { PROTOCOL_VERSION, STM32_PROTOCOL_DOCS } from '../../types';
 
 interface ProtocolModalProps {
@@ -10,6 +10,18 @@ interface ProtocolModalProps {
 const ProtocolModal: React.FC<ProtocolModalProps> = ({ isOpen, onClose, onCopyExample }) => {
   const [dir, setDir] = useState<'ALL' | 'TX' | 'RX'>('ALL');
   const [expanded, setExpanded] = useState<string | null>('SET_PATH');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 

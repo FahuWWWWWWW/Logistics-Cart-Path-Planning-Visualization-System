@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Play, Radar, RotateCcw } from 'lucide-react';
-import { ParkingId } from '../../types';
+import { ArrowLeft, Crosshair, Play, Radar, RefreshCw, RotateCcw } from 'lucide-react';
+import { LidarCalibData, LidarCtrlAction, ParkingId } from '../../types';
 
 export type PiLaunchPhase =
   | 'ready'
@@ -20,6 +20,9 @@ interface PiLaunchPanelProps {
   isVisionOnline: boolean;
   phase: PiLaunchPhase;
   frameCount: number;
+  calibInfo?: LidarCalibData | null;
+  calibFrame?: number | null;
+  onLidarCtrl?: (action: LidarCtrlAction, zone?: 1 | 2) => void;
   onLaunchConfirmed: () => void;
   onResetNewRun: () => void;
   onShortTapHint: () => void;
@@ -57,17 +60,26 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
   isVisionOnline,
   phase,
   frameCount,
+  calibInfo = null,
+  calibFrame = null,
+  onLidarCtrl,
   onLaunchConfirmed,
   onResetNewRun,
   onShortTapHint,
 }) => {
   const [holdProgress, setHoldProgress] = useState(0);
+  const [calibDrawerOpen, setCalibDrawerOpen] = useState(false);
   const holdStartRef = useRef<number | null>(null);
   const holdRafRef = useRef<number>(0);
   const firedRef = useRef(false);
 
   const isScanning =
     phase === 'lidar_extending' || phase === 'lidar_scanning' || phase === 'replanning';
+  const isCalibrating = calibFrame !== null;
+
+  useEffect(() => {
+    if (isScanning) setCalibDrawerOpen(false);
+  }, [isScanning]);
 
   const cancelHold = useCallback(
     (showHint: boolean) => {
@@ -198,6 +210,148 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
     );
   }
 
+  // 赛前雷达检录 / 免拔线校准原地维护视图（零遮挡左侧裁判码与地图，2×2 大触控钮）
+  if (calibDrawerOpen) {
+    return (
+      <aside
+        className="flex-1 min-w-0 h-full border-l-[3px] p-2 flex flex-col justify-between gap-1.5 overflow-hidden select-none"
+        style={{
+          backgroundColor: 'var(--color-ink)',
+          borderColor: 'var(--border-strong)',
+          color: 'var(--color-aged-paper)',
+        }}
+        data-testid="pi-lidar-calib-panel"
+      >
+        <div
+          className="flex items-center justify-between gap-1 border-b-2 pb-1.5 shrink-0"
+          style={{ borderColor: 'var(--color-gold)' }}
+        >
+          <span className="inline-flex items-center gap-1 text-[11px] font-black truncate" style={{ color: 'var(--color-gold)' }}>
+            <Crosshair className="w-3.5 h-3.5 shrink-0" />
+            <span>{isCalibrating ? `校准 ${String(calibFrame).padStart(2, '0')}/14` : 'CYQM 检录校准'}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setCalibDrawerOpen(false)}
+            className="px-1.5 py-0.5 border text-[10px] font-black inline-flex items-center gap-1 cursor-pointer shrink-0"
+            style={{
+              backgroundColor: 'var(--color-aged-paper)',
+              borderColor: 'var(--color-gold)',
+              color: 'var(--color-ink)',
+            }}
+          >
+            <ArrowLeft className="w-3 h-3" />
+            <span>返回</span>
+          </button>
+        </div>
+
+        {/* 2×2 大拇指级触控方钮：伸出调平 / 收回检录 / 校准 P1 / 校准 P2 */}
+        <div className="grid grid-cols-2 gap-1.5 flex-1 min-h-0">
+          <button
+            type="button"
+            disabled={!isSerialConnected || isCalibrating}
+            onClick={() => onLidarCtrl?.('extend')}
+            className="border-2 px-1 py-1.5 flex flex-col items-center justify-center leading-tight cursor-pointer disabled:opacity-45"
+            style={{
+              backgroundColor: '#262320',
+              borderColor: 'var(--color-aged-paper)',
+              color: 'var(--color-aged-paper)',
+            }}
+          >
+            <span className="text-xs font-black">伸出调平</span>
+            <span className="text-[9px] opacity-75">查气泡&lt;1°</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!isSerialConnected || isCalibrating}
+            onClick={() => onLidarCtrl?.('retract')}
+            className="border-2 px-1 py-1.5 flex flex-col items-center justify-center leading-tight cursor-pointer disabled:opacity-45"
+            style={{
+              backgroundColor: 'var(--color-gold)',
+              borderColor: 'var(--color-aged-paper)',
+              color: 'var(--color-ink)',
+            }}
+          >
+            <span className="text-xs font-black">收回检录</span>
+            <span className="text-[9px] font-bold">进300检具</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!isSerialConnected || isCalibrating}
+            onClick={() => onLidarCtrl?.('calibrate', 1)}
+            className="border-2 px-1 py-1.5 flex flex-col items-center justify-center leading-tight cursor-pointer disabled:opacity-45"
+            style={{
+              backgroundColor: 'var(--color-poster-red)',
+              borderColor: 'var(--color-aged-paper)',
+              color: 'var(--color-aged-paper)',
+            }}
+          >
+            <span className="text-xs font-black">校准 P1</span>
+            <span className="text-[9px] opacity-85">
+              {calibInfo ? (calibInfo.z1.valid ? '✓ 已存' : '✗ 未校') : '免拔线14圈'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!isSerialConnected || isCalibrating}
+            onClick={() => onLidarCtrl?.('calibrate', 2)}
+            className="border-2 px-1 py-1.5 flex flex-col items-center justify-center leading-tight cursor-pointer disabled:opacity-45"
+            style={{
+              backgroundColor: 'var(--color-poster-red)',
+              borderColor: 'var(--color-aged-paper)',
+              color: 'var(--color-aged-paper)',
+            }}
+          >
+            <span className="text-xs font-black">校准 P2</span>
+            <span className="text-[9px] opacity-85">
+              {calibInfo ? (calibInfo.z2.valid ? '✓ 已存' : '✗ 未校') : '免拔线14圈'}
+            </span>
+          </button>
+        </div>
+
+        {/* 底部查状态按钮 + 紧凑单行固件/残差反馈条 */}
+        <div className="space-y-1 shrink-0 font-mono-num">
+          <button
+            type="button"
+            disabled={!isSerialConnected}
+            onClick={() => onLidarCtrl?.('status')}
+            className="w-full py-1.5 border-2 text-[10.5px] font-black inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45"
+            style={{
+              backgroundColor: '#262320',
+              borderColor: 'var(--color-gold)',
+              color: 'var(--color-gold)',
+            }}
+          >
+            <RefreshCw className={`w-3 h-3 ${isCalibrating ? 'animate-spin' : ''}`} />
+            <span>查询雷达在线与校准状态</span>
+          </button>
+          <div
+            className="px-1.5 py-0.5 text-[9.5px] font-bold text-center truncate"
+            style={{
+              backgroundColor: calibInfo && (!calibInfo.ok || !calibInfo.online)
+                ? 'var(--color-poster-red)'
+                : 'rgba(242,232,213,0.1)',
+              color: calibInfo && (!calibInfo.ok || !calibInfo.online)
+                ? 'var(--color-aged-paper)'
+                : 'var(--color-gold)',
+            }}
+          >
+            {calibInfo
+              ? calibInfo.ok && calibInfo.online
+                ? `FW v${calibInfo.fw || '--'} · P1${calibInfo.z1.valid ? '✓' : '✗'}/P2${calibInfo.z2.valid ? '✓' : '✗'}${calibInfo.residualMm > 0 || calibInfo.calibZone > 0 ? ` · ${calibInfo.residualMm}mm` : ''}`
+                : `${calibInfo.online ? '' : '离线 · '}${calibInfo.msg || '校准异常'}`
+              : isSerialConnected
+                ? '点上方按钮直接检录或免拔线校准'
+                : 'H7 串口未连接 · 无法维护'}
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
   // 赛前待命态：7 寸电容屏大拇指盲拍级超大触控面板
   return (
     <aside
@@ -241,33 +395,53 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
         </button>
       </div>
 
-      {/* 2. 启停区 CYQM 雷达扫障大开关（全宽 38px+） */}
-      <button
-        type="button"
-        onClick={onToggleLidar}
-        className="w-full py-2 px-2 border-[3px] flex items-center justify-between gap-1.5 cursor-pointer shrink-0 active:translate-y-[1px]"
-        style={{
-          backgroundColor: lidarEnabled ? 'var(--color-gold)' : 'var(--bg-elevated)',
-          borderColor: 'var(--border-strong)',
-          color: lidarEnabled ? 'var(--color-ink)' : 'var(--text-muted)',
-          boxShadow: '2px 2px 0 var(--border-strong)',
-        }}
-        title={`启停区 CYQM 雷达扫障开关（超时 ${(lidarTimeoutMs / 1000).toFixed(1)}s 自动兜底默认路线）`}
-      >
-        <span className="inline-flex items-center gap-1.5 text-xs font-black truncate">
-          <Radar className="w-4 h-4 shrink-0" />
-          <span>启停扫雷达</span>
-        </span>
-        <span
-          className="px-1.5 py-0.5 text-[10px] font-display font-black shrink-0"
+      {/* 2. 启停区 CYQM 雷达扫障开关 + 同行「检录校准」切换钮（0 挤压下方 START 巨钮高度） */}
+      <div className="flex items-stretch gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={onToggleLidar}
+          className="flex-1 min-w-0 py-2 px-2 border-[3px] flex items-center justify-between gap-1 cursor-pointer active:translate-y-[1px]"
           style={{
-            backgroundColor: lidarEnabled ? 'var(--color-ink)' : 'var(--bg-surface)',
-            color: lidarEnabled ? 'var(--color-gold)' : 'var(--text-muted)',
+            backgroundColor: lidarEnabled ? 'var(--color-gold)' : 'var(--bg-elevated)',
+            borderColor: 'var(--border-strong)',
+            color: lidarEnabled ? 'var(--color-ink)' : 'var(--text-muted)',
+            boxShadow: '2px 2px 0 var(--border-strong)',
           }}
+          title={`启停区 CYQM 雷达扫障开关（超时 ${(lidarTimeoutMs / 1000).toFixed(1)}s 自动兜底默认路线）`}
         >
-          {lidarEnabled ? 'ON · 14圈' : 'OFF · 直发'}
-        </span>
-      </button>
+          <span className="inline-flex items-center gap-1 text-[11px] font-black truncate">
+            <Radar className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">扫雷达</span>
+          </span>
+          <span
+            className="px-1 py-0.5 text-[9.5px] font-display font-black shrink-0"
+            style={{
+              backgroundColor: lidarEnabled ? 'var(--color-ink)' : 'var(--bg-surface)',
+              color: lidarEnabled ? 'var(--color-gold)' : 'var(--text-muted)',
+            }}
+          >
+            {lidarEnabled ? 'ON' : 'OFF'}
+          </span>
+        </button>
+
+        {onLidarCtrl && (
+          <button
+            type="button"
+            onClick={() => setCalibDrawerOpen(true)}
+            className="px-2 py-2 border-[3px] inline-flex items-center justify-center gap-1 text-[10.5px] font-black cursor-pointer shrink-0 active:translate-y-[1px]"
+            style={{
+              backgroundColor: isCalibrating ? 'var(--color-poster-red)' : 'var(--color-ink)',
+              borderColor: 'var(--border-strong)',
+              color: isCalibrating ? 'var(--color-aged-paper)' : 'var(--color-gold)',
+              boxShadow: '2px 2px 0 var(--border-strong)',
+            }}
+            title="切入 7 寸屏 CYQM 雷达检录（伸出调平/收回检具）与免拔线 P1/P2 校准面板"
+          >
+            <Crosshair className="w-3.5 h-3.5 shrink-0" />
+            <span>{isCalibrating ? `${calibFrame}/14` : '校准'}</span>
+          </button>
+        )}
+      </div>
 
       {/* 3. 超级巨型防误触发车按钮（占满剩余黄金高度，7 寸屏大拇指盲拍！） */}
       <button

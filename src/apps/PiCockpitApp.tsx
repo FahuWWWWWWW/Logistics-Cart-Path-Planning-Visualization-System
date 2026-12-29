@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CanvasLayerVisibility,
   DynamicObstacle,
+  LidarCalibData,
+  LidarCtrlAction,
   ParkingId,
   TopoEdgeId,
   WorkbenchRole,
@@ -106,6 +108,15 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
   const [lastLidarScan, setLastLidarScan] = useState<MappedLidarScanResult | null>(null);
   const [launchPhase, setLaunchPhase] = useState<PiLaunchPhase>('ready');
   const [lidarFrameCount, setLidarFrameCount] = useState(0);
+  const [lidarCalibInfo, setLidarCalibInfo] = useState<LidarCalibData | null>(null);
+  const [lidarCalibFrame, setLidarCalibFrame] = useState<number | null>(null);
+
+  // 串口断开时自动清除校准中进度锁，避免重连后 7 寸屏维护按钮锁死
+  useEffect(() => {
+    if (!serial.isConnected) {
+      setLidarCalibFrame(null);
+    }
+  }, [serial.isConnected]);
 
   const timeoutTimerRef = useRef<number | null>(null);
   const clearLaunchTimers = useCallback(() => {
@@ -337,13 +348,16 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
     ]
   );
 
-  // 订阅真实串口的 LIDAR_STATUS / LIDAR_SCAN 帧，自动驱动 7 寸屏进度大卡与 RAM 极速下发
+  // 订阅真实串口的 LIDAR_STATUS / LIDAR_SCAN / LIDAR_CALIB 帧，自动驱动 7 寸屏进度大卡、赛前校准与 RAM 极速下发
   useEffect(() => {
     const timeoutMs = initialStore.missionCfg.lidarScanTimeoutMs ?? 3500;
     return serial.subscribeLidarEvents({
       onStatus: (st) => {
-        // 赛前校准期间 H7 会推 reason="calibrating"，不干扰 7 寸屏发车相位
-        if (st.reason === 'calibrating') return;
+        // 赛前校准期间 H7 会推 reason="calibrating"，仅更新校准进度，绝不干扰 7 寸屏发车相位
+        if (st.reason === 'calibrating') {
+          setLidarCalibFrame(st.frame);
+          return;
+        }
         if (st.stage === 'extending') {
           setLaunchPhase('lidar_extending');
           setLidarFrameCount(st.frame);
@@ -366,6 +380,22 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
       onScan: (payload) => {
         void handleIncomingPiLidarScan(payload);
       },
+      onCalib: (calib) => {
+        setLidarCalibInfo(calib);
+        setLidarCalibFrame(null);
+        if (calib.calibZone > 0) {
+          if (calib.ok) {
+            pushToast(
+              `P${calib.calibZone} 免拔线校准已保存（残差 ${calib.residualMm}mm · FW v${calib.fw || '--'}）`,
+              'success'
+            );
+          } else {
+            pushToast(`P${calib.calibZone} 校准失败：${calib.msg || '未知错误'}`, 'error');
+          }
+        } else if (!calib.online) {
+          pushToast(`CYQM 雷达离线：${calib.msg || '请检查接线与供电'}`, 'warning');
+        }
+      },
     });
   }, [
     serial,
@@ -375,6 +405,22 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
     pushToast,
     handleIncomingPiLidarScan,
   ]);
+
+  /** 7 寸屏赛前维护指令：伸出调平 / 收回检录 / 免拔线校准 P1/P2 / 查状态 */
+  const handlePiLidarCtrl = useCallback(
+    (action: LidarCtrlAction, zone?: 1 | 2) => {
+      if (!serial.isConnected) {
+        pushToast('H7 串口未连接，无法执行雷达维护指令', 'warning');
+        return;
+      }
+      const servoMs = initialStore.missionCfg.lidarServoExtendMs ?? 300;
+      if (action === 'calibrate') {
+        setLidarCalibFrame(0);
+      }
+      void serial.sendLidarCtrl(action, { zone, servoMs });
+    },
+    [serial, initialStore.missionCfg.lidarServoExtendMs, pushToast]
+  );
 
   // 挂载到 window 调试钩子，便于现场排查
   useEffect(() => {
@@ -624,6 +670,9 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
                   isVisionOnline={visionPoll.online}
                   phase={launchPhase}
                   frameCount={lidarFrameCount}
+                  calibInfo={lidarCalibInfo}
+                  calibFrame={lidarCalibFrame}
+                  onLidarCtrl={handlePiLidarCtrl}
                   onLaunchConfirmed={handleLaunchConfirmed}
                   onResetNewRun={handleResetNewRun}
                   onShortTapHint={() => pushToast('防搬车误触：请按住红色发车按钮 0.5 秒触发', 'info')}

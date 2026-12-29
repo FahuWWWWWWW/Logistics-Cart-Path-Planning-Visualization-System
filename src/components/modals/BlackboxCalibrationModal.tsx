@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Check, Crosshair, Database, HardDriveDownload, Ruler, X } from 'lucide-react';
 import {
   BlackboxReport,
@@ -54,6 +54,18 @@ const BlackboxCalibrationModal: React.FC<BlackboxCalibrationModalProps> = ({
     roughProcess: true,
     tempStorage: true,
   });
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   const previews = useMemo(
     () =>
