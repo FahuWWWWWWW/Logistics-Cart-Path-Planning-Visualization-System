@@ -188,6 +188,31 @@ describe('核心算法回归护栏（任务码 / 拓扑与A* / 物理轨迹 / SA
     expect(migrated.segments[3].waypoints.some((w) => Math.hypot(w.x - 0.29, w.y - 2.11) < 0.005)).toBe(true);
   });
 
+  it('Run 19 封板自动迁移：旧缓存 (narrow=1.15, Vmax=0.88, 旧DEF/B坐标) 升至 schema v8 后 0 碰撞且 D→B 不误切窄道 E', () => {
+    const fresh = createBuiltinRouteGroups()[0];
+    const legacyV7 = {
+      ...fresh,
+      narrowCorridorPenalty: 1.15,
+      segments: fresh.segments.map((s) => ({
+        ...s,
+        maxVelMps: 0.88,
+        waypoints: s.waypoints.map((w) =>
+          Math.abs(w.y - 1.16) < 0.01 ? { ...w, y: 1.2 } : w
+        ),
+      })),
+    };
+    expect(hasLegacyOuterCornerCache(legacyV7)).toBe(true);
+
+    const migrated = migrateGroupToLatestBaseline(legacyV7);
+    expect(migrated.narrowCorridorPenalty).toBeCloseTo(1.22, 3);
+    expect(migrated.segments.every((s) => Math.abs(s.maxVelMps - 1.35) < 0.005)).toBe(true);
+    expect(hasLegacyOuterCornerCache(migrated)).toBe(false);
+    // S4 (粗加工 D -> 暂存 B) 必须走外环 D->A->B，不误切中央窄道 E
+    const seg4 = migrated.segments[3];
+    expect(seg4.topoNodes).toContain('A');
+    expect(seg4.topoNodes).not.toContain('E');
+  });
+
   it('全部内置路线组（含 P1 STD / P2 STD / P1 MAX / 绕障组）全 8 段 0 碰撞（消除 P2 返航擦粗加工区）', () => {
     const groups = createBuiltinRouteGroups();
     expect(groups.length).toBeGreaterThanOrEqual(4);

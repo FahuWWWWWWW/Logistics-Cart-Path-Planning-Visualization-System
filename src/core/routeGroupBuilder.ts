@@ -36,7 +36,7 @@ import {
 import { buildDilatedOccupancyGrid, planAStarSegment } from './astar';
 
 export const ROUTE_GROUPS_STORAGE_KEY = 'gc2027_route_groups_v1';
-export const ROUTE_GROUPS_SCHEMA_VERSION = 7;
+export const ROUTE_GROUPS_SCHEMA_VERSION = 8;
 
 export interface PersistedGroupsStore {
   schemaVersion?: number;
@@ -201,7 +201,7 @@ export function buildGroupFromTemplate(
     'topology',
     blockedEdges,
     obstacles,
-    1.15,
+    1.22,
     stationOffsets
   );
 
@@ -236,7 +236,7 @@ export function createBuiltinRouteGroups(): RouteGroup[] {
     buildGroupFromTemplate('full8_p1', {
       id: 'grp-p1-race',
       name: 'P1 MAX (8段)',
-      maxVelMps: 1.05,
+      maxVelMps: 1.50,
       cornerRadiusM: 0.22,
     }),
     buildGroupFromTemplate('full8_p1', {
@@ -567,18 +567,32 @@ function isOuterCornerSegment(seg: RouteSegmentConfig): boolean {
 }
 
 /**
- * 检测路线组是否仍包含旧版外角缓存：
- * - 任意段航点仍命中旧 A(0.320, 2.080) 或旧 C(2.080, 2.080)（偏差 < 12mm）
- * - 或未手动锁定的 A/C 外环段圆角仍停留在旧默认 0.16m（应为 0.20m 防切内角）
+ * 检测路线组是否仍包含旧版缓存（Run 19 封板前）：
+ * - 任意段航点仍命中旧 A(0.320, 2.080) / 旧 C(2.080, 2.080)
+ * - 或未手动锁定的 A/C 外环段圆角仍停留在旧默认 0.16m（应为 0.20m）
+ * - 或窄道惩罚系数仍停留在旧默认 <= 1.16（Run 19 封板基准为 1.22）
+ * - 或在无工位偏移情况下，D/E/F/B 仍停留旧坐标 (y≈1.200 或 B.y≈2.050/2.075) 或旧 STD 速度 (0.88m/s)
  */
 export function hasLegacyOuterCornerCache(g: RouteGroup): boolean {
+  if (g.narrowCorridorPenalty <= 1.165) {
+    return true;
+  }
+  const hasCustomOffset = Boolean(g.stationOffsets && Object.keys(g.stationOffsets).length > 0);
   for (const seg of g.segments) {
     for (const wp of seg.waypoints) {
       const nearOldA = Math.hypot(wp.x - 0.32, wp.y - 2.08) < 0.012;
       const nearOldC = Math.hypot(wp.x - 2.08, wp.y - 2.08) < 0.012;
       if (nearOldA || nearOldC) return true;
+      if (!hasCustomOffset) {
+        const nearOldD = Math.hypot(wp.x - 0.35, wp.y - 1.185) < 0.008 || Math.hypot(wp.x - 0.35, wp.y - 1.20) < 0.008;
+        const nearOldB = Math.hypot(wp.x - 1.235, wp.y - 2.05) < 0.012 || Math.hypot(wp.x - 1.20, wp.y - 2.075) < 0.012;
+        if (nearOldD || nearOldB) return true;
+      }
     }
     if (!seg.isManualLocked && isOuterCornerSegment(seg) && seg.cornerRadiusM <= 0.165) {
+      return true;
+    }
+    if (Math.abs(seg.maxVelMps - 0.88) < 0.005) {
       return true;
     }
   }
@@ -587,8 +601,11 @@ export function hasLegacyOuterCornerCache(g: RouteGroup): boolean {
 
 export function migrateGroupToLatestBaseline(g: RouteGroup): RouteGroup {
   const initYaw = getStartYawDeg(g.startParking);
+  const nextNarrowPenalty = g.narrowCorridorPenalty <= 1.165 ? 1.22 : g.narrowCorridorPenalty;
+  const isBuiltinRace = g.id === 'grp-p1-race';
   const patched: RouteGroup = {
     ...g,
+    narrowCorridorPenalty: nextNarrowPenalty,
     segments: g.segments.map((seg, idx) => {
       let next = seg;
       const isP2OldScan =
@@ -606,6 +623,12 @@ export function migrateGroupToLatestBaseline(g: RouteGroup): RouteGroup {
       // 同步新版 A/C 外环 90° 大弯专用圆角 0.20m（仅对未锁定且仍用旧默认 0.16m 的外环段平滑升级）
       if (!seg.isManualLocked && isOuterCornerSegment(seg) && seg.cornerRadiusM <= 0.165) {
         next = { ...next, cornerRadiusM: FW_CFG.OUTER_CORNER_RADIUS_M };
+      }
+      // 同步 Run 19 封板直行 1.35m/s 黄金基准（老 STD 0.88m/s 自动升至 1.35m/s；内置旧 MAX 1.05m/s 升至 1.50m/s）
+      if (Math.abs(next.maxVelMps - 0.88) < 0.005) {
+        next = { ...next, maxVelMps: FW_CFG.DEFAULT_VMAX_MPS };
+      } else if (isBuiltinRace && Math.abs(next.maxVelMps - 1.05) < 0.005) {
+        next = { ...next, maxVelMps: 1.50 };
       }
       return next;
     }),

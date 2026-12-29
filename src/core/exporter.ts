@@ -14,6 +14,7 @@ import {
   CAR_SIZE_M,
   CELL_SIZE_M,
   FIELD_SIZE_M,
+  FW_CFG,
   getEffectiveStartPose,
   getEffectiveTopoNodes,
   getStationPositions,
@@ -531,7 +532,7 @@ export function generatePresetRouteHeaderBundle(params: {
   lines.push(` *          - 默认启动路线组: [${defaultIdx}] ${defGroup.name}`);
   validGroups.forEach((g, gi) => {
     const pNum = g.startParking === 'parking1' ? 1 : 2;
-    const vmax = g.segments[0]?.maxVelMps ?? 0.88;
+    const vmax = g.segments[0]?.maxVelMps ?? FW_CFG.DEFAULT_VMAX_MPS;
     lines.push(` *          - 组 ${gi}: ${g.name} (P${pNum}, ${g.segments.length}段, Vmax=${vmax.toFixed(2)}m/s)${gi === defaultIdx ? ' [DEFAULT]' : ''}`);
   });
   lines.push(' *');

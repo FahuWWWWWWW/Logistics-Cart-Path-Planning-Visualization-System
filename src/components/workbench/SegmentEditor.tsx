@@ -206,7 +206,7 @@ const SegmentEditor: React.FC<SegmentEditorProps> = ({
           <input
             type="range"
             min={0.15}
-            max={1.30}
+            max={1.50}
             step={0.01}
             value={segment.maxVelMps}
             onChange={(e) => onUpdateParam({ maxVelMps: parseFloat(e.target.value) })}

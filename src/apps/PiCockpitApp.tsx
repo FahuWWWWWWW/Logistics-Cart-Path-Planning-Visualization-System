@@ -6,7 +6,7 @@ import {
   TopoEdgeId,
   WorkbenchRole,
 } from '../types';
-import { getEffectiveStartPose, getStartYawDeg, getStationPositions } from '../core/constants';
+import { FW_CFG, getEffectiveStartPose, getStartYawDeg, getStationPositions } from '../core/constants';
 import { buildDilatedOccupancyGrid } from '../core/astar';
 import { buildSegmentTrajectory } from '../core/trajectory';
 import { checkSegmentCollision } from '../core/collision';
@@ -418,7 +418,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
                   onToolModeChange={() => {}}
                   plannerEngine={routeSnapshot.activeGroup.plannerEngine}
                   onPlannerEngineChange={() => {}}
-                  currentGlobalVmax={routeSnapshot.activeGroup.segments[0]?.maxVelMps ?? 0.88}
+                  currentGlobalVmax={routeSnapshot.activeGroup.segments[0]?.maxVelMps ?? FW_CFG.DEFAULT_VMAX_MPS}
                   onApplySpeedPreset={() => {}}
                   startParking={routeSnapshot.activeGroup.startParking}
                   effectiveStartPose={routeSnapshot.effectiveStartPose}

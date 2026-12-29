@@ -429,7 +429,7 @@ const CreateRouteGroupModal: React.FC<CreateRouteGroupModalProps> = ({
                 <input
                   type="range"
                   min={0.25}
-                  max={1.25}
+                  max={1.50}
                   step={0.01}
                   value={spec.maxVelMps}
                   onChange={(e) => patchSpec({ maxVelMps: parseFloat(e.target.value) })}

@@ -70,9 +70,9 @@ export const FW_CFG = {
 } as const;
 
 export const SPEED_PRESETS = [
-  { id: 'eco', label: 'ECO', vMax: 0.65, cornerRadiusM: 0.14 },
-  { id: 'std', label: 'STD', vMax: 0.88, cornerRadiusM: 0.16 },
-  { id: 'max', label: 'MAX', vMax: 1.05, cornerRadiusM: 0.22 },
+  { id: 'eco', label: 'ECO', vMax: 0.95, cornerRadiusM: 0.14 },
+  { id: 'std', label: 'STD', vMax: FW_CFG.DEFAULT_VMAX_MPS, cornerRadiusM: 0.16 },
+  { id: 'max', label: 'MAX', vMax: 1.50, cornerRadiusM: 0.22 },
 ] as const;
 
 export const STATION_OFFSET_MIN_MM = -50;

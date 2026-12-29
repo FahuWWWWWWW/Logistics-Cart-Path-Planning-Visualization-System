@@ -113,11 +113,11 @@ export function evaluateRouteGroup(g: RouteGroup): RouteGroupMetrics {
 export function suggestRouteGroupName(spec: CreateRouteGroupSpec): string {
   const pTag = spec.startParking === 'parking2' ? 'P2' : 'P1';
   const vTag =
-    Math.abs(spec.maxVelMps - 0.65) < 0.015
+    Math.abs(spec.maxVelMps - 0.95) < 0.015
       ? 'ECO'
-      : Math.abs(spec.maxVelMps - 0.88) < 0.015
+      : Math.abs(spec.maxVelMps - 1.35) < 0.015
         ? 'STD'
-        : Math.abs(spec.maxVelMps - 1.05) < 0.015
+        : Math.abs(spec.maxVelMps - 1.50) < 0.015
           ? 'MAX'
           : `${spec.maxVelMps.toFixed(2)}m/s`;
 
