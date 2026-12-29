@@ -186,5 +186,36 @@ describe('scaraMotion: 2.1 并联 SCARA 4DOF 连续插值与门型安全轨迹',
     });
     expect(smashL1.collision).toBe(true);
     expect(smashL1.clearanceMm).toBe(-70);
+
+    // 空爪在左环1 刚松爪释放一层物块（dwell/idle，底面 0mm，ringHasL1UnderEE=true）：不得误报 -70mm 干涉
+    const justReleasedL1 = evaluateSideProfileClearance({
+      pose: { x_mm: -150, y_mm: 245, z_mm: 0, liftServoDeg: 120, trayServoDeg: 90, gripperRatio: 0 },
+      phase: 'dwell',
+      blockHeightMm: 70,
+      hasCarriedBlock: false,
+      frontTrayHasCup: true,
+      frontTrayHasBlock: false,
+      turntableHasBlockUnderEE: false,
+      ringHasL1UnderEE: true,
+      sceneKind: 'rings',
+    });
+    expect(justReleasedL1.collision).toBe(false);
+    expect(justReleasedL1.obstacleTopZMm).toBe(SCARA_STEP_Z.GROUND);
+    expect(justReleasedL1.clearanceMm).toBe(0);
+
+    // 空爪在原地开始低位水平横移且经过已有一层物块的圆环（phase=move）：仍应报扫倒风险
+    const emptyMoveSmashL1 = evaluateSideProfileClearance({
+      pose: { x_mm: -150, y_mm: 245, z_mm: 0, liftServoDeg: 120, trayServoDeg: 90, gripperRatio: 0 },
+      phase: 'move',
+      blockHeightMm: 70,
+      hasCarriedBlock: false,
+      frontTrayHasCup: false,
+      frontTrayHasBlock: false,
+      turntableHasBlockUnderEE: false,
+      ringHasL1UnderEE: true,
+      sceneKind: 'rings',
+    });
+    expect(emptyMoveSmashL1.collision).toBe(true);
+    expect(emptyMoveSmashL1.clearanceMm).toBe(-70);
   });
 });

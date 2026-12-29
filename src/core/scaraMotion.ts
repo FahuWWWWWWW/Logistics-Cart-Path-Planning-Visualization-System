@@ -215,14 +215,16 @@ export function evaluateSideProfileClearance(params: {
     obstacleTopZMm = SCARA_STEP_Z.DECK_HIGH_TOP;
     obstacleLabel = '车体上板';
   } else if (overTurntable) {
-    if (turntableHasBlockUnderEE && phase === 'move') {
+    if (turntableHasBlockUnderEE && (hasCarriedBlock || phase === 'move')) {
       obstacleTopZMm = SCARA_STEP_Z.TURNTABLE_TOP + blockHeightMm;
       obstacleLabel = '转盘物块顶';
     } else {
       obstacleTopZMm = SCARA_STEP_Z.TURNTABLE_TOP;
       obstacleLabel = '转盘台面';
     }
-  } else if (overRingLine && ringHasL1UnderEE) {
+  } else if (overRingLine && ringHasL1UnderEE && (hasCarriedBlock || phase === 'move')) {
+    // 只有爪中持块（准备二层码垛/飞越）或水平平移掠过时，一层物块顶才构成下方支承/障碍；
+    // 空爪原地释放或垂直抓取一层物块时，爪指环抱物块腰部，基准面为地面 Z=0，不应误报 -70mm 干涉
     obstacleTopZMm = blockHeightMm;
     obstacleLabel = '一层物块顶';
   }
