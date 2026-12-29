@@ -601,8 +601,9 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
         }
         ctx.restore();
       } else if (z.id === 'tempStorage') {
+        const tsCenterY = (z.yMin + z.yMax) * 0.5;
         for (const rx of [1.05, 1.20, 1.35]) {
-          const rp = worldToCanvas({ x: rx, y: 2.325 }, w, h);
+          const rp = worldToCanvas({ x: rx, y: tsCenterY }, w, h);
           ctx.beginPath();
           ctx.arc(rp.px, rp.py, 0.032 * pxPerM, 0, Math.PI * 2);
           ctx.strokeStyle = pal.nogoStroke;
@@ -610,8 +611,9 @@ export function renderFieldCanvas(params: FieldRenderParams): void {
           ctx.stroke();
         }
       } else if (z.id === 'roughProcess') {
-        for (const ry of [1.05, 1.20, 1.35]) {
-          const rp = worldToCanvas({ x: 0.075, y: ry }, w, h);
+        const rpCenterY = (z.yMin + z.yMax) * 0.5;
+        for (const dy of [-0.15, 0, 0.15]) {
+          const rp = worldToCanvas({ x: 0.075, y: rpCenterY + dy }, w, h);
           ctx.beginPath();
           ctx.arc(rp.px, rp.py, 0.032 * pxPerM, 0, Math.PI * 2);
           ctx.strokeStyle = pal.nogoStroke;

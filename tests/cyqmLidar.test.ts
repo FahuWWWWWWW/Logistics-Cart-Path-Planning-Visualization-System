@@ -19,14 +19,14 @@ describe('CYQM 雷达坐标系转置与 5×5 蛇形格 ↔ 12 走廊边映射', 
     expect(worldToCyqmRadar({ x: 1.625, y: 0.25 })).toEqual({ x_mm: 250, y_mm: 1625 });
   });
 
-  it('5×5 参考格严格对齐真实赛场 550/450/400/450/550mm 且 12 走廊奇数格无重复', () => {
+  it('5×5 参考格严格对齐 Run 19 实体加工台分界且 12 走廊奇数格无重复', () => {
     const cells = buildCyqmGrid5x5Cells();
     expect(cells).toHaveLength(25);
-    // 验证 #6/#8/#16/#18 四个加工台格正好与实体 450×450mm 禁区台零误差重合
+    // 验证 #6/#8/#16/#18 四个加工台格正好与实体 450×450mm 禁区台零误差重合 (Y: 0.50~0.95 / 1.35~1.80)
     const table3 = cells.find((c) => c.grid === 8)!;
-    expect([table3.xMin, table3.xMax, table3.yMin, table3.yMax]).toEqual([0.55, 1.0, 0.55, 1.0]);
+    expect([table3.xMin, table3.xMax, table3.yMin, table3.yMax]).toEqual([0.55, 1.0, 0.5, 0.95]);
     const center12 = cells.find((c) => c.grid === 12)!;
-    expect([center12.xMin, center12.xMax, center12.yMin, center12.yMax]).toEqual([1.0, 1.4, 1.0, 1.4]);
+    expect([center12.xMin, center12.xMax, center12.yMin, center12.yMax]).toEqual([1.0, 1.4, 0.95, 1.35]);
 
     const mappedEdges = Object.values(CYQM_GRID_TO_EDGE);
     expect(mappedEdges).toHaveLength(12);

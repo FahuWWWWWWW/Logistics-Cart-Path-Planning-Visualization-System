@@ -128,9 +128,10 @@ export function isInsideFixedTable(pt: WorldPoint, insetM = 0.015): boolean {
   );
 }
 
-/** 生成 25 个严格对齐 2027 真实赛场 (550/450/400/450/550mm) 的 CYQM 5×5 蛇形方格，用于主地图参考图层 */
+/** 生成 25 个严格对齐 Run 19 实体加工台分界 (X:550/450/400/450/550, Y:500/450/400/450/600mm) 的 CYQM 5×5 蛇形方格 */
 export function buildCyqmGrid5x5Cells(): CyqmGridCellRect[] {
-  const edges = [0, 0.55, 1.00, 1.40, 1.85, 2.40];
+  const xEdges = [0, 0.55, 1.00, 1.40, 1.85, 2.40];
+  const yEdges = [0, 0.50, 0.95, 1.35, 1.80, 2.40];
   const cells: CyqmGridCellRect[] = [];
   for (let row = 0; row < 5; row++) {
     for (let col = 0; col < 5; col++) {
@@ -140,10 +141,10 @@ export function buildCyqmGrid5x5Cells(): CyqmGridCellRect[] {
         grid,
         row,
         col,
-        xMin: edges[col],
-        xMax: edges[col + 1],
-        yMin: edges[row],
-        yMax: edges[row + 1],
+        xMin: xEdges[col],
+        xMax: xEdges[col + 1],
+        yMin: yEdges[row],
+        yMax: yEdges[row + 1],
         edgeId: CYQM_GRID_TO_EDGE[grid] ?? null,
         isTable: CYQM_FIXED_TABLE_GRIDS.has(grid),
       });

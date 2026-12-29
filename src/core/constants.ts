@@ -148,25 +148,25 @@ export const STATION_TO_TOPO_NODE: Record<StationId, TopoNodeId> = {
   tempStorage: 'B',
 };
 
-// 12 条无向走廊边（4 条 400mm 窄内道 + 8 条 550mm 宽外道）
+// 12 条无向走廊边（严格贴合 Run 19 封板 WORLD_ZONES 加工台分界：X=[0,0.55,1.00,1.40,1.85,2.40], Y=[0,0.50,0.95,1.35,1.80,2.40]）
 export const TOPO_EDGES: TopoEdgeDef[] = [
-  // 上行横走廊 (y: 1.85 ~ 2.40, 550mm)
-  { id: 'A-B', from: 'A', to: 'B', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.55, xMax: 1.00, yMin: 1.85, yMax: 2.40 }, center: { x: 0.775, y: 2.08 } },
-  { id: 'B-C', from: 'B', to: 'C', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.40, xMax: 1.85, yMin: 1.85, yMax: 2.40 }, center: { x: 1.625, y: 2.08 } },
-  // 上半竖走廊 (y: 1.40 ~ 1.85)
-  { id: 'A-D', from: 'A', to: 'D', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.00, xMax: 0.55, yMin: 1.40, yMax: 1.85 }, center: { x: 0.32, y: 1.625 } },
-  { id: 'B-E', from: 'B', to: 'E', corridorWidthM: 0.40, isNarrow: true,  rect: { xMin: 1.00, xMax: 1.40, yMin: 1.40, yMax: 1.85 }, center: { x: 1.20, y: 1.625 } },
-  { id: 'C-F', from: 'C', to: 'F', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.85, xMax: 2.40, yMin: 1.40, yMax: 1.85 }, center: { x: 2.08, y: 1.625 } },
-  // 中行横走廊 (y: 1.00 ~ 1.40, 400mm 窄内道)
-  { id: 'D-E', from: 'D', to: 'E', corridorWidthM: 0.40, isNarrow: true,  rect: { xMin: 0.55, xMax: 1.00, yMin: 1.00, yMax: 1.40 }, center: { x: 0.775, y: 1.20 } },
-  { id: 'E-F', from: 'E', to: 'F', corridorWidthM: 0.40, isNarrow: true,  rect: { xMin: 1.40, xMax: 1.85, yMin: 1.00, yMax: 1.40 }, center: { x: 1.625, y: 1.20 } },
-  // 下半竖走廊 (y: 0.55 ~ 1.00)
-  { id: 'D-G', from: 'D', to: 'G', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.00, xMax: 0.55, yMin: 0.55, yMax: 1.00 }, center: { x: 0.32, y: 0.775 } },
-  { id: 'E-H', from: 'E', to: 'H', corridorWidthM: 0.40, isNarrow: true,  rect: { xMin: 1.00, xMax: 1.40, yMin: 0.55, yMax: 1.00 }, center: { x: 1.20, y: 0.775 } },
-  { id: 'F-I', from: 'F', to: 'I', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.85, xMax: 2.40, yMin: 0.55, yMax: 1.00 }, center: { x: 2.08, y: 0.775 } },
-  // 下行横走廊 (y: 0.00 ~ 0.55, 550mm)
-  { id: 'G-H', from: 'G', to: 'H', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.55, xMax: 1.00, yMin: 0.00, yMax: 0.55 }, center: { x: 0.775, y: 0.25 } },
-  { id: 'H-I', from: 'H', to: 'I', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.40, xMax: 1.85, yMin: 0.00, yMax: 0.55 }, center: { x: 1.625, y: 0.25 } },
+  // 上行横走廊 (y: 1.80 ~ 2.40)
+  { id: 'A-B', from: 'A', to: 'B', corridorWidthM: 0.60, isNarrow: false, rect: { xMin: 0.55, xMax: 1.00, yMin: 1.80, yMax: 2.40 }, center: { x: 0.775, y: 2.05 } },
+  { id: 'B-C', from: 'B', to: 'C', corridorWidthM: 0.60, isNarrow: false, rect: { xMin: 1.40, xMax: 1.85, yMin: 1.80, yMax: 2.40 }, center: { x: 1.625, y: 2.05 } },
+  // 上半竖走廊 (y: 1.35 ~ 1.80)
+  { id: 'A-D', from: 'A', to: 'D', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.00, xMax: 0.55, yMin: 1.35, yMax: 1.80 }, center: { x: 0.32, y: 1.575 } },
+  { id: 'B-E', from: 'B', to: 'E', corridorWidthM: 0.40, isNarrow: true,  rect: { xMin: 1.00, xMax: 1.40, yMin: 1.35, yMax: 1.80 }, center: { x: 1.20, y: 1.575 } },
+  { id: 'C-F', from: 'C', to: 'F', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.85, xMax: 2.40, yMin: 1.35, yMax: 1.80 }, center: { x: 2.08, y: 1.575 } },
+  // 中行横走廊 (y: 0.95 ~ 1.35, 400mm 窄内道)
+  { id: 'D-E', from: 'D', to: 'E', corridorWidthM: 0.40, isNarrow: true,  rect: { xMin: 0.55, xMax: 1.00, yMin: 0.95, yMax: 1.35 }, center: { x: 0.775, y: 1.16 } },
+  { id: 'E-F', from: 'E', to: 'F', corridorWidthM: 0.40, isNarrow: true,  rect: { xMin: 1.40, xMax: 1.85, yMin: 0.95, yMax: 1.35 }, center: { x: 1.625, y: 1.16 } },
+  // 下半竖走廊 (y: 0.50 ~ 0.95)
+  { id: 'D-G', from: 'D', to: 'G', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 0.00, xMax: 0.55, yMin: 0.50, yMax: 0.95 }, center: { x: 0.32, y: 0.725 } },
+  { id: 'E-H', from: 'E', to: 'H', corridorWidthM: 0.40, isNarrow: true,  rect: { xMin: 1.00, xMax: 1.40, yMin: 0.50, yMax: 0.95 }, center: { x: 1.20, y: 0.725 } },
+  { id: 'F-I', from: 'F', to: 'I', corridorWidthM: 0.55, isNarrow: false, rect: { xMin: 1.85, xMax: 2.40, yMin: 0.50, yMax: 0.95 }, center: { x: 2.08, y: 0.725 } },
+  // 下行横走廊 (y: 0.00 ~ 0.50)
+  { id: 'G-H', from: 'G', to: 'H', corridorWidthM: 0.50, isNarrow: false, rect: { xMin: 0.55, xMax: 1.00, yMin: 0.00, yMax: 0.50 }, center: { x: 0.775, y: 0.25 } },
+  { id: 'H-I', from: 'H', to: 'I', corridorWidthM: 0.50, isNarrow: false, rect: { xMin: 1.40, xMax: 1.85, yMin: 0.00, yMax: 0.50 }, center: { x: 1.625, y: 0.25 } },
 ];
 
 export const TOPO_EDGE_MAP: Record<TopoEdgeId, TopoEdgeDef> = TOPO_EDGES.reduce(
