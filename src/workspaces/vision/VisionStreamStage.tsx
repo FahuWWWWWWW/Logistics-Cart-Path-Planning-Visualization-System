@@ -6,6 +6,7 @@ import {
   Eye,
   HardDriveDownload,
   Pipette,
+  Radar,
   RefreshCw,
   Video,
   Wifi,
@@ -32,6 +33,7 @@ interface VisionStreamStageProps {
   onVisionUrlChange: (url: string) => void;
   connected: boolean;
   connecting: boolean;
+  discovering?: boolean;
   remoteError: string;
   streamNonce: number;
   viewType: VisionViewType;
@@ -43,6 +45,7 @@ interface VisionStreamStageProps {
   health: VisionHealthResponse | null;
   capturing: boolean;
   onConnectRemote: () => void;
+  onDiscoverRemote?: () => void;
   onImageClick: (e: React.MouseEvent<HTMLImageElement>) => void;
   onCaptureToPi: () => void;
   onDownloadSnapshot: () => void;
@@ -59,6 +62,7 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
   onVisionUrlChange,
   connected,
   connecting,
+  discovering = false,
   remoteError,
   streamNonce,
   viewType,
@@ -70,6 +74,7 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
   health,
   capturing,
   onConnectRemote,
+  onDiscoverRemote,
   onImageClick,
   onCaptureToPi,
   onDownloadSnapshot,
@@ -197,12 +202,24 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
               />
               <button
                 onClick={onConnectRemote}
-                disabled={connecting}
+                disabled={connecting || discovering}
                 className="wb-btn wb-btn-primary text-[11px] shrink-0"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${connecting ? 'animate-spin' : ''}`} />
                 <span>{connected ? '重连' : '连接'}</span>
               </button>
+              {onDiscoverRemote && (
+                <button
+                  type="button"
+                  onClick={onDiscoverRemote}
+                  disabled={discovering || connecting}
+                  className="wb-btn wb-btn-cyan text-[11px] shrink-0"
+                  title="自动扫描同局域网 ARP / mDNS / 网段内的树莓派 :8080 视觉服务并一键填入连接"
+                >
+                  <Radar className={`w-3.5 h-3.5 ${discovering ? 'animate-spin' : ''}`} />
+                  <span>{discovering ? '搜寻中…' : '搜寻树莓派'}</span>
+                </button>
+              )}
             </div>
 
             <div className="wb-segmented shrink-0">
@@ -307,14 +324,25 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
                   {remoteError || `目标服务 ${visionUrl} · 下方 4DOF SCARA 演练台与右侧验收面板无需视觉流即可离线调试。`}
                 </p>
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  {onDiscoverRemote && (
+                    <button
+                      type="button"
+                      onClick={onDiscoverRemote}
+                      disabled={discovering || connecting}
+                      className="wb-btn wb-btn-primary text-[11px] !py-1 !px-3"
+                    >
+                      <Radar className={`w-3.5 h-3.5 ${discovering ? 'animate-spin' : ''}`} />
+                      <span>{discovering ? '正在局域网搜寻树莓派…' : '一键搜寻同网树莓派'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={onConnectRemote}
-                    disabled={connecting}
-                    className="wb-btn wb-btn-primary text-[11px] !py-1 !px-3"
+                    disabled={connecting || discovering}
+                    className="wb-btn text-[11px] !py-1 !px-3"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${connecting ? 'animate-spin' : ''}`} />
-                    <span>重试连接树莓派</span>
+                    <span>重试当前地址</span>
                   </button>
                   <button
                     type="button"

@@ -3,6 +3,7 @@ import { Pipette, Save, ShieldCheck, Sliders, SunMedium } from 'lucide-react';
 import {
   CameraIspParams,
   captureVisionToPi,
+  discoverVisionServices,
   fetchVisionHealth,
   fetchVisionParams,
   getVisionSnapshotUrl,
@@ -55,6 +56,7 @@ const VisionScaraWorkspace: React.FC = () => {
   const [sourceMode, setSourceMode] = useState<VideoSourceMode>('remote');
   const [connected, setConnected] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
   const [remoteError, setRemoteError] = useState('');
   const [streamNonce, setStreamNonce] = useState(0);
 
@@ -301,6 +303,29 @@ const VisionScaraWorkspace: React.FC = () => {
     }
   };
 
+  const handleDiscoverRemote = useCallback(async () => {
+    setDiscovering(true);
+    setRemoteError('');
+    try {
+      const list = await discoverVisionServices(visionUrl);
+      if (list.length === 0) {
+        setRemoteError('未在同局域网发现 :8080 视觉服务，请确认树莓派视觉服务已启动或手动填入树莓派 IP');
+        pushToast('未扫描到同局域网视觉服务 (:8080)，请核对树莓派 IP', 'warning');
+        return;
+      }
+      const best = list[0];
+      pushToast(
+        `已发现视觉服务 ${best.url}（${best.fps.toFixed(1)} FPS · ${best.latencyMs}ms），正在自动连接…`,
+        'success'
+      );
+      await connectRemote(best.url);
+    } catch (err: any) {
+      pushToast(`搜寻视觉服务失败: ${err?.message ?? err}`, 'error');
+    } finally {
+      setDiscovering(false);
+    }
+  }, [visionUrl, connectRemote, pushToast]);
+
   const handleDownloadSnapshot = () => {
     if (!connected) return;
     const a = document.createElement('a');
@@ -325,6 +350,7 @@ const VisionScaraWorkspace: React.FC = () => {
               onVisionUrlChange={setVisionUrl}
               connected={connected}
               connecting={connecting}
+              discovering={discovering}
               remoteError={remoteError}
               streamNonce={streamNonce}
               viewType={viewType}
@@ -336,6 +362,7 @@ const VisionScaraWorkspace: React.FC = () => {
               health={health}
               capturing={capturing}
               onConnectRemote={() => connectRemote()}
+              onDiscoverRemote={handleDiscoverRemote}
               onImageClick={handleImageClick}
               onCaptureToPi={handleCaptureToPi}
               onDownloadSnapshot={handleDownloadSnapshot}

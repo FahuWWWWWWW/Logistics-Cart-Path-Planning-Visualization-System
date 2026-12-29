@@ -9,6 +9,7 @@ import { SerialBridge } from './serialBridge.mjs';
 import { QrSerialBridge } from './qrBridge.mjs';
 import { loadPortPrefs, savePortPrefs } from './portPrefs.mjs';
 import { OtaUpdater } from './otaUpdater.mjs';
+import { discoverLanVisionServices } from './visionDiscover.mjs';
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -440,6 +441,24 @@ export async function startWorkbenchServer(options = {}) {
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+      }
+      return;
+    }
+
+    if (pathname === '/api/vision/discover' && req.method === 'GET') {
+      try {
+        const portParam = Number(urlObj.searchParams.get('port') || 8080);
+        const hintParam = urlObj.searchParams.get('hint') || '';
+        const hints = hintParam
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const result = await discoverLanVisionServices({ port: portParam, hints });
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err), candidates: [] }));
       }
       return;
     }

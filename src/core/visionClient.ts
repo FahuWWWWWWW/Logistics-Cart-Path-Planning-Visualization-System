@@ -95,6 +95,29 @@ export interface SampleLabResponse {
 }
 
 const VISION_URL_KEY = 'gc2027_vision_base_url_v1';
+const VISION_HISTORY_KEY = 'gc2027_vision_url_history_v1';
+
+export interface DiscoveredVisionEndpoint {
+  url: string;
+  host: string;
+  port: number;
+  fps: number;
+  fsmState?: string;
+  source: string;
+  latencyMs: number;
+}
+
+export function getSavedVisionHistory(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(VISION_HISTORY_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string' && x.trim().length > 0) : [];
+  } catch {
+    return [];
+  }
+}
 
 export function getDefaultVisionBaseUrl(): string {
   if (typeof window === 'undefined') return 'http://127.0.0.1:8080';
@@ -108,8 +131,80 @@ export function saveVisionBaseUrl(url: string): string {
   const clean = url.trim().replace(/\/+$/, '');
   if (typeof window !== 'undefined' && clean) {
     localStorage.setItem(VISION_URL_KEY, clean);
+    try {
+      const prev = getSavedVisionHistory().filter((u) => u !== clean);
+      localStorage.setItem(VISION_HISTORY_KEY, JSON.stringify([clean, ...prev].slice(0, 6)));
+    } catch {
+      // ignore
+    }
   }
   return clean;
+}
+
+/**
+ * 双层局域网树莓派视觉服务自动发现：
+ * 1) 优先调用本地服务 GET /api/vision/discover（ARP 表 + mDNS + 同网段并发快扫 :8080）
+ * 2) 若运行于旧版静态桌面壳（无此路由 404），自动降级为浏览器侧并发探测历史记录 + raspberrypi.local + 本机
+ */
+export async function discoverVisionServices(currentUrl?: string): Promise<DiscoveredVisionEndpoint[]> {
+  const hints = Array.from(new Set([currentUrl, ...getSavedVisionHistory()].filter((s): s is string => Boolean(s?.trim()))));
+
+  try {
+    const qs = new URLSearchParams({ port: '8080' });
+    if (hints.length > 0) qs.set('hint', hints.join(','));
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    try {
+      const res = await fetch(`/api/vision/discover?${qs.toString()}`, {
+        signal: ctrl.signal,
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.ok && Array.isArray(data.candidates)) {
+          return data.candidates as DiscoveredVisionEndpoint[];
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    // 降级到纯前端探测
+  }
+
+  const fallbackUrls = Array.from(
+    new Set(
+      [
+        ...hints,
+        'http://raspberrypi.local:8080',
+        'http://gc-pi.local:8080',
+        'http://127.0.0.1:8080',
+      ].map((u) => u.trim().replace(/\/+$/, ''))
+    )
+  );
+
+  const probes = await Promise.all(
+    fallbackUrls.map(async (url): Promise<DiscoveredVisionEndpoint | null> => {
+      const t0 = performance.now();
+      try {
+        const h = await fetchVisionHealth(url);
+        const parsed = new URL(url);
+        return {
+          url,
+          host: parsed.hostname,
+          port: Number(parsed.port || 8080),
+          fps: Number((h.fps ?? 0).toFixed(1)),
+          fsmState: h.fsm_state,
+          source: 'client-fallback',
+          latencyMs: Math.round(performance.now() - t0),
+        };
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  return probes.filter((x): x is DiscoveredVisionEndpoint => x !== null);
 }
 
 export function getVisionStreamUrl(baseUrl: string, view: VisionViewType, fps = 15, quality = 75): string {
