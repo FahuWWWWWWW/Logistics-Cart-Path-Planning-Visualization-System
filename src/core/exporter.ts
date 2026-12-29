@@ -164,7 +164,7 @@ function normalizeImportedGroup(raw: any, fallbackIndex: number): RouteGroup {
     name,
     plannerEngine,
     narrowCorridorPenalty:
-      typeof raw.narrowCorridorPenalty === 'number' ? raw.narrowCorridorPenalty : 1.15,
+      typeof raw.narrowCorridorPenalty === 'number' ? raw.narrowCorridorPenalty : 1.22,
     startParking,
     qrBoardYGrid,
     materialYGrid,
@@ -212,7 +212,7 @@ export function parseProjectJson(rawText: string): RouteProjectFile {
     },
     plannerEngine,
     narrowCorridorPenalty:
-      typeof obj.narrowCorridorPenalty === 'number' ? obj.narrowCorridorPenalty : 1.15,
+      typeof obj.narrowCorridorPenalty === 'number' ? obj.narrowCorridorPenalty : 1.22,
     startParking,
     qrBoardYGrid,
     materialYGrid,

@@ -62,7 +62,7 @@ function buildNodeMap(nodes?: TopoNodeDef[]): Record<TopoNodeId, TopoNodeDef> {
  */
 export function computeFloydWarshall(
   blockedEdges: Set<TopoEdgeId>,
-  narrowCorridorPenalty: number = 1.15,
+  narrowCorridorPenalty: number = 1.22,
   topoNodes?: TopoNodeDef[]
 ): FloydWarshallResult {
   const nodes = topoNodes ?? TOPO_NODES;
@@ -119,7 +119,7 @@ export function findBestTopoNodePath(
   fromNode: TopoNodeId,
   toNode: TopoNodeId,
   blockedEdges: Set<TopoEdgeId>,
-  narrowCorridorPenalty: number = 1.15,
+  narrowCorridorPenalty: number = 1.22,
   topoNodes?: TopoNodeDef[]
 ): TopoNodeId[] | null {
   if (fromNode === toNode) return [fromNode];
@@ -226,9 +226,9 @@ function pruneCollinearWorldPoints(pts: WorldPoint[]): WorldPoint[] {
 /** 中间过境工位节点（非本段起止停靠点）拐入/拐出外环与中央窄道时的绝对安全中轴交点
  *  注：左外环粗加工区 xMax=0.150 与禁区1/3 xMin=0.550 的严格正中轴为 x=0.350（两侧各留 +50mm 裕量） */
 const TRANSIT_AXIS_NODE: Partial<Record<TopoNodeId, WorldPoint>> = {
-  F: { x: 2.080, y: 1.200 },
-  D: { x: 0.350, y: 1.200 },
-  B: { x: 1.200, y: 2.050 },
+  F: { x: 2.080, y: 1.180 },
+  D: { x: 0.365, y: 1.180 },
+  B: { x: 1.240, y: 1.965 },
   H: { x: 1.200, y: 0.250 },
 };
 
@@ -240,7 +240,7 @@ export function planTopologySegment(
   toStation: StationId,
   stations: Record<StationId, WorldPoint>,
   blockedEdges: Set<TopoEdgeId>,
-  narrowCorridorPenalty: number = 1.15
+  narrowCorridorPenalty: number = 1.22
 ): { waypoints: WorldPoint[]; topoNodes: TopoNodeId[]; reachable: boolean } {
   const startPt = { ...stations[fromStation] };
   const endPt = { ...stations[toStation] };

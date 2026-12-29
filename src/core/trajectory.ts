@@ -9,7 +9,7 @@ import {
 import { FIELD_SIZE_M, FW_CFG, WORLD_ZONES } from './constants';
 import { clamp, degToRad, dist2d, radToDeg, wrapRad } from './coords';
 
-// 旋转安全禁区严格与下位机 k_arena_obstacles[7] 1:1 一致（原料区旋转禁区仍严守 150mm 边带 x>=2.25）
+// 旋转安全禁区严格与下位机 k_arena_obstacles[7] 1:1 一致（原料区旋转禁区仍严守 x>=2.25）
 const ROTATION_BARRIER_ZONES = WORLD_ZONES
   .filter((z) => z.isObstacle || z.isRotationBarrier)
   .map((z) => (z.id === 'material' ? { ...z, xMin: 2.25 } : z));
@@ -139,7 +139,7 @@ function simplifyWaypoints(
       if (l1 > 1e-4 && l2 > 1e-4) {
         const crossNorm = Math.abs((v1x * v2y - v1y * v2x) / (l1 * l2));
         const dotNorm = (v1x * v2x + v1y * v2y) / (l1 * l2);
-        const yawKeepsPt = p1.hasYaw && Math.abs(wrapRad(p1.yawRad - p0.yawRad)) > 0.08;
+        const yawKeepsPt = p1.hasYaw;
         if (crossNorm < 0.01 && dotNorm > 0.99 && !yawKeepsPt) {
           out[out.length - 1] = { ...p2 };
           continue;
@@ -183,24 +183,30 @@ export interface EffectiveKinematics {
   boost: number;
   accelMps2: number;
   decelMps2: number;
+  latAccelTangMps2: number;
+  latDecelTangMps2: number;
   latAccelMps2: number;
+  latVelMps: number;
   yawRateRadps: number;
   narrowPreStopM: number;
 }
 
-/** 1:1 对齐固件 chassis_path_planner.c 的档位自适应动力学包络（<=0.90m/s 黄金档；>0.90m/s 极速自适应放宽） */
+/** 1:1 对齐固件 chassis_path_planner.c 的直行/横移分档动力学包络（直行 1.25m/s 1.45/1.15；横移锁 0.68m/s 0.95/0.78） */
 export function computeEffectiveKinematics(maxVelMps: number): EffectiveKinematics {
   const v = maxVelMps > 0 ? maxVelMps : FW_CFG.DEFAULT_VMAX_MPS;
   let boost = 0;
-  if (v > FW_CFG.DEFAULT_VMAX_MPS + 0.02) {
-    boost = clamp((v - FW_CFG.DEFAULT_VMAX_MPS) / (1.05 - FW_CFG.DEFAULT_VMAX_MPS), 0, 1.5);
+  if (v > FW_CFG.DEFAULT_VMAX_MPS + 0.05) {
+    boost = clamp((v - FW_CFG.DEFAULT_VMAX_MPS) / 0.25, 0, 1.5);
   }
   return {
     isBoosted: boost > 1e-3,
     boost,
     accelMps2: FW_CFG.MAX_ACCEL_MPS2 + boost * 0.20,
     decelMps2: FW_CFG.MAX_DECEL_MPS2 + boost * 0.15,
+    latAccelTangMps2: FW_CFG.MAX_LAT_ACCEL_TANG_MPS2 + boost * 0.15,
+    latDecelTangMps2: FW_CFG.MAX_LAT_DECEL_TANG_MPS2 + boost * 0.12,
     latAccelMps2: FW_CFG.MAX_LAT_ACCEL_MPS2 + boost * 0.25,
+    latVelMps: FW_CFG.MAX_LAT_VEL_MPS + boost * 0.15,
     yawRateRadps: FW_CFG.MAX_YAW_RATE_RADPS + boost * 0.35,
     narrowPreStopM: 0.08,
   };
@@ -485,11 +491,14 @@ export function buildSegmentTrajectory(
     kappaArr[i] = kappa;
   }
 
-  // ==================== 0b. 档位自适应动力学包络（1:1 对齐 chassis_path_planner.c） ====================
+  // ==================== 0b. 直行/横移分档动力学包络（1:1 对齐 chassis_path_planner.c） ====================
   const kin = computeEffectiveKinematics(maxVelMps);
-  const effAccel = kin.accelMps2;
-  const effDecel = kin.decelMps2;
+  const effAccelFwd = kin.accelMps2;
+  const effDecelFwd = kin.decelMps2;
+  const effAccelLat = kin.latAccelTangMps2;
+  const effDecelLat = kin.latDecelTangMps2;
   const effLat = kin.latAccelMps2;
+  const effLatVel = kin.latVelMps;
   const effYawRate = kin.yawRateRadps;
 
   // ==================== 1. 统一旋转允许点航向规划（1:1 对齐 chassis_path_planner.c） ====================
@@ -662,10 +671,6 @@ export function buildSegmentTrajectory(
       const psi = yawArr[i];
       const cLat = Math.abs(-tx * Math.sin(psi) + ty * Math.cos(psi));
       if (cLat > 1e-3) {
-        const effLatVel =
-          maxVelMps > 0.95
-            ? FW_CFG.MAX_LAT_VEL_MPS * (maxVelMps / 0.88)
-            : FW_CFG.MAX_LAT_VEL_MPS;
         const vLatLim = effLatVel / cLat;
         if (vLatLim < vCap) vCap = vLatLim;
       }
@@ -674,21 +679,36 @@ export function buildSegmentTrajectory(
     vRefArr[i] = clamp(vCap, FW_CFG.MIN_V_MPS, maxVelMps);
   }
 
-  // ==================== 3. 前向加速扫描（自适应 effAccel） ====================
+  const sampleLatRatio = (idx: number): number => {
+    const ia = idx > 0 ? idx - 1 : idx;
+    const ib = idx + 1 < n ? idx + 1 : idx;
+    const tdx = pts[ib].x - pts[ia].x;
+    const tdy = pts[ib].y - pts[ia].y;
+    const tLen = Math.hypot(tdx, tdy);
+    if (tLen <= 1e-4) return 0;
+    const psi = yawArr[idx];
+    return clamp(Math.abs(-(tdx / tLen) * Math.sin(psi) + (tdy / tLen) * Math.cos(psi)), 0, 1);
+  };
+
+  // ==================== 3. 前向加速扫描（直行 1.45 / 横移 0.95 分档插值） ====================
   vRefArr[0] = Math.min(vRefArr[0], FW_CFG.MIN_V_MPS * 1.5);
   for (let i = 1; i < n; i++) {
     const ds = Math.max(0, pts[i].s - pts[i - 1].s);
+    const cLat = sampleLatRatio(i);
+    const aStep = effAccelFwd + cLat * (effAccelLat - effAccelFwd);
     const vPrev = vRefArr[i - 1];
-    const vAcc = Math.sqrt(vPrev * vPrev + 2 * effAccel * ds);
+    const vAcc = Math.sqrt(vPrev * vPrev + 2 * aStep * ds);
     if (vRefArr[i] > vAcc) vRefArr[i] = vAcc;
   }
 
-  // ==================== 4. 后向减速扫描（自适应 effDecel） ====================
+  // ==================== 4. 后向减速扫描（直行 1.15 / 横移 0.78 分档插值） ====================
   vRefArr[n - 1] = 0;
   for (let i = n - 2; i >= 0; i--) {
     const ds = Math.max(0, pts[i + 1].s - pts[i].s);
+    const cLat = sampleLatRatio(i);
+    const dStep = effDecelFwd + cLat * (effDecelLat - effDecelFwd);
     const vNext = vRefArr[i + 1];
-    const vDec = Math.sqrt(vNext * vNext + 2 * effDecel * ds);
+    const vDec = Math.sqrt(vNext * vNext + 2 * dStep * ds);
     if (vRefArr[i] > vDec) vRefArr[i] = vDec;
   }
 
