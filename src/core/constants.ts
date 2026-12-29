@@ -31,25 +31,28 @@ export const FW_CFG = {
   WHEEL_RADIUS_M: 0.0500,
   L_PLUS_W_M: 0.1080 + 0.1150, // 0.2230m
   K_XX: 0.992,
-  K_YY: 0.940,                   // CM_K_YY (高速横移滑移实测精校)
-  K_WW: 1.000,
+  K_YY: 0.951,                   // CM_K_YY (默认/右横移闭环精校基准)
+  K_YY_LEFT: 0.921,              // CM_K_YY_LEFT (+Y 左横移独立标定增益)
+  K_YY_RIGHT: 0.951,             // CM_K_YY_RIGHT (-Y 右横移独立标定增益)
+  K_WW: 1.120,                   // CM_K_WW (实车双点标定零误差旋转增益)
   MAX_INPUT_WPS: 64,
   MAX_SAMPLES: 512,
   SAMPLE_STEP_M: 0.02,
   DEFAULT_RADIUS_M: 0.16,        // CM_PATH_DEFAULT_RADIUS (160mm 黄金抓地圆角，兼顾过弯与防打滑)
   OUTER_CORNER_RADIUS_M: 0.20,   // A/C 外环 90° 大弯专用圆角 (200mm，显著缓解 0.88m/s 切内角擦边)
-  DEFAULT_VMAX_MPS: 0.88,        // CM_PATH_DEFAULT_VMAX (黄金抓地甜点档 ~168RPM)
+  DEFAULT_VMAX_MPS: 0.88,        // STD 黄金抓地巡航档 (~168RPM，固件上限 0.92m/s)
+  MAX_LAT_VEL_MPS: 0.68,         // CM_PATH_MAX_LAT_VEL_MPS (车体纯横移最大巡航线速度，直行不受限)
   MIN_V_MPS: 0.08,               // CM_PATH_MIN_V_MPS (克服麦轮静摩擦快速收口)
-  MAX_ACCEL_MPS2: 0.85,          // CM_PATH_MAX_ACCEL_MPS2 (起步/出弯防打滑甜点加速度)
-  MAX_DECEL_MPS2: 0.70,          // CM_PATH_MAX_DECEL_MPS2 (进站/进转点精准稳停减速度)
-  MAX_LAT_ACCEL_MPS2: 0.65,      // CM_PATH_MAX_LAT_ACCEL (过弯防离心甩滑向心加速度上限)
-  MAX_YAW_RATE_RADPS: 2.65,      // CM_PATH_MAX_YAW_RATE_RADPS (宽安全区 90° 边走边转 ~152°/s)
-  PIVOT_MAX_YAW_RATE_RADPS: 3.60,// CM_PIVOT_MAX_YAW_RATE_RADPS (旋转允许点纯原地 S 曲线 180° 甩头 ~206°/s)
+  MAX_ACCEL_MPS2: 0.95,          // CM_PATH_MAX_ACCEL_MPS2 (起步/出弯切向加速度)
+  MAX_DECEL_MPS2: 0.78,          // CM_PATH_MAX_DECEL_MPS2 (进站/进转点精准稳停减速度)
+  MAX_LAT_ACCEL_MPS2: 0.50,      // CM_PATH_MAX_LAT_ACCEL (压低轻底盘 A/C 弯道外飘)
+  MAX_YAW_RATE_RADPS: 1.85,      // CM_PATH_MAX_YAW_RATE_RADPS (宽安全区 90° 边走边转 ~106°/s)
+  PIVOT_MAX_YAW_RATE_RADPS: 3.80,// CM_PIVOT_MAX_YAW_RATE_RADPS (旋转允许点纯原地 S 曲线 180° 甩头 ~218°/s)
   ROT_SAFE_CLEARANCE_M: 0.218,   // CM_ROT_SAFE_CLEARANCE_M (300x300 半对角线 212.1mm + 6mm 裕量)
   PIVOT_FORCE_DYAW_RAD: 2.60,    // >= 150° 大掉头一律走旋转允许点纯原地转身
   PIVOT_WINDOW_MAX_LEN_M: 0.45,  // 窄安全窗上限 (< 0.45m)
   PIVOT_MIN_DYAW_RAD: 1.22,      // 窄安全窗转向触发下限 (>= 70°，覆盖中央 E 路口 90° 拐弯原地转身)
-  PIVOT_CORNER_KAPPA_MIN: 0.5,   // 旋转允许点优先锚定拐角顶点的曲率阈值 (1/m)
+  PIVOT_CORNER_KAPPA_MIN: 2.2,   // 显著拐角抢锚曲率阈值 (1/m，忽略 E 点 3° 微折角)
   PIVOT_TRIGGER_DIST_M: 0.045,   // 距允许点 <= 45mm 切入原地转身
   PIVOT_PAUSE_S: 0.02,           // 停顿 1 帧 (20ms) 消尽残余平移动量
   PIVOT_MIN_ROT_TIME_S: 0.35,    // 原地转身最小时长下限 (s)
@@ -117,11 +120,11 @@ export const WORLD_ZONES: WorldZone[] = [
 // F 原料区口对齐 2027 国赛贴边抓取点 x=2.130（车前缘距伸入 85mm 的 Ø300 圆盘留 +35mm 物理间隙，四轮全在灰道内）
 export const TOPO_NODES: TopoNodeDef[] = [
   { id: 'A', x: 0.290, y: 2.110, label: 'A 左上路口' },
-  { id: 'B', x: 1.235, y: 2.050, label: 'B 暂存区口', station: 'tempStorage' },
+  { id: 'B', x: 1.200, y: 2.075, label: 'B 暂存区口', station: 'tempStorage' },
   { id: 'C', x: 2.110, y: 2.110, label: 'C 右上路口' },
-  { id: 'D', x: 0.350, y: 1.185, label: 'D 粗加工口', station: 'roughProcess' },
+  { id: 'D', x: 0.325, y: 1.200, label: 'D 粗加工口', station: 'roughProcess' },
   { id: 'E', x: 1.200, y: 1.200, label: 'E 中央十字' },
-  { id: 'F', x: 2.130, y: 1.200, label: 'F 原料区口', station: 'material' },
+  { id: 'F', x: 2.140, y: 1.200, label: 'F 原料区口', station: 'material' },
   { id: 'G', x: 0.320, y: 0.250, label: 'G 启停区2口', station: 'parking2' },
   { id: 'H', x: 1.200, y: 0.250, label: 'H 二维码口', station: 'qrcode' },
   { id: 'I', x: 2.080, y: 0.250, label: 'I 启停区1口', station: 'parking1' },
@@ -207,10 +210,10 @@ export function getStationPositions(
   const base: Record<StationId, WorldPoint> = {
     parking1:     { x: 2.250, y: 0.150 }, // 右下角 300×300mm 启停区 1 精确中心 (180°)
     parking2:     { x: 0.150, y: 0.150 }, // 左下角 300×300mm 启停区 2 精确中心 (180°，与 P1 完全镜像对称)
-    qrcode:       { x: Number(qrX.toFixed(3)), y: 0.250 }, // 底墙二维码板前
-    material:     { x: 2.130, y: Number(matY.toFixed(3)) }, // 2027 国赛贴边抓取点：车前缘距伸入 85mm 的 Ø300 圆盘留 35~40mm，四轮均在灰道内
-    roughProcess: { x: 0.350, y: 1.185 }, // 左墙粗加工区前（对齐实物 ② 号环 y=1.185）
-    tempStorage:  { x: 1.235, y: 2.050 }, // 顶墙暂存区前（对齐实物 ② 号环 x=1.235）
+    qrcode:       { x: Number(qrX.toFixed(3)), y: 0.250 }, // 底墙二维码板前（默认中轴 1.200，可按 P1/P2 扫码偏心微调）
+    material:     { x: 2.140, y: Number(matY.toFixed(3)) }, // 2027 国赛贴边抓取点（中轴 y=1.200，车前缘距伸入 85mm 的 Ø300 圆盘留 25mm）
+    roughProcess: { x: 0.325, y: 1.200 }, // 左墙粗加工区前（对准 2 号环中轴 y=1.200，车前缘距边线留 25mm）
+    tempStorage:  { x: 1.200, y: 2.075 }, // 顶墙暂存区前（对准 2 号环中轴 x=1.200，车前缘距边线留 25mm）
   };
 
   if (!stationOffsets) return base;

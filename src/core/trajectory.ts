@@ -84,9 +84,12 @@ export function computeMecanumWheelRpm(
 ): [number, number, number, number] {
   const c = Math.cos(yawRad);
   const s = Math.sin(yawRad);
-  // 世界系 -> 车体系旋转投影（对齐 chassis_pure_pursuit.c:430-433）
-  const vxBody = (vxWorld * c + vyWorld * s) / FW_CFG.K_XX;
-  const vyBody = (-vxWorld * s + vyWorld * c) / FW_CFG.K_YY;
+  // 世界系 -> 车体系旋转投影（对齐 chassis_pure_pursuit.c & chassis_actuator.c 左右横移独立标定）
+  const vxRaw = vxWorld * c + vyWorld * s;
+  const vyRaw = -vxWorld * s + vyWorld * c;
+  const kYy = vyRaw >= 0 ? FW_CFG.K_YY_LEFT : FW_CFG.K_YY_RIGHT;
+  const vxBody = vxRaw / FW_CFG.K_XX;
+  const vyBody = vyRaw / kYy;
   const wz = (omegaRad * FW_CFG.L_PLUS_W_M) / FW_CFG.K_WW;
 
   const vFL = vxBody - vyBody - wz;
@@ -391,18 +394,19 @@ export function buildSegmentTrajectory(
     const lOut = dist2d(px, py, nx, ny);
     if (lIn < 1e-4 || lOut < 1e-4) continue;
 
-    let dTrim = cornerRadiusM;
-    // 紧邻 4 个加工台的窄十字拐点（如中央 E < 0.30m）自动收紧圆角至 <= 0.02m，精准落十字正心防转后横移
-    if (minDistToArenaTables(px, py) < 0.30 && dTrim > 0.02) {
-      dTrim = 0.02;
-    }
-    if (dTrim > 0.40 * lIn) dTrim = 0.40 * lIn;
-    if (dTrim > 0.40 * lOut) dTrim = 0.40 * lOut;
-
     const uxIn = (px - curX) / lIn;
     const uyIn = (py - curY) / lIn;
     const uxOut = (nx - px) / lOut;
     const uyOut = (ny - py) / lOut;
+    const bendDot = uxIn * uxOut + uyIn * uyOut;
+
+    let dTrim = cornerRadiusM;
+    // 仅在中央 E 窄十字发生真实大转向 (>32°, bendDot < 0.85) 时才收紧圆角至 0.02m，防止微折角抢锚点
+    if (bendDot < 0.85 && minDistToArenaTables(px, py) < 0.30 && dTrim > 0.02) {
+      dTrim = 0.02;
+    }
+    if (dTrim > 0.40 * lIn) dTrim = 0.40 * lIn;
+    if (dTrim > 0.40 * lOut) dTrim = 0.40 * lOut;
 
     const ax = px - dTrim * uxIn;
     const ay = py - dTrim * uyIn;
@@ -603,7 +607,7 @@ export function buildSegmentTrajectory(
     }
   }
 
-  // ==================== 2. 曲率限速 + 旋转角速度耦合限速（1:1 对齐 chassis_path_planner.c:364-400） ====================
+  // ==================== 2. 曲率 + 旋转摩擦圆耦合限速 + 纯横移速度上限（1:1 对齐 chassis_path_planner.c） ====================
   for (let i = 0; i < n; i++) {
     const kappa = kappaArr[i];
 
@@ -612,8 +616,6 @@ export function buildSegmentTrajectory(
       vRefArr[i] = 0;
       continue;
     }
-
-    let vCap = kappa > 1e-3 ? Math.sqrt(effLat / kappa) : maxVelMps;
 
     // 旋转角速度耦合限速（跳过定点转身处的航向阶跃边）
     let maxDpsiDs = 0;
@@ -631,9 +633,42 @@ export function buildSegmentTrajectory(
         if (rate > maxDpsiDs) maxDpsiDs = rate;
       }
     }
+
+    let vCap = maxVelMps;
+    let aTerm = 0;
+    let bTerm = 0;
+    if (kappa > 1e-3) {
+      const ka = kappa / effLat;
+      aTerm = ka * ka;
+    }
     if (maxDpsiDs > 1e-3) {
-      const vYaw = effYawRate / maxDpsiDs;
-      if (vYaw < vCap) vCap = vYaw;
+      const rw = maxDpsiDs / effYawRate;
+      bTerm = rw * rw;
+    }
+    if (aTerm > 0 || bTerm > 0) {
+      const v2Cap = 2 / (bTerm + Math.sqrt(bTerm * bTerm + 4 * aTerm));
+      vCap = Math.sqrt(v2Cap);
+    }
+
+    // 车体系纯横移速度上限（直行/倒车不受影响）
+    const ia = i > 0 ? i - 1 : i;
+    const ib = i + 1 < n ? i + 1 : i;
+    const tdx = pts[ib].x - pts[ia].x;
+    const tdy = pts[ib].y - pts[ia].y;
+    const tLen = Math.hypot(tdx, tdy);
+    if (tLen > 1e-4) {
+      const tx = tdx / tLen;
+      const ty = tdy / tLen;
+      const psi = yawArr[i];
+      const cLat = Math.abs(-tx * Math.sin(psi) + ty * Math.cos(psi));
+      if (cLat > 1e-3) {
+        const effLatVel =
+          maxVelMps > 0.95
+            ? FW_CFG.MAX_LAT_VEL_MPS * (maxVelMps / 0.88)
+            : FW_CFG.MAX_LAT_VEL_MPS;
+        const vLatLim = effLatVel / cLat;
+        if (vLatLim < vCap) vCap = vLatLim;
+      }
     }
 
     vRefArr[i] = clamp(vCap, FW_CFG.MIN_V_MPS, maxVelMps);
