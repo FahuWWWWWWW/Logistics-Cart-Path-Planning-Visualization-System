@@ -35,9 +35,9 @@ interface AcceptanceRecord {
 interface ScaraAcceptanceTabProps {
   visionHealth: VisionHealthResponse | null;
   visionOnline: boolean;
-  /** 来自左下 4DOF TWIN 的 60fps 实时姿态与动态物块状态（驱动右侧正交 YZ 侧视剖面图同步运动） */
+  /** 来自左下 4DOF TWIN 的 60fps 实时姿态与动态物块状态（驱动右侧正交 XZ 主视图同步运动） */
   liveFrame?: ScaraLiveFrame | null;
-  /** 点击右侧基准工位或视觉偏置时，反向驱动左下 XY 俯视 + 右侧 YZ 侧视双图同步摆臂 */
+  /** 点击右侧基准工位或视觉偏置时，反向驱动左下 XY 俯视 + 右侧 XZ 正视双图同步摆臂 */
   onPreviewTarget?: (
     pose: Scara4DofPose,
     label: string,
@@ -191,30 +191,31 @@ const ANCHOR_PRESETS: AnchorPreset[] = [
   },
 ];
 
-// 《物流车2.1.STEP》真实离地绝对坐标 YZ 侧视剖面视口：
-// 横轴 Y ∈ [-30, 405] mm（M1/2 立柱 → 原料转盘外沿），纵轴 Z ∈ [-22, 430] mm（地面 Z=0 → 400mm 检具顶线）
+// 《物流车2.1.STEP》工作区正面视图（XZ 正视投影，严格与左 XY 俯视图左右对齐）：
+// 横轴 X ∈ [-225, +225] mm（左环1 -150 / M1 -100 / 中环2 0 / M2 +100 / 右环3 +150）
+// 纵轴 Z ∈ [-24, 428] mm（地面 Z=0 → 400mm 检具顶线）
 const SVG_W = 296;
 const SVG_H = 204;
-const Y_MIN = -30;
-const Y_MAX = 405;
-const Z_MIN = -22;
-const Z_MAX = 430;
-const BLOCK_DIAM_MM = 60;
+const X_MIN = -225;
+const X_MAX = 225;
+const Z_MIN = -24;
+const Z_MAX = 428;
+const BLOCK_DIAM_MM = 56;
 
-function toSvgYAxis(yMm: number): number {
-  return ((yMm - Y_MIN) / (Y_MAX - Y_MIN)) * SVG_W;
+function toSvgXAxis(xMm: number): number {
+  return ((xMm - X_MIN) / (X_MAX - X_MIN)) * SVG_W;
 }
 
 function toSvgZAxis(zMm: number): number {
   return SVG_H - ((zMm - Z_MIN) / (Z_MAX - Z_MIN)) * SVG_H;
 }
 
-function zSpanPx(dzMm: number): number {
-  return (dzMm / (Z_MAX - Z_MIN)) * SVG_H;
+function xSpanPx(dxMm: number): number {
+  return (dxMm / (X_MAX - X_MIN)) * SVG_W;
 }
 
-function ySpanPx(dyMm: number): number {
-  return (dyMm / (Y_MAX - Y_MIN)) * SVG_W;
+function zSpanPx(dzMm: number): number {
+  return (dzMm / (Z_MAX - Z_MIN)) * SVG_H;
 }
 
 const DEFAULT_FALLBACK_POSE: Scara4DofPose = {
@@ -235,10 +236,10 @@ const EMPTY_BLOCKS: ScaraWorldBlocksState = {
 };
 
 /**
- * ④ 《物流车2.1.STEP》真实绝对高度 YZ 侧视剖面 & 视觉→执行验收子页
- * - 纵轴严格以地面 Z=0 起算至 400mm 检具顶线，真实绘制双层底盘(45/115)、托杯(115~154.5)、
- *   原料转盘(Z=90)、双层错层五连杆(336/366 & 360/390) 与 60/70/80mm 可调动态物块实体
- * - 夹爪始终夹持在物块中上部腰位（绝不杵地或杵转盘），并实时标注物块底面 ↔ 下方障碍顶面净空(mm)
+ * ④ 《物流车2.1.STEP》工作区正面视图（XZ 主视图）& 视觉→执行验收子页
+ * - 与左下 4DOF TWIN（XY 俯视图）构成经典机械工程「俯视图 + 主视图」60fps 双向正交投影：
+ *   环1(-150) / 环2(0) / 环3(+150) 一字排开绝不叠压，左右立柱 M1/M2 对称呈现，
+ *   三托杯按真实旋转角做景深排序穿梭，全卡片固定行高与等宽数字彻底杜绝 0px 抖动
  */
 export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
   visionHealth,
@@ -281,10 +282,8 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
     );
   };
 
-  // 目标落点 IK（用于下发安全拦截）
   const targetIk = useMemo(() => solveScara21IK(targetX, targetY, 0), [targetX, targetY]);
 
-  // 实时 60fps 姿态与物块（来自左下 4DOF 引擎，左右双图严格同源）
   const livePose = liveFrame?.pose ?? DEFAULT_FALLBACK_POSE;
   const livePhase = liveFrame?.phase ?? 'idle';
   const liveBranch = liveFrame?.branch ?? 0;
@@ -295,7 +294,7 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
     [livePose.x_mm, livePose.y_mm, liveBranch]
   );
 
-  // 储物盘正前对接几何
+  // 3 个储物盘托杯的真实 XY 投影（在 XZ 正视图里按 cupY 从后往前景深排序渲染）
   const trayDock = useMemo(
     () => computeFrontTrayDocking(livePose.trayServoDeg),
     [livePose.trayServoDeg]
@@ -303,7 +302,30 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
   const trayDegNorm = normalizeDeg360(livePose.trayServoDeg);
   const frontTrayBlock = trayDock.frontPresence > 0.35 ? liveBlocks.tray[trayDock.nearestSlot] : null;
 
-  // 正下方是否有转盘物块或圆环一层物块
+  const trayCupsXZ = useMemo(() => {
+    const trayCy = 82;
+    const trayCupR = 63;
+    return ([1, 2, 3] as const)
+      .map((slot) => {
+        const baseOffsetDeg = -90 * slot;
+        const worldAngleDeg = 90 - (baseOffsetDeg + livePose.trayServoDeg);
+        const rad = (worldAngleDeg * Math.PI) / 180;
+        const x = Math.cos(rad) * trayCupR;
+        const y = trayCy + Math.sin(rad) * trayCupR;
+        const depthNorm = Math.max(0, Math.min(1, (y - (trayCy - trayCupR)) / (2 * trayCupR)));
+        const isDocked = Math.hypot(x, y - 145) < 12;
+        return {
+          slot,
+          x,
+          y,
+          depthNorm,
+          isDocked,
+          block: liveBlocks.tray[slot],
+        };
+      })
+      .sort((a, b) => a.y - b.y);
+  }, [livePose.trayServoDeg, liveBlocks.tray]);
+
   const turntableHasBlockUnderEE = liveBlocks.turntable.some(
     (b) => Math.hypot(b.x - livePose.x_mm, b.y - livePose.y_mm) < 42
   );
@@ -314,7 +336,6 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
     nearestRingUnderEE && liveBlocks.ringL1[nearestRingUnderEE.id as 1 | 2 | 3]
   );
 
-  // 真实 STEP 绝对高度 + 物块底面净空评估
   const sideEval = useMemo(
     () =>
       evaluateSideProfileClearance({
@@ -405,13 +426,10 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
     }
   };
 
-  // 左右双层错层五连杆在 YZ 侧视图中的真实投影高度（ΔZ = 24mm）
-  const elbowLY = liveIk.elbowL ? liveIk.elbowL.y : livePose.y_mm * 0.48;
-  const elbowRY = liveIk.elbowR ? liveIk.elbowR.y : livePose.y_mm * 0.42;
-  const eeSvgY = toSvgYAxis(livePose.y_mm);
+  const eeSvgX = toSvgXAxis(livePose.x_mm);
   const bottomSvgZ = toSvgZAxis(sideEval.bottomZMm);
   const gripSvgZ = toSvgZAxis(sideEval.gripCenterZMm);
-  const blockWpx = ySpanPx(BLOCK_DIAM_MM);
+  const blockWpx = xSpanPx(BLOCK_DIAM_MM);
   const blockHpx = zSpanPx(blockHeightMm);
   const jawHalfSpread = liveBlocks.carried
     ? blockWpx / 2 + 1.5
@@ -419,36 +437,35 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
 
   const liveTrail = liveFrame?.trail ?? [];
 
-  // 渲染一颗带实体高度与高光轮廓的 3D 打印物块
   const renderBlockRect = (
     key: string,
-    centerYMm: number,
+    centerXMm: number,
     baseZMm: number,
     colorKey: 'red' | 'green' | 'blue',
     opacity = 0.92,
-    dashed = false
+    scale = 1
   ) => {
     const st = BLOCK_COLOR_STYLE[colorKey];
-    const x = toSvgYAxis(centerYMm) - blockWpx / 2;
-    const y = toSvgZAxis(baseZMm + blockHeightMm);
+    const w = blockWpx * scale;
+    const h = blockHpx * scale;
+    const x = toSvgXAxis(centerXMm) - w / 2;
+    const y = toSvgZAxis(baseZMm + blockHeightMm * scale);
     return (
       <g key={key} opacity={opacity}>
         <rect
           x={x}
           y={y}
-          width={blockWpx}
-          height={blockHpx}
+          width={w}
+          height={h}
           fill={st.fill}
-          fillOpacity={dashed ? 0.28 : 0.85}
+          fillOpacity={0.86}
           stroke={st.stroke}
           strokeWidth={1.3}
-          strokeDasharray={dashed ? '2 2' : undefined}
         />
-        {/* 顶面高光棱边 */}
         <line
           x1={x + 1}
           y1={y + 1.2}
-          x2={x + blockWpx - 1}
+          x2={x + w - 1}
           y2={y + 1.2}
           stroke="#ffffff"
           strokeOpacity={0.55}
@@ -458,13 +475,9 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
     );
   };
 
-  // 汇总地面圆环上的代表物块（在 Y=245mm 剖面显示一层与二层叠放）
-  const anyRingL1Color = liveBlocks.ringL1[2] ?? liveBlocks.ringL1[1] ?? liveBlocks.ringL1[3];
-  const anyRingL2Color = liveBlocks.ringL2[2] ?? liveBlocks.ringL2[1] ?? liveBlocks.ringL2[3];
-
   return (
     <div className="space-y-2.5 text-[11px]">
-      {/* 2.1 SCARA 《物流车2.1.STEP》真实离地绝对高度 YZ 侧视剖面图 */}
+      {/* 2.1 SCARA 工作区正面视图（XZ 主视图 · 全行固定高度 0px 抖动） */}
       <div
         className="p-2.5 border-2 space-y-1.5"
         style={{
@@ -473,25 +486,25 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
           boxShadow: '2px 2px 0 var(--border-strong)',
         }}
       >
-        <div className="flex items-center justify-between gap-1">
-          <span className="font-bold flex items-center gap-1 text-[11px] min-w-0" style={{ color: 'var(--text-primary)' }}>
+        {/* 顶行锁定高度 h-5，右胶囊固定宽度 w-[62px] 杜绝数字变宽引发抖动 */}
+        <div className="h-5 flex items-center justify-between gap-1 flex-nowrap overflow-hidden">
+          <span className="font-bold flex items-center gap-1 text-[11px] min-w-0 whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
             {isAllSafe ? (
               <ShieldCheck className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--success)' }} />
             ) : (
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--danger)' }} />
             )}
-            <span className="truncate">2.1 YZ 实高剖面</span>
+            <span className="truncate">2.1 XZ 工作区正视</span>
           </span>
 
-          {/* 物块高度 60 / 70 / 80mm 快捷切换（兼容决赛变块高） */}
           <div className="flex items-center gap-1 shrink-0">
-            <div className="inline-flex border font-mono-num text-[9px]" style={{ borderColor: 'var(--border-strong)' }}>
+            <div className="inline-flex border font-mono-num text-[9px] tabular-nums" style={{ borderColor: 'var(--border-strong)' }}>
               {([60, 70, 80] as const).map((h) => (
                 <button
                   key={h}
                   type="button"
                   onClick={() => setBlockHeightMm(h)}
-                  className="px-1 py-px font-black cursor-pointer"
+                  className="w-[22px] text-center py-px font-black cursor-pointer"
                   style={
                     blockHeightMm === h
                       ? { backgroundColor: 'var(--color-ink)', color: 'var(--color-gold)' }
@@ -504,14 +517,14 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
               ))}
             </div>
             <span
-              className="px-1.5 py-0.5 text-[9.5px] font-mono-num font-bold tracking-tight"
+              className="w-[62px] text-center py-0.5 text-[9.5px] font-mono-num font-bold tracking-tight tabular-nums whitespace-nowrap shrink-0"
               style={{
                 backgroundColor: isAllSafe ? '#1a1a1a' : 'var(--danger)',
                 color: isAllSafe ? '#e6bc5a' : '#fff',
               }}
             >
               {sideEval.collision
-                ? '⚠ 扫障干涉'
+                ? '⚠ 干涉'
                 : liveIk.safe
                   ? `μ=${liveIk.muMinDeg.toFixed(0)}°`
                   : `⚠ ${liveIk.status}`}
@@ -519,17 +532,17 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
           </div>
         </div>
 
-        {/* 2D SVG 《物流车2.1.STEP》绝对离地高度 YZ 侧视剖面 */}
+        {/* 2D SVG 《物流车2.1.STEP》工作区正面视图 (X ∈ [-225,+225], Z ∈ [0,400]) */}
         <svg
           viewBox={`0 0 ${SVG_W} ${SVG_H}`}
           className="w-full h-[196px] border-2 block"
           style={{ backgroundColor: '#141414', borderColor: 'var(--border-strong)' }}
         >
-          {/* 背景 Z 标高网格 (0 / 90 / 154.5 / 215 / 400mm) */}
-          {[90, 154.5, 215, 300, 400].map((gz) => (
+          {/* 背景 Z 标高线 + 300×400 车体检具框轮廓 (X = ±150, Z = 0..400) */}
+          {[90, 154.5, 215, 400].map((gz) => (
             <line
               key={`zgrid-${gz}`}
-              x1={toSvgYAxis(-10)}
+              x1={16}
               y1={toSvgZAxis(gz)}
               x2={SVG_W}
               y2={toSvgZAxis(gz)}
@@ -537,24 +550,26 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
                 gz === 400
                   ? 'rgba(255, 77, 79, 0.55)'
                   : gz === 215
-                    ? 'rgba(230, 188, 90, 0.30)'
-                    : 'rgba(242, 232, 213, 0.09)'
+                    ? 'rgba(230, 188, 90, 0.28)'
+                    : 'rgba(242, 232, 213, 0.08)'
               }
               strokeDasharray={gz === 400 ? '4 2' : gz === 215 ? '3 3' : '2 3'}
               strokeWidth={gz === 400 ? 1.1 : 1}
             />
           ))}
-
-          {/* 车体前缘 Y=150 检具边界线 */}
-          <line
-            x1={toSvgYAxis(150)}
-            y1={toSvgZAxis(400)}
-            x2={toSvgYAxis(150)}
-            y2={toSvgZAxis(0)}
-            stroke="rgba(242, 232, 213, 0.32)"
-            strokeDasharray="3 3"
-            strokeWidth={1.1}
-          />
+          {/* 300×400 车体宽度参考虚线 (X = -150 / +150) */}
+          {[-150, 0, 150].map((gx) => (
+            <line
+              key={`xgrid-${gx}`}
+              x1={toSvgXAxis(gx)}
+              y1={toSvgZAxis(400)}
+              x2={toSvgXAxis(gx)}
+              y2={toSvgZAxis(0)}
+              stroke={gx === 0 ? 'rgba(242, 232, 213, 0.14)' : 'rgba(242, 232, 213, 0.18)'}
+              strokeDasharray="3 3"
+              strokeWidth={1}
+            />
+          ))}
 
           {/* 左侧 Z 轴真实离地刻度 */}
           {[0, 90, 215, 400].map((gz) => (
@@ -577,7 +592,7 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
             fontSize={7}
             fontFamily="sans-serif"
           >
-            400mm 检具限高
+            300×400 检具限高
           </text>
           <text
             x={SVG_W - 4}
@@ -587,280 +602,264 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
             fontSize={7}
             fontFamily="sans-serif"
           >
-            巡航物底 Z=215
+            巡航底面 Z=215
           </text>
 
           {/* 地面基准面 Z=0 */}
           <rect x={0} y={toSvgZAxis(0)} width={SVG_W} height={SVG_H - toSvgZAxis(0)} fill="rgba(242, 232, 213, 0.08)" />
-          <line x1={0} y1={toSvgZAxis(0)} x2={SVG_W} y2={toSvgZAxis(0)} stroke="#f5ebd6" strokeOpacity={0.6} strokeWidth={1.5} />
+          <line x1={0} y1={toSvgZAxis(0)} x2={SVG_W} y2={toSvgZAxis(0)} stroke="#f5ebd6" strokeOpacity={0.62} strokeWidth={1.5} />
 
-          {/* 车体双层底盘结构 (Y=-18..150, 下板 Z=45, 上板 Z=115) */}
+          {/* 车体双层底盘背景轮廓 (X ∈ [-150, +150], Z = 45..115) */}
           <rect
-            x={toSvgYAxis(-18)}
+            x={toSvgXAxis(-150)}
             y={toSvgZAxis(SCARA_STEP_Z.DECK_HIGH_TOP)}
-            width={toSvgYAxis(150) - toSvgYAxis(-18)}
+            width={xSpanPx(300)}
             height={zSpanPx(SCARA_STEP_Z.DECK_HIGH_TOP - SCARA_STEP_Z.DECK_LOW_TOP)}
-            fill="rgba(242, 232, 213, 0.06)"
-            stroke="rgba(242, 232, 213, 0.28)"
+            fill="rgba(242, 232, 213, 0.04)"
+            stroke="rgba(242, 232, 213, 0.22)"
             strokeWidth={1}
           />
           <line
-            x1={toSvgYAxis(-18)}
-            y1={toSvgZAxis(SCARA_STEP_Z.DECK_LOW_TOP)}
-            x2={toSvgYAxis(150)}
-            y2={toSvgZAxis(SCARA_STEP_Z.DECK_LOW_TOP)}
-            stroke="rgba(242, 232, 213, 0.35)"
-            strokeWidth={1.5}
-          />
-          <line
-            x1={toSvgYAxis(-18)}
+            x1={toSvgXAxis(-150)}
             y1={toSvgZAxis(SCARA_STEP_Z.DECK_HIGH_TOP)}
-            x2={toSvgYAxis(150)}
+            x2={toSvgXAxis(150)}
             y2={toSvgZAxis(SCARA_STEP_Z.DECK_HIGH_TOP)}
-            stroke="rgba(242, 232, 213, 0.50)"
-            strokeWidth={1.8}
+            stroke="rgba(242, 232, 213, 0.42)"
+            strokeWidth={1.4}
           />
-          <text
-            x={toSvgYAxis(62)}
-            y={toSvgZAxis(78)}
-            textAnchor="middle"
-            fill="rgba(242, 232, 213, 0.45)"
-            fontSize={7.2}
-            fontFamily="sans-serif"
-          >
-            底盘上板 Z115
-          </text>
 
-          {/* 原料转盘台面 (Y=178..378, 真实总高 Z=90mm) */}
-          <g opacity={liveSceneKind === 'turntable' ? 1 : 0.25}>
+          {/* 左右双电机立柱 M1(L @ -100, Z=115..294) & M2(R @ +100, Z=115..270) */}
+          <g>
             <rect
-              x={toSvgYAxis(SCARA_21_CFG.turntable.cy - SCARA_21_CFG.turntable.r)}
-              y={toSvgZAxis(SCARA_STEP_Z.TURNTABLE_TOP)}
-              width={
-                toSvgYAxis(SCARA_21_CFG.turntable.cy + SCARA_21_CFG.turntable.r) -
-                toSvgYAxis(SCARA_21_CFG.turntable.cy - SCARA_21_CFG.turntable.r)
-              }
-              height={zSpanPx(SCARA_STEP_Z.TURNTABLE_TOP)}
-              fill="rgba(204, 0, 0, 0.14)"
-              stroke="rgba(255, 92, 92, 0.72)"
-              strokeDasharray={liveSceneKind === 'turntable' ? undefined : '3 2'}
-              strokeWidth={1.2}
+              x={toSvgXAxis(-100) - 5}
+              y={toSvgZAxis(SCARA_STEP_Z.COL_L_TOP)}
+              width={10}
+              height={zSpanPx(SCARA_STEP_Z.COL_L_TOP - SCARA_STEP_Z.DECK_HIGH_TOP)}
+              fill="#222222"
+              stroke="rgba(245, 235, 214, 0.65)"
+              strokeWidth={1.1}
             />
-            <text
-              x={toSvgYAxis(SCARA_21_CFG.turntable.cy)}
-              y={toSvgZAxis(42)}
-              textAnchor="middle"
-              fill="rgba(255, 138, 138, 0.92)"
-              fontSize={7.5}
-              fontWeight="bold"
-              fontFamily="sans-serif"
-            >
-              原料转盘 Z=90mm
+            <rect
+              x={toSvgXAxis(100) - 5}
+              y={toSvgZAxis(SCARA_STEP_Z.COL_R_TOP)}
+              width={10}
+              height={zSpanPx(SCARA_STEP_Z.COL_R_TOP - SCARA_STEP_Z.DECK_HIGH_TOP)}
+              fill="#222222"
+              stroke="rgba(230, 188, 90, 0.65)"
+              strokeWidth={1.1}
+            />
+            <text x={toSvgXAxis(-100)} y={toSvgZAxis(SCARA_STEP_Z.COL_L_TOP) - 3} textAnchor="middle" fill="rgba(245,235,214,0.75)" fontSize={6.8} fontFamily="monospace">
+              M1(L)
+            </text>
+            <text x={toSvgXAxis(100)} y={toSvgZAxis(SCARA_STEP_Z.COL_R_TOP) - 3} textAnchor="middle" fill="rgba(230,188,90,0.75)" fontSize={6.8} fontFamily="monospace">
+              M2(R)
             </text>
           </g>
 
-          {/* 转盘上立着的未抓物块（真实站立在 Z=90 上，顶面 90+blockH） */}
-          {liveSceneKind === 'turntable' &&
-            liveBlocks.turntable.map((blk, i) =>
-              renderBlockRect(`side-tt-${i}`, blk.y, SCARA_STEP_Z.TURNTABLE_TOP, blk.color, 0.88)
-            )}
-
-          {/* 地面圆环标尺 (Y=245, Z=0) + 已落位的一层与二层物块 */}
-          <line
-            x1={toSvgYAxis(225)}
-            y1={toSvgZAxis(0)}
-            x2={toSvgYAxis(265)}
-            y2={toSvgZAxis(0)}
-            stroke="#ffd166"
-            strokeWidth={2.8}
-          />
-          <text
-            x={toSvgYAxis(245)}
-            y={SVG_H - 3}
-            textAnchor="middle"
-            fill="#ffd166"
-            fontSize={7.2}
-            fontWeight="bold"
-            fontFamily="monospace"
-          >
-            环Y245
-          </text>
-          {liveSceneKind === 'rings' && anyRingL1Color && renderBlockRect('side-ring-l1', 245, 0, anyRingL1Color, 0.88)}
-          {liveSceneKind === 'rings' && anyRingL2Color && renderBlockRect('side-ring-l2', 245, blockHeightMm, anyRingL2Color, 0.94)}
-
-          {/* 车载旋转储物盘托杯剖面 (Y=145, 杯底 Z=115 → 杯口 Z=154.5) + 杯内探出物块 */}
-          {(() => {
-            const cupW = blockWpx + 6;
-            const cupX = toSvgYAxis(145) - cupW / 2;
-            const cupTopY = toSvgZAxis(SCARA_STEP_Z.TRAY_CUP_TOP);
-            const cupH = zSpanPx(SCARA_STEP_Z.TRAY_CUP_TOP - SCARA_STEP_Z.DECK_HIGH_TOP);
-            if (trayDock.frontPresence > 0.15) {
+          {/* 车载旋转储物盘 3 个托杯（按 Y 景深由后向前排序：S1/S2/S3 平滑左右圆弧穿梭，杯内物块随盘移动） */}
+          <g>
+            {trayCupsXZ.map((cup) => {
+              const scale = 0.78 + cup.depthNorm * 0.22;
+              const cupW = (blockWpx + 6) * scale;
+              const cupX = toSvgXAxis(cup.x) - cupW / 2;
+              const cupTopY = toSvgZAxis(SCARA_STEP_Z.TRAY_CUP_TOP);
+              const cupH = zSpanPx(SCARA_STEP_Z.TRAY_CUP_TOP - SCARA_STEP_Z.DECK_HIGH_TOP);
+              const op = 0.35 + cup.depthNorm * 0.65;
               return (
-                <g opacity={0.25 + trayDock.frontPresence * 0.75}>
-                  {/* 先画杯内物块（坐落在 Z=115 上，上半截真实探出 154.5mm 杯口） */}
-                  {frontTrayBlock &&
-                    renderBlockRect('side-tray-blk', 145, SCARA_STEP_Z.DECK_HIGH_TOP, frontTrayBlock, 0.9)}
-                  {/* 再画托杯半透明外壁与 U 型槽口 */}
+                <g key={`xz-cup-${cup.slot}`} opacity={op}>
+                  {cup.block &&
+                    renderBlockRect(`xz-cup-blk-${cup.slot}`, cup.x, SCARA_STEP_Z.DECK_HIGH_TOP, cup.block, op, scale)}
                   <rect
                     x={cupX}
                     y={cupTopY}
                     width={cupW}
                     height={cupH}
-                    fill="rgba(230, 188, 90, 0.22)"
-                    stroke={sideEval.collision ? '#ff3b30' : '#e6bc5a'}
-                    strokeWidth={trayDock.dockedSlot > 0 ? 1.8 : 1.2}
+                    fill={cup.isDocked ? 'rgba(204, 0, 0, 0.26)' : 'rgba(230, 188, 90, 0.18)'}
+                    stroke={cup.isDocked ? '#ff4d4f' : '#d4a843'}
+                    strokeWidth={cup.isDocked ? 1.7 : 1.1}
                   />
-                  <line x1={cupX} y1={cupTopY} x2={cupX + cupW} y2={cupTopY} stroke="#141414" strokeWidth={2.2} />
+                  <line x1={cupX} y1={cupTopY} x2={cupX + cupW} y2={cupTopY} stroke="#141414" strokeWidth={2} />
                   <text
-                    x={toSvgYAxis(145)}
-                    y={toSvgZAxis(132)}
+                    x={toSvgXAxis(cup.x)}
+                    y={toSvgZAxis(131)}
                     textAnchor="middle"
                     fill="#f5ebd6"
-                    fontSize={7.5}
+                    fontSize={7.2}
                     fontWeight="bold"
                     fontFamily="monospace"
                   >
-                    S{trayDock.nearestSlot}
-                  </text>
-                  <text
-                    x={toSvgYAxis(145)}
-                    y={SVG_H - 3}
-                    textAnchor="middle"
-                    fill="#e6bc5a"
-                    fontSize={7}
-                    fontFamily="monospace"
-                  >
-                    载台145
+                    S{cup.slot}
                   </text>
                 </g>
               );
-            }
+            })}
+          </g>
+
+          {/* 前景工作区 1：原料转盘 Ø300 台面 (X ∈ [-150,+150], Z=0..90mm) + 转盘上剩余待抓物块 */}
+          {liveSceneKind === 'turntable' && (
+            <g>
+              <rect
+                x={toSvgXAxis(-150)}
+                y={toSvgZAxis(SCARA_STEP_Z.TURNTABLE_TOP)}
+                width={xSpanPx(300)}
+                height={zSpanPx(SCARA_STEP_Z.TURNTABLE_TOP)}
+                fill="rgba(204, 0, 0, 0.14)"
+                stroke="rgba(255, 92, 92, 0.72)"
+                strokeWidth={1.3}
+              />
+              <text
+                x={toSvgXAxis(0)}
+                y={toSvgZAxis(38)}
+                textAnchor="middle"
+                fill="rgba(255, 145, 145, 0.92)"
+                fontSize={7.8}
+                fontWeight="bold"
+                fontFamily="sans-serif"
+              >
+                原料转盘 Ø300 · Z=90mm
+              </text>
+              {[...liveBlocks.turntable]
+                .sort((a, b) => b.y - a.y)
+                .map((blk, i) => {
+                  const isFront = blk.y < 240;
+                  return renderBlockRect(
+                    `xz-tt-${i}`,
+                    blk.x,
+                    SCARA_STEP_Z.TURNTABLE_TOP,
+                    blk.color,
+                    isFront ? 0.95 : 0.72,
+                    isFront ? 1 : 0.9
+                  );
+                })}
+            </g>
+          )}
+
+          {/* 前景工作区 2：地面三环（环1 -150 / 环2 0 / 环3 +150 一字排开 + 独立一层/二层物块） */}
+          {SCARA_21_CFG.rings.map((ring) => {
+            const rid = ring.id as 1 | 2 | 3;
+            const rx = toSvgXAxis(ring.x);
+            const l1 = liveSceneKind === 'rings' ? liveBlocks.ringL1[rid] : null;
+            const l2 = liveSceneKind === 'rings' ? liveBlocks.ringL2[rid] : null;
             return (
-              <g>
-                <rect
-                  x={cupX}
-                  y={cupTopY}
-                  width={cupW}
-                  height={cupH}
-                  fill="none"
-                  stroke="rgba(242, 232, 213, 0.25)"
-                  strokeDasharray="2 2"
-                  strokeWidth={1}
+              <g key={`xz-ring-${rid}`}>
+                <line
+                  x1={rx - 18}
+                  y1={toSvgZAxis(0)}
+                  x2={rx + 18}
+                  y2={toSvgZAxis(0)}
+                  stroke="#ffd166"
+                  strokeOpacity={liveSceneKind === 'rings' ? 0.95 : 0.35}
+                  strokeWidth={2.8}
                 />
                 <text
-                  x={toSvgYAxis(145)}
-                  y={toSvgZAxis(133)}
-                  textAnchor="middle"
-                  fill="rgba(242, 232, 213, 0.48)"
-                  fontSize={6.8}
-                  fontFamily="sans-serif"
-                >
-                  0°避让
-                </text>
-                <text
-                  x={toSvgYAxis(145)}
+                  x={rx}
                   y={SVG_H - 3}
                   textAnchor="middle"
-                  fill="rgba(242, 232, 213, 0.45)"
-                  fontSize={7}
+                  fill={liveSceneKind === 'rings' ? '#ffd166' : 'rgba(255, 209, 102, 0.45)'}
+                  fontSize={7.5}
+                  fontWeight="bold"
                   fontFamily="monospace"
                 >
-                  Y145
+                  环{rid}
                 </text>
+                {l1 && renderBlockRect(`xz-r1-${rid}`, ring.x, 0, l1, 0.92)}
+                {l2 && renderBlockRect(`xz-r2-${rid}`, ring.x, blockHeightMm, l2, 0.96)}
               </g>
             );
-          })()}
+          })}
 
-          {/* SCARA 双层立柱与电机座 (Y=0: 右立柱 270 / 左立柱 294) */}
-          <rect
-            x={toSvgYAxis(0) - 5}
-            y={toSvgZAxis(SCARA_STEP_Z.COL_L_TOP)}
-            width={10}
-            height={zSpanPx(SCARA_STEP_Z.COL_L_TOP - SCARA_STEP_Z.DECK_HIGH_TOP)}
-            fill="#242424"
-            stroke="#f5ebd6"
-            strokeWidth={1.3}
-          />
-          <text
-            x={toSvgYAxis(0)}
-            y={SVG_H - 3}
-            textAnchor="middle"
-            fill="#f5ebd6"
-            fontSize={7}
-            fontWeight="bold"
-            fontFamily="monospace"
-          >
-            M1/2
-          </text>
-
-          {/* 真实 Y-Z 门型运动轨迹拖尾（按物块底面真实离地高度绘制） */}
+          {/* 真实 X-Z 门型运动轨迹拖尾（按物块底面真实离地高度绘制） */}
           {liveTrail.length >= 2 && (
             <polyline
               fill="none"
               stroke="#ffd166"
-              strokeOpacity={0.82}
+              strokeOpacity={0.85}
               strokeWidth={1.8}
               strokeLinecap="round"
               strokeLinejoin="round"
               points={liveTrail
                 .map((p) => {
                   const zBot = liftServoDegToWorldBottomZ(p.liftServoDeg, blockHeightMm);
-                  return `${toSvgYAxis(p.y).toFixed(1)},${toSvgZAxis(zBot).toFixed(1)}`;
+                  return `${toSvgXAxis(p.x).toFixed(1)},${toSvgZAxis(zBot).toFixed(1)}`;
                 })
                 .join(' ')}
             />
           )}
 
-          {/* 双层错层五连杆真实投影（左高层 360/390mm + 右低层 336/366mm，ΔZ=24mm） */}
-          <g>
-            {/* 右臂低层 */}
-            <line
-              x1={toSvgYAxis(0)}
-              y1={toSvgZAxis(SCARA_STEP_Z.UPPER_R)}
-              x2={toSvgYAxis(elbowRY)}
-              y2={toSvgZAxis(SCARA_STEP_Z.UPPER_R)}
-              stroke={isAllSafe ? '#b88f34' : '#ff3b30'}
-              strokeWidth={2.6}
-            />
-            <line
-              x1={toSvgYAxis(elbowRY)}
-              y1={toSvgZAxis(SCARA_STEP_Z.FORE_R)}
-              x2={eeSvgY}
-              y2={toSvgZAxis(SCARA_STEP_Z.FORE_R)}
-              stroke={isAllSafe ? '#d9cdb6' : '#ff6b6b'}
-              strokeWidth={2}
-            />
-            {/* 左臂高层 */}
-            <line
-              x1={toSvgYAxis(0)}
-              y1={toSvgZAxis(SCARA_STEP_Z.UPPER_L)}
-              x2={toSvgYAxis(elbowLY)}
-              y2={toSvgZAxis(SCARA_STEP_Z.UPPER_L)}
-              stroke={isAllSafe ? '#e6bc5a' : '#ff3b30'}
-              strokeWidth={3}
-            />
-            <line
-              x1={toSvgYAxis(elbowLY)}
-              y1={toSvgZAxis(SCARA_STEP_Z.FORE_L)}
-              x2={eeSvgY}
-              y2={toSvgZAxis(SCARA_STEP_Z.FORE_L)}
-              stroke={isAllSafe ? '#f5ebd6' : '#ff6b6b'}
-              strokeWidth={2.2}
-            />
-            <rect x={toSvgYAxis(elbowLY) - 3} y={toSvgZAxis(SCARA_STEP_Z.FORE_L) - 3} width={6} height={6} fill="#e02424" stroke="#f5ebd6" strokeWidth={1} />
-          </g>
+          {/* 左右双层错层五连杆真实正面投影（M1(-100)→左肘→末端 @ 360/390mm，M2(+100)→右肘→末端 @ 336/366mm） */}
+          {liveIk.elbowL && liveIk.elbowR && (
+            <g>
+              {/* 右臂低层 (Z=336 / 366) */}
+              <line
+                x1={toSvgXAxis(liveIk.baseR.x)}
+                y1={toSvgZAxis(SCARA_STEP_Z.UPPER_R)}
+                x2={toSvgXAxis(liveIk.elbowR.x)}
+                y2={toSvgZAxis(SCARA_STEP_Z.UPPER_R)}
+                stroke={isAllSafe ? '#b88f34' : '#ff3b30'}
+                strokeWidth={2.8}
+                strokeLinecap="round"
+              />
+              <line
+                x1={toSvgXAxis(liveIk.elbowR.x)}
+                y1={toSvgZAxis(SCARA_STEP_Z.FORE_R)}
+                x2={eeSvgX}
+                y2={toSvgZAxis(SCARA_STEP_Z.FORE_R)}
+                stroke={isAllSafe ? '#d9cdb6' : '#ff6b6b'}
+                strokeWidth={2.1}
+                strokeLinecap="round"
+              />
+              <rect
+                x={toSvgXAxis(liveIk.elbowR.x) - 3}
+                y={toSvgZAxis(SCARA_STEP_Z.UPPER_R) - 3}
+                width={6}
+                height={6}
+                fill="#cc0000"
+                stroke="#f5ebd6"
+                strokeWidth={1}
+              />
 
-          {/* 末端 Z 轴升降杆（从 390mm 滑座垂降至夹爪腰部，再向下夹持物块） */}
+              {/* 左臂高层 (Z=360 / 390) */}
+              <line
+                x1={toSvgXAxis(liveIk.baseL.x)}
+                y1={toSvgZAxis(SCARA_STEP_Z.UPPER_L)}
+                x2={toSvgXAxis(liveIk.elbowL.x)}
+                y2={toSvgZAxis(SCARA_STEP_Z.UPPER_L)}
+                stroke={isAllSafe ? '#e6bc5a' : '#ff3b30'}
+                strokeWidth={3.2}
+                strokeLinecap="round"
+              />
+              <line
+                x1={toSvgXAxis(liveIk.elbowL.x)}
+                y1={toSvgZAxis(SCARA_STEP_Z.FORE_L)}
+                x2={eeSvgX}
+                y2={toSvgZAxis(SCARA_STEP_Z.FORE_L)}
+                stroke={isAllSafe ? '#f5ebd6' : '#ff6b6b'}
+                strokeWidth={2.3}
+                strokeLinecap="round"
+              />
+              <rect
+                x={toSvgXAxis(liveIk.elbowL.x) - 3}
+                y={toSvgZAxis(SCARA_STEP_Z.UPPER_L) - 3}
+                width={6}
+                height={6}
+                fill="#e02424"
+                stroke="#f5ebd6"
+                strokeWidth={1}
+              />
+            </g>
+          )}
+
+          {/* 末端 Z 轴垂直升降杆 + 爪中动态物块 + 腰部夹持钳口 */}
           <line
-            x1={eeSvgY}
+            x1={eeSvgX}
             y1={toSvgZAxis(SCARA_STEP_Z.FORE_L)}
-            x2={eeSvgY}
+            x2={eeSvgX}
             y2={gripSvgZ - 6}
             stroke="#f5ebd6"
             strokeWidth={2.2}
           />
           <rect
-            x={eeSvgY - 4.5}
+            x={eeSvgX - 4.5}
             y={toSvgZAxis(SCARA_STEP_Z.FORE_L) - 4}
             width={9}
             height={11}
@@ -869,52 +868,52 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
             strokeWidth={1.3}
           />
 
-          {/* 爪中正在搬运的真实高度物块（随门型轨迹飞行！） */}
+          {/* 爪中正在搬运的真实高度物块 */}
           {liveBlocks.carried &&
-            renderBlockRect('side-carried', livePose.y_mm, sideEval.bottomZMm, liveBlocks.carried, 0.96)}
+            renderBlockRect('xz-carried', livePose.x_mm, sideEval.bottomZMm, liveBlocks.carried, 0.96)}
 
-          {/* 机械钳口：始终夹持在物块中上部腰位（绝不杵地或杵转盘！） */}
+          {/* 机械钳口：始终夹持在物块中上部腰位 */}
           <line
-            x1={eeSvgY - jawHalfSpread}
+            x1={eeSvgX - jawHalfSpread}
             y1={gripSvgZ - 6}
-            x2={eeSvgY + jawHalfSpread}
+            x2={eeSvgX + jawHalfSpread}
             y2={gripSvgZ - 6}
             stroke="#ffd166"
             strokeWidth={2}
           />
           <line
-            x1={eeSvgY - jawHalfSpread}
+            x1={eeSvgX - jawHalfSpread}
             y1={gripSvgZ - 6}
-            x2={eeSvgY - jawHalfSpread}
+            x2={eeSvgX - jawHalfSpread}
             y2={gripSvgZ + 6}
             stroke={liveBlocks.carried ? '#ff4d4f' : '#ffd166'}
             strokeWidth={2.2}
           />
           <line
-            x1={eeSvgY + jawHalfSpread}
+            x1={eeSvgX + jawHalfSpread}
             y1={gripSvgZ - 6}
-            x2={eeSvgY + jawHalfSpread}
+            x2={eeSvgX + jawHalfSpread}
             y2={gripSvgZ + 6}
             stroke={liveBlocks.carried ? '#ff4d4f' : '#ffd166'}
             strokeWidth={2.2}
           />
 
-          {/* 实时「物块底面 ↔ 下方障碍顶面」双向毫米净空标尺 */}
+          {/* 实时「物块底面 ↔ 下方障碍顶面」毫米净空标尺 */}
           {Math.abs(sideEval.clearanceMm) >= 3 && (
             <g>
               <line
-                x1={eeSvgY + blockWpx / 2 + 5}
+                x1={eeSvgX + blockWpx / 2 + 5}
                 y1={bottomSvgZ}
-                x2={eeSvgY + blockWpx / 2 + 5}
+                x2={eeSvgX + blockWpx / 2 + 5}
                 y2={toSvgZAxis(sideEval.obstacleTopZMm)}
                 stroke={sideEval.collision ? '#ff4d4f' : '#4ade80'}
                 strokeWidth={1.4}
                 strokeDasharray="2 1"
               />
               <text
-                x={Math.min(SVG_W - 4, eeSvgY + blockWpx / 2 + 8)}
+                x={eeSvgX + blockWpx / 2 + 40 > SVG_W ? eeSvgX - blockWpx / 2 - 5 : eeSvgX + blockWpx / 2 + 8}
                 y={(bottomSvgZ + toSvgZAxis(sideEval.obstacleTopZMm)) / 2 + 2.5}
-                textAnchor={eeSvgY + blockWpx / 2 + 34 > SVG_W ? 'end' : 'start'}
+                textAnchor={eeSvgX + blockWpx / 2 + 40 > SVG_W ? 'end' : 'start'}
                 fill={sideEval.collision ? '#ff4d4f' : '#4ade80'}
                 fontSize={7.2}
                 fontWeight="bold"
@@ -926,58 +925,55 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
           )}
         </svg>
 
-        {/* 紧凑单行状态同步与物块信息 */}
+        {/* 单行固定高度 h-4 状态条（绝不折行、绝不抖动） */}
         <div
-          className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 px-1 text-[9.5px]"
+          className="h-4 leading-4 flex items-center justify-between gap-2 px-1 text-[9.5px] flex-nowrap overflow-hidden"
           style={{ color: 'var(--text-secondary)' }}
         >
-          <span className="truncate font-semibold" style={{ color: 'var(--text-primary)' }}>
+          <span className="truncate font-semibold min-w-0" style={{ color: 'var(--text-primary)' }}>
             {liveFrame?.label ?? '待命'} · {liveBlocks.carried ? `持${BLOCK_COLOR_STYLE[liveBlocks.carried].tag}块(${blockHeightMm}mm)` : '空爪'}
           </span>
           <span
-            className="font-mono-num shrink-0"
+            className="font-mono-num tabular-nums whitespace-nowrap shrink-0"
             style={{ color: trayDock.dockedSlot > 0 ? 'var(--accent-text)' : 'var(--text-muted)' }}
           >
-            {trayDock.dockedSlot > 0 ? `S${trayDock.dockedSlot} 对接` : `0°避让 · ${Math.round(trayDegNorm)}°`}
+            {trayDock.dockedSlot > 0 ? `S${trayDock.dockedSlot} 对接` : `0°避让 · ${String(Math.round(trayDegNorm)).padStart(3, ' ')}°`}
           </span>
         </div>
 
-        {/* 量化诊断行（明确区分真实离地底面高度与下方障碍净空） */}
-        <div className="grid grid-cols-3 gap-1.5 font-mono-num text-[10px]">
-          <div className="px-1.5 py-1 border text-center" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}>
-            <div className="text-[9px] font-sans" style={{ color: 'var(--text-muted)' }}>物底 / 爪心 Z</div>
-            <div className="font-bold whitespace-nowrap">
+        {/* 3 格固定高度等宽 KPI 舱（tabular-nums 防数字跳宽） */}
+        <div className="grid grid-cols-3 gap-1.5 font-mono-num tabular-nums text-[10px]">
+          <div className="h-[38px] px-1.5 py-1 border flex flex-col justify-center text-center overflow-hidden" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}>
+            <div className="text-[9px] font-sans leading-tight truncate" style={{ color: 'var(--text-muted)' }}>物底 / 爪心 Z</div>
+            <div className="font-bold leading-tight whitespace-nowrap">
               {Math.round(sideEval.bottomZMm)} / {Math.round(sideEval.gripCenterZMm)}
             </div>
           </div>
-          <div className="px-1.5 py-1 border text-center" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}>
-            <div className="text-[9px] font-sans" style={{ color: 'var(--text-muted)' }}>关节 L / R</div>
-            <div className="font-bold">
-              {liveIk.reachable ? `${liveIk.thetaLDeg.toFixed(0)}°/${liveIk.thetaRDeg.toFixed(0)}°` : '--'}
+          <div className="h-[38px] px-1.5 py-1 border flex flex-col justify-center text-center overflow-hidden" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}>
+            <div className="text-[9px] font-sans leading-tight truncate" style={{ color: 'var(--text-muted)' }}>关节 L / R</div>
+            <div className="font-bold leading-tight whitespace-nowrap">
+              {liveIk.reachable ? `${liveIk.thetaLDeg.toFixed(0)}° / ${liveIk.thetaRDeg.toFixed(0)}°` : '--'}
             </div>
           </div>
-          <div className="px-1.5 py-1 border text-center" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}>
-            <div className="text-[9px] font-sans truncate" style={{ color: 'var(--text-muted)' }}>
+          <div className="h-[38px] px-1.5 py-1 border flex flex-col justify-center text-center overflow-hidden" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}>
+            <div className="text-[9px] font-sans leading-tight truncate" style={{ color: 'var(--text-muted)' }}>
               距{sideEval.obstacleLabel}
             </div>
-            <div className="font-bold" style={{ color: statusColor }}>
+            <div className="font-bold leading-tight whitespace-nowrap" style={{ color: statusColor }}>
               {sideEval.clearanceMm >= 0 ? `+${Math.round(sideEval.clearanceMm)}` : Math.round(sideEval.clearanceMm)} mm
             </div>
           </div>
         </div>
-        {!liveIk.safe && (
+        {!isAllSafe && (
           <div className="text-[10px] font-semibold" style={{ color: 'var(--danger)' }}>
-            ⚠ {liveIk.reason}
-          </div>
-        )}
-        {sideEval.collision && (
-          <div className="text-[10px] font-semibold" style={{ color: 'var(--danger)' }}>
-            ⚠ 物块底面 Z={Math.round(sideEval.bottomZMm)}mm 穿入下方「{sideEval.obstacleLabel}」({Math.round(sideEval.obstacleTopZMm)}mm)，请抬高巡航高度或先归 0° 避让
+            ⚠ {!liveIk.safe
+              ? liveIk.reason
+              : `物块底面 Z=${Math.round(sideEval.bottomZMm)}mm 穿入下方「${sideEval.obstacleLabel}」(${Math.round(sideEval.obstacleTopZMm)}mm)`}
           </div>
         )}
       </div>
 
-      {/* 基准工位 + 视觉偏置转发（点选工位或修改 dX/dY 双向联动左 XY 俯视 + 右 YZ 侧视） */}
+      {/* 基准工位 + 视觉偏置转发（点选工位或修改 dX/dY 双向联动左 XY 俯视 + 右 XZ 正视） */}
       <div
         className="p-2.5 border-2 space-y-2"
         style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
