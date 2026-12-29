@@ -27,7 +27,12 @@ import { useComm } from '../contexts/CommContext';
 import { useAppToast } from '../contexts/AppToastContext';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
 import { VideoSourceMode, VisionStreamStage } from './vision/VisionStreamStage';
-import { Scara4DofStageDeck } from './vision/Scara4DofStageDeck';
+import {
+  Scara4DofStageDeck,
+  ScaraExternalTarget,
+  ScaraLiveFrame,
+} from './vision/Scara4DofStageDeck';
+import { Scara4DofPose } from '../core/scaraMotion';
 import { LabColorTunerTab } from './vision/LabColorTunerTab';
 import { RingTunerTab } from './vision/RingTunerTab';
 import { IspScaraConfigTab } from './vision/IspScaraConfigTab';
@@ -88,6 +93,12 @@ const VisionScaraWorkspace: React.FC = () => {
   const [tolB, setTolB] = useState(20);
   const [saving, setSaving] = useState(false);
   const [capturing, setCapturing] = useState(false);
+  const [liveScaraFrame, setLiveScaraFrame] = useState<ScaraLiveFrame | null>(null);
+  const [acceptancePreviewTarget, setAcceptancePreviewTarget] = useState<ScaraExternalTarget | null>(null);
+
+  const handlePreviewScaraTarget = useCallback((pose: Scara4DofPose, label: string) => {
+    setAcceptancePreviewTarget({ pose, label, nonce: Date.now() + Math.random() });
+  }, []);
 
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const didAutoConnectRef = useRef(false);
@@ -432,7 +443,10 @@ const VisionScaraWorkspace: React.FC = () => {
           style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}
         >
           <SectionErrorBoundary name="2.1 SCARA 4DOF 双视图与动作组演练台" compact>
-            <Scara4DofStageDeck />
+            <Scara4DofStageDeck
+              externalTarget={acceptancePreviewTarget}
+              onLiveFrame={setLiveScaraFrame}
+            />
           </SectionErrorBoundary>
         </div>
       </div>
@@ -578,8 +592,13 @@ const VisionScaraWorkspace: React.FC = () => {
           )}
 
           {rightTab === 'acceptance' && (
-            <SectionErrorBoundary name="2.1 SCARA 执行验收" compact>
-              <ScaraAcceptanceTab visionHealth={health} visionOnline={connected} />
+            <SectionErrorBoundary name="2.1 SCARA YZ 侧视剖面与执行验收" compact>
+              <ScaraAcceptanceTab
+                visionHealth={health}
+                visionOnline={connected}
+                liveFrame={liveScaraFrame}
+                onPreviewTarget={handlePreviewScaraTarget}
+              />
             </SectionErrorBoundary>
           )}
         </div>

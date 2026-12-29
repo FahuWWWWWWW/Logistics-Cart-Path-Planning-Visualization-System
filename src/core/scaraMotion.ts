@@ -22,6 +22,57 @@ export interface ScaraTransitionSample {
   isGateTrajectory: boolean;
 }
 
+export interface FrontTrayDockingInfo {
+  /** 当前正位于正前方对接位 (0, 145) 的托杯编号（0 表示 0° 避让无阻挡） */
+  dockedSlot: 0 | 1 | 2 | 3;
+  /** 最近托杯靠近正前对接区的程度 [0, 1]，用于 YZ 侧视图平滑呈现托杯旋入/旋出 */
+  frontPresence: number;
+  /** 距离正前最近的托杯投影到 Y 轴的坐标 (mm) */
+  nearestCupY: number;
+  /** 距离正前最近的托杯编号 */
+  nearestSlot: 1 | 2 | 3;
+}
+
+/**
+ * 2.1 STEP 储物盘正前对接几何计算（盘心 Y=82mm，托杯半径 R=63mm，正前对接位 Y=145mm）：
+ * - trayServoDeg=0° 时，S1/S2/S3 分别位于左/后/右，正前无托杯（dockedSlot=0）
+ * - trayServoDeg=90°/180°/270° 时，S1/S2/S3 依次旋至正前 Y=145mm
+ */
+export function computeFrontTrayDocking(trayServoDeg: number): FrontTrayDockingInfo {
+  const trayCx = 0;
+  const trayCy = 82;
+  const trayCupR = 63;
+
+  let bestSlot: 1 | 2 | 3 = 1;
+  let bestDist = Infinity;
+  let bestY = trayCy;
+
+  for (const slot of [1, 2, 3] as const) {
+    const baseOffsetDeg = -90 * slot;
+    const worldAngleDeg = 90 - (baseOffsetDeg + trayServoDeg);
+    const rad = (worldAngleDeg * Math.PI) / 180;
+    const x = trayCx + Math.cos(rad) * trayCupR;
+    const y = trayCy + Math.sin(rad) * trayCupR;
+    const d = Math.hypot(x - 0, y - 145);
+    if (d < bestDist) {
+      bestDist = d;
+      bestSlot = slot;
+      bestY = y;
+    }
+  }
+
+  // 当托杯距正前 (0,145) <= 12mm 判为精确对接；<= 55mm 内给出连续平滑显隐过渡
+  const dockedSlot: 0 | 1 | 2 | 3 = bestDist <= 12 ? bestSlot : 0;
+  const frontPresence = clamp01(1 - (bestDist - 8) / 48);
+
+  return {
+    dockedSlot,
+    frontPresence,
+    nearestCupY: bestY,
+    nearestSlot: bestSlot,
+  };
+}
+
 export const SAFE_CRUISE_Z_MM = 90;
 export const SAFE_CRUISE_LIFT_DEG = 15;
 

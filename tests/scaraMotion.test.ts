@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeFrontTrayDocking,
   computeTransitionDurationMs,
   cubicEaseInOut,
   SAFE_CRUISE_LIFT_DEG,
@@ -105,5 +106,23 @@ describe('scaraMotion: 2.1 并联 SCARA 4DOF 连续插值与门型安全轨迹',
     expect(cubicEaseInOut(0)).toBe(0);
     expect(cubicEaseInOut(0.5)).toBe(0.5);
     expect(cubicEaseInOut(1)).toBe(1);
+  });
+
+  it('computeFrontTrayDocking 精确区分 0° 避让无阻挡与 90°/180°/270° 三托杯正前对接', () => {
+    const clear = computeFrontTrayDocking(0);
+    expect(clear.dockedSlot).toBe(0);
+    expect(clear.frontPresence).toBe(0);
+
+    expect(computeFrontTrayDocking(90).dockedSlot).toBe(1);
+    expect(computeFrontTrayDocking(90).frontPresence).toBe(1);
+
+    expect(computeFrontTrayDocking(180).dockedSlot).toBe(2);
+    expect(computeFrontTrayDocking(270).dockedSlot).toBe(3);
+
+    // 旋转中途 (60°) 托杯正在靠近正前但尚未完全对接
+    const mid = computeFrontTrayDocking(60);
+    expect(mid.dockedSlot).toBe(0);
+    expect(mid.frontPresence).toBeGreaterThan(0);
+    expect(mid.frontPresence).toBeLessThan(1);
   });
 });

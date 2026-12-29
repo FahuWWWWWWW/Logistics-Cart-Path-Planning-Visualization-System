@@ -9,6 +9,7 @@ import ConSelect from '../../components/ui/ConSelect';
 import { SCARA_21_CFG, solveScara21IK } from '../../core/scaraKinematics';
 import { ScaraManifestAction, ScaraManifestWaypoint } from '../../core/scaraManifest';
 import {
+  computeFrontTrayDocking,
   computeTransitionDurationMs,
   gripperToRatio,
   normalizeDeg360,
@@ -17,6 +18,26 @@ import {
   ScaraMotionPhase,
 } from '../../core/scaraMotion';
 import { usePlannerContext } from '../../contexts/PlannerContext';
+
+export interface ScaraExternalTarget {
+  pose: Scara4DofPose;
+  label: string;
+  nonce: number;
+}
+
+export interface ScaraLiveFrame {
+  pose: Scara4DofPose;
+  phase: ScaraMotionPhase;
+  branch: 0 | 1 | 2 | 3;
+  source: 'deck' | 'acceptance';
+  label: string;
+  trail: Array<{ x: number; y: number; z: number }>;
+}
+
+interface Scara4DofStageDeckProps {
+  externalTarget?: ScaraExternalTarget | null;
+  onLiveFrame?: (frame: ScaraLiveFrame) => void;
+}
 
 const PHASE_BADGE: Record<ScaraMotionPhase, { label: string; bg: string; fg: string } | null> = {
   idle: null,
@@ -170,7 +191,10 @@ const LIFT_MARKS = [
  * - 复用 Tools/scara_sim 同源几何参数（L0=200/L1=145/L2=255 + 0°避让 / 90°/180°/270° 三托杯储物盘 + Z 升降标尺）
  * - 自动接入全局已导入 scara_actions_manifest.json，未导入时内置 STEP 参考动作组开箱演示
  */
-export const Scara4DofStageDeck: React.FC = () => {
+export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
+  externalTarget = null,
+  onLiveFrame,
+}) => {
   const { scaraManifest } = usePlannerContext();
 
   const actions = useMemo<DemoAction[]>(() => {
@@ -184,6 +208,7 @@ export const Scara4DofStageDeck: React.FC = () => {
   const [stepIdx, setStepIdx] = useState<number>(0);
   const [playing, setPlaying] = useState<boolean>(false);
   const [speedScale, setSpeedScale] = useState<0.5 | 1 | 2>(1);
+  const [overrideTarget, setOverrideTarget] = useState<ScaraExternalTarget | null>(null);
 
   const activeAction = actions.find((a) => a.id === selectedActionId) ?? actions[0];
   const safeStepIdx = Math.min(stepIdx, Math.max(0, (activeAction?.steps.length ?? 1) - 1));
@@ -191,81 +216,124 @@ export const Scara4DofStageDeck: React.FC = () => {
 
   const [animPose, setAnimPose] = useState<Scara4DofPose>(() => stepToPose(curStep));
   const [motionPhase, setMotionPhase] = useState<ScaraMotionPhase>('idle');
-  const [trail, setTrail] = useState<Array<{ x: number; y: number }>>([]);
+  const [trail, setTrail] = useState<Array<{ x: number; y: number; z: number }>>([]);
 
   const poseRef = useRef<Scara4DofPose>(animPose);
   poseRef.current = animPose;
   const playingRef = useRef<boolean>(playing);
   playingRef.current = playing;
+  const onLiveFrameRef = useRef(onLiveFrame);
+  onLiveFrameRef.current = onLiveFrame;
   const stepBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const isFirstMountRef = useRef<boolean>(true);
+  const lastExtNonceRef = useRef<number>(0);
+
+  // 右侧验收页点选工位或视觉偏置时，平滑接管左下 XY 俯视图（自动暂停演练并联动右侧 YZ 侧视）
+  useEffect(() => {
+    if (!externalTarget || externalTarget.nonce === lastExtNonceRef.current) return;
+    lastExtNonceRef.current = externalTarget.nonce;
+    setPlaying(false);
+    setOverrideTarget(externalTarget);
+  }, [externalTarget]);
+
+  const targetPoseGoal = useMemo<Scara4DofPose>(
+    () => (overrideTarget ? overrideTarget.pose : stepToPose(curStep)),
+    [overrideTarget, curStep]
+  );
+  const activeGoalLabel = overrideTarget ? overrideTarget.label : curStep.label;
+  const activeGoalSource: 'deck' | 'acceptance' = overrideTarget ? 'acceptance' : 'deck';
+  const activeBranch: 0 | 1 | 2 | 3 = overrideTarget ? 0 : (activeAction?.branch ?? 0);
 
   useEffect(() => {
     if (!actions.some((a) => a.id === selectedActionId) && actions[0]) {
       setSelectedActionId(actions[0].id);
       setStepIdx(0);
       setPlaying(false);
+      setOverrideTarget(null);
     }
   }, [actions, selectedActionId]);
 
   // 当前步骤变化时，在步骤列表中平滑滚屏高亮可见
   useEffect(() => {
+    if (overrideTarget) return;
     const el = stepBtnRefs.current[safeStepIdx];
     if (el && typeof el.scrollIntoView === 'function') {
       el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
-  }, [safeStepIdx, selectedActionId]);
+  }, [safeStepIdx, selectedActionId, overrideTarget]);
 
-  // 60fps requestAnimationFrame 真实 4DOF 门型运动插值 + 演练自动衔接
+  // 60fps requestAnimationFrame 真实 4DOF 门型运动插值 + 演练自动衔接 + 同步推送给右侧 YZ 侧视剖面
   useEffect(() => {
-    const targetPose = stepToPose(curStep);
+    const emitLive = (
+      pose: Scara4DofPose,
+      phase: ScaraMotionPhase,
+      tr: Array<{ x: number; y: number; z: number }>
+    ) => {
+      onLiveFrameRef.current?.({
+        pose,
+        phase,
+        branch: activeBranch,
+        source: activeGoalSource,
+        label: activeGoalLabel,
+        trail: tr,
+      });
+    };
+
     if (isFirstMountRef.current) {
       isFirstMountRef.current = false;
-      poseRef.current = targetPose;
-      setAnimPose(targetPose);
+      poseRef.current = targetPoseGoal;
+      setAnimPose(targetPoseGoal);
       setMotionPhase('idle');
+      emitLive(targetPoseGoal, 'idle', []);
       return;
     }
 
     const fromPose: Scara4DofPose = { ...poseRef.current };
-    const durationMs = computeTransitionDurationMs(fromPose, targetPose, speedScale);
+    const durationMs = computeTransitionDurationMs(fromPose, targetPoseGoal, speedScale);
     const dwellMs = Math.max(180, Math.round(((curStep.dwell_s || 0.16) * 1000) / speedScale));
     const t0 = performance.now();
 
     let rafId = 0;
     let dwellTimer: number | null = null;
     let cancelled = false;
-    const trailBuf: Array<{ x: number; y: number }> = [{ x: fromPose.x_mm, y: fromPose.y_mm }];
+    const trailBuf: Array<{ x: number; y: number; z: number }> = [
+      { x: fromPose.x_mm, y: fromPose.y_mm, z: fromPose.z_mm },
+    ];
 
     const tick = (now: number) => {
       if (cancelled) return;
       const u = Math.min(1, (now - t0) / Math.max(1, durationMs));
-      const sample = sampleScara4DofTransition(fromPose, targetPose, u);
+      const sample = sampleScara4DofTransition(fromPose, targetPoseGoal, u);
       poseRef.current = sample.pose;
       setAnimPose(sample.pose);
       setMotionPhase(sample.phase);
 
       const lastPt = trailBuf[trailBuf.length - 1];
-      if (!lastPt || Math.hypot(sample.pose.x_mm - lastPt.x, sample.pose.y_mm - lastPt.y) >= 4) {
-        trailBuf.push({ x: sample.pose.x_mm, y: sample.pose.y_mm });
-        if (trailBuf.length > 26) trailBuf.shift();
+      if (
+        !lastPt ||
+        Math.hypot(sample.pose.x_mm - lastPt.x, sample.pose.y_mm - lastPt.y, sample.pose.z_mm - lastPt.z) >= 3.5
+      ) {
+        trailBuf.push({ x: sample.pose.x_mm, y: sample.pose.y_mm, z: sample.pose.z_mm });
+        if (trailBuf.length > 32) trailBuf.shift();
         setTrail([...trailBuf]);
       }
+
+      emitLive(sample.pose, sample.phase, trailBuf);
 
       if (u < 1) {
         rafId = window.requestAnimationFrame(tick);
       } else {
-        // 规范化最终角度并落地目标态
         const finalPose: Scara4DofPose = {
-          ...targetPose,
-          trayServoDeg: normalizeDeg360(targetPose.trayServoDeg),
+          ...targetPoseGoal,
+          trayServoDeg: normalizeDeg360(targetPoseGoal.trayServoDeg),
         };
         poseRef.current = finalPose;
         setAnimPose(finalPose);
 
-        const isWorkingGrip = curStep.gripper === 'GRAB' || curStep.gripper === 'RELEASE';
-        if (playingRef.current && activeAction && activeAction.steps.length > 1) {
+        const isWorkingGrip = !overrideTarget && (curStep.gripper === 'GRAB' || curStep.gripper === 'RELEASE');
+        if (!overrideTarget && playingRef.current && activeAction && activeAction.steps.length > 1) {
           setMotionPhase('dwell');
+          emitLive(finalPose, 'dwell', trailBuf);
           dwellTimer = window.setTimeout(() => {
             if (cancelled) return;
             if (playingRef.current) {
@@ -273,18 +341,22 @@ export const Scara4DofStageDeck: React.FC = () => {
             } else {
               setMotionPhase('idle');
               setTrail([]);
+              emitLive(finalPose, 'idle', []);
             }
           }, dwellMs);
         } else if (isWorkingGrip) {
           setMotionPhase('dwell');
+          emitLive(finalPose, 'dwell', trailBuf);
           dwellTimer = window.setTimeout(() => {
             if (cancelled) return;
             setMotionPhase('idle');
             setTrail([]);
+            emitLive(finalPose, 'idle', []);
           }, 260);
         } else {
           setMotionPhase('idle');
           setTrail([]);
+          emitLive(finalPose, 'idle', []);
         }
       }
     };
@@ -296,11 +368,11 @@ export const Scara4DofStageDeck: React.FC = () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       if (dwellTimer !== null) window.clearTimeout(dwellTimer);
     };
-  }, [curStep, activeAction, speedScale]);
+  }, [targetPoseGoal, overrideTarget, curStep, activeAction, speedScale, activeBranch, activeGoalLabel, activeGoalSource]);
 
   // 点击「演练」从静止态立即启动流转到下一步
   useEffect(() => {
-    if (!playing || !activeAction || activeAction.steps.length <= 1) return;
+    if (overrideTarget || !playing || !activeAction || activeAction.steps.length <= 1) return;
     if (motionPhase === 'idle') {
       const id = window.setTimeout(() => {
         if (playingRef.current) {
@@ -309,11 +381,11 @@ export const Scara4DofStageDeck: React.FC = () => {
       }, 120);
       return () => window.clearTimeout(id);
     }
-  }, [playing, motionPhase, activeAction]);
+  }, [playing, motionPhase, activeAction, overrideTarget]);
 
   const ik = useMemo(
-    () => solveScara21IK(animPose.x_mm, animPose.y_mm, activeAction?.branch ?? 0),
-    [animPose.x_mm, animPose.y_mm, activeAction?.branch]
+    () => solveScara21IK(animPose.x_mm, animPose.y_mm, activeBranch),
+    [animPose.x_mm, animPose.y_mm, activeBranch]
   );
 
   // 真实 STEP 储物盘中心位于载台正下方 (0, 82)，三托杯半径 63mm：
@@ -322,6 +394,7 @@ export const Scara4DofStageDeck: React.FC = () => {
   const trayCy = 82;
   const trayCupR = 63;
   const trayDisplayDeg = normalizeDeg360(animPose.trayServoDeg);
+  const frontDock = useMemo(() => computeFrontTrayDocking(animPose.trayServoDeg), [animPose.trayServoDeg]);
   const trayCups = [1, 2, 3].map((slot) => {
     const baseOffsetDeg = -90 * slot;
     const worldAngleDeg = 90 - (baseOffsetDeg + animPose.trayServoDeg);
@@ -375,6 +448,7 @@ export const Scara4DofStageDeck: React.FC = () => {
           <ConSelect
             value={activeAction?.id ?? ''}
             onChange={(v) => {
+              setOverrideTarget(null);
               setSelectedActionId(v);
               setStepIdx(0);
               setPlaying(false);
@@ -400,7 +474,10 @@ export const Scara4DofStageDeck: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setPlaying((p) => !p)}
+            onClick={() => {
+              setOverrideTarget(null);
+              setPlaying((p) => !p);
+            }}
             className={`wb-btn !py-1 !px-2 text-[10.5px] ${playing ? 'wb-btn-primary' : 'wb-btn-cyan'}`}
             title="播放/暂停 4DOF 动作组步进演练"
           >
@@ -411,6 +488,7 @@ export const Scara4DofStageDeck: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                setOverrideTarget(null);
                 setPlaying(false);
                 setStepIdx((i) => (i - 1 + (activeAction?.steps.length ?? 1)) % (activeAction?.steps.length ?? 1));
               }}
@@ -422,6 +500,7 @@ export const Scara4DofStageDeck: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                setOverrideTarget(null);
                 setPlaying(false);
                 setStepIdx((i) => (i + 1) % (activeAction?.steps.length ?? 1));
               }}
@@ -433,6 +512,7 @@ export const Scara4DofStageDeck: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                setOverrideTarget(null);
                 setPlaying(false);
                 setStepIdx(0);
               }}
@@ -589,16 +669,16 @@ export const Scara4DofStageDeck: React.FC = () => {
             {isMoving && (
               <g opacity={0.85}>
                 <circle
-                  cx={sx(curStep.x_mm)}
-                  cy={sy(curStep.y_mm)}
+                  cx={sx(targetPoseGoal.x_mm)}
+                  cy={sy(targetPoseGoal.y_mm)}
                   r={7}
                   fill="none"
                   stroke="#ffd166"
                   strokeDasharray="2 2"
                   strokeWidth={1.3}
                 />
-                <line x1={sx(curStep.x_mm) - 4} y1={sy(curStep.y_mm)} x2={sx(curStep.x_mm) + 4} y2={sy(curStep.y_mm)} stroke="#ffd166" strokeWidth={1.2} />
-                <line x1={sx(curStep.x_mm)} y1={sy(curStep.y_mm) - 4} x2={sx(curStep.x_mm)} y2={sy(curStep.y_mm) + 4} stroke="#ffd166" strokeWidth={1.2} />
+                <line x1={sx(targetPoseGoal.x_mm) - 4} y1={sy(targetPoseGoal.y_mm)} x2={sx(targetPoseGoal.x_mm) + 4} y2={sy(targetPoseGoal.y_mm)} stroke="#ffd166" strokeWidth={1.2} />
+                <line x1={sx(targetPoseGoal.x_mm)} y1={sy(targetPoseGoal.y_mm) - 4} x2={sx(targetPoseGoal.x_mm)} y2={sy(targetPoseGoal.y_mm) + 4} stroke="#ffd166" strokeWidth={1.2} />
               </g>
             )}
 
@@ -659,9 +739,11 @@ export const Scara4DofStageDeck: React.FC = () => {
             className="pointer-events-none absolute top-1.5 left-1.5 px-1.5 py-0.5 text-[9.5px] font-mono-num font-black"
             style={{ backgroundColor: 'rgba(26,26,26,0.9)', color: '#d4a843', border: '1.5px solid #d4a843' }}
           >
-            {Math.abs(trayDisplayDeg) < 3 || Math.abs(trayDisplayDeg - 360) < 3
-              ? 'TRAY 0° 避让位'
-              : `TRAY ${Math.round(trayDisplayDeg)}°${curStep.traySlot > 0 ? ` · S${curStep.traySlot}` : ''}`}
+            {frontDock.dockedSlot > 0
+              ? `TRAY S${frontDock.dockedSlot} · ${Math.round(trayDisplayDeg)}°`
+              : Math.abs(trayDisplayDeg) < 3 || Math.abs(trayDisplayDeg - 360) < 3
+                ? 'TRAY 0° 避让位'
+                : `TRAY 旋位 ${Math.round(trayDisplayDeg)}°`}
           </div>
           {/* 右上角实时运动阶段徽章 */}
           {phaseBadge && (
@@ -773,9 +855,11 @@ export const Scara4DofStageDeck: React.FC = () => {
               </strong>
             </div>
             <div className="con-meter-cell w-[76px] shrink-0 text-right">
-              <span className="text-[8.5px] uppercase" style={{ color: 'var(--text-muted)' }}>STEP</span>
-              <strong className="text-[11px] font-black whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
-                {safeStepIdx + 1}/{activeAction?.steps.length ?? 0}
+              <span className="text-[8.5px] uppercase" style={{ color: 'var(--text-muted)' }}>
+                {overrideTarget ? 'PREVIEW' : 'STEP'}
+              </span>
+              <strong className="text-[11px] font-black whitespace-nowrap" style={{ color: overrideTarget ? 'var(--accent-text)' : 'var(--text-primary)' }}>
+                {overrideTarget ? '工位验收' : `${safeStepIdx + 1}/${activeAction?.steps.length ?? 0}`}
               </strong>
             </div>
           </div>
@@ -790,7 +874,7 @@ export const Scara4DofStageDeck: React.FC = () => {
             }}
           >
             {activeAction?.steps.map((st, idx) => {
-              const isAct = idx === safeStepIdx;
+              const isAct = !overrideTarget && idx === safeStepIdx;
               return (
                 <button
                   key={`${st.step}-${idx}`}
@@ -799,6 +883,7 @@ export const Scara4DofStageDeck: React.FC = () => {
                   }}
                   type="button"
                   onClick={() => {
+                    setOverrideTarget(null);
                     setPlaying(false);
                     setStepIdx(idx);
                   }}
