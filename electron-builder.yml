@@ -1,6 +1,7 @@
 appId: com.gc2027.logistics.groundstation
 productName: GC2027-Workbench
 copyright: Copyright © 2026-2027 GC-2027 Logistics Team
+publish: null
 directories:
   output: release
   buildResources: build-assets
