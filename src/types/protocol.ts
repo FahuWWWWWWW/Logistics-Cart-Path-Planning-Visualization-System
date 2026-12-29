@@ -38,10 +38,28 @@ export type RxFrameType =
   | 'QR_RESULT'
   | 'TASK_CODE'
   | 'FIND_BLOCK'
+  // 2027 启停区 CYQM 激光雷达扫障协议帧
+  | 'LIDAR_STATUS'
+  | 'LIDAR_SCAN'
   // Phase 3/4 扩展草案帧
   | 'SCARA_STATE'
   | 'FSM_STATE'
   | 'HW_DIAG';
+
+/** 启停区 CYQM 激光雷达实时进度状态（H7 -> 上位机 LIDAR_STATUS） */
+export interface LidarStatusData {
+  stage: 'extending' | 'scanning' | 'locked' | 'fallback';
+  frame: number;
+  total: number;
+  reason?: string;
+}
+
+/** START 指令可选启停区雷达参数（向后兼容旧版固件） */
+export interface StartLidarOptions {
+  lidar?: 0 | 1;
+  servoMs?: number;
+  timeoutMs?: number;
+}
 
 /** 工作台运行形态：PC 调试端（全功能编辑/无线串口固化/黑匣子复盘） vs Raspberry Pi 端侧（精简竞赛 HUD） */
 export type WorkbenchRole = 'pc' | 'pi';

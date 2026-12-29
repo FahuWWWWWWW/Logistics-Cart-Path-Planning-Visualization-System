@@ -5,6 +5,8 @@ import {
   parseFsmStateData,
   parseHardwareDiagData,
   parseIncomingProtocolLine,
+  parseLidarScanData,
+  parseLidarStatusData,
   parseScaraStateData,
   parseTelemetryData,
   validateOutgoingFrame,
@@ -146,5 +148,54 @@ describe('protocolSchema 协议解析与防崩溃校验', () => {
       hasAnyFlashRoute: false,
     });
     expect(pureBuiltin).toEqual({ routeIdx: 1, buttonLabel: 'START P2·G1', isFlashSlot: false });
+  });
+
+  it('parseLidarStatusData 与 parseLidarScanData 覆盖正常2障、空障碍全场畅通、溢出与脏字段防御', () => {
+    const st = parseLidarStatusData({ stage: 'scanning', frame: 9, total: 14 });
+    expect(st).toEqual({ stage: 'scanning', frame: 9, total: 14 });
+    const fb = parseLidarStatusData({ stage: 'fallback', frame: 0, total: 14, reason: 'timeout' });
+    expect(fb.stage).toBe('fallback');
+    expect(fb.reason).toBe('timeout');
+
+    // 1) 正常 2 障帧
+    const twoObs = parseLidarScanData({
+      zone: 1,
+      scan_seq: 7,
+      ok: 1,
+      grids: [3, 21, 99],
+      obs: [
+        { x_mm: 240, y_mm: 1620, grid: 3, conf: 95, hits: 14 },
+        { x_mm: 2080, y_mm: 780, grid: 21, conf: 120, hits: 13 },
+      ],
+    });
+    expect(twoObs.zone).toBe(1);
+    expect(twoObs.ok).toBe(1);
+    expect(twoObs.grids).toEqual([3, 21]);
+    expect(twoObs.obs.length).toBe(2);
+    expect(twoObs.obs[1].conf).toBe(100);
+
+    // 2) 空障碍且 ok=1 表示全场畅通，不得误判异常
+    const clearField = parseLidarScanData({ zone: 2, scan_seq: 8, ok: true, grids: [], obs: [] });
+    expect(clearField.zone).toBe(2);
+    expect(clearField.ok).toBe(1);
+    expect(clearField.obs).toEqual([]);
+
+    // 3) ok=0 溢出帧与非法/越界脏坐标防御
+    const dirty = parseLidarScanData({
+      zone: 'bad',
+      scan_seq: -3,
+      ok: 0,
+      obs: [
+        null,
+        { x_mm: 'NaN', y_mm: 500 },
+        { x_mm: 9999, y_mm: 100 },
+        { x_mm: 500, y_mm: 600, grid: 999, conf: -5 },
+      ],
+    } as any);
+    expect(dirty.ok).toBe(0);
+    expect(dirty.scan_seq).toBe(0);
+    expect(dirty.obs.length).toBe(1);
+    expect(dirty.obs[0].grid).toBe(255);
+    expect(dirty.obs[0].conf).toBe(0);
   });
 });

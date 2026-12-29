@@ -11,7 +11,9 @@ import {
   TopoEdgeId,
   WorkbenchRole,
 } from '../types';
-import { SPEED_PRESETS } from '../core/constants';
+import { getEffectiveStartPose, SPEED_PRESETS } from '../core/constants';
+import { degToRad } from '../core/coords';
+import { evaluateLidarReplanSafety } from '../core/cyqmLidar';
 import {
   buildProjectJson,
   buildRouteGroupsJson,
@@ -223,8 +225,63 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
       planner.clearObstacles();
       playback.reset();
     },
+    onDispatchPlannedRoute: (scan) => {
+      const safety = evaluateLidarReplanSafety(planner.activeGroup, scan);
+      if (!safety.isSafeToDispatch) {
+        pushToast(
+          `安全门禁拦截 RAM 下发：${safety.reason ?? '路径存在碰撞风险'}，请人工核对！`,
+          'error'
+        );
+        return;
+      }
+      if (!serial.isConnected) {
+        pushToast(
+          `CYQM 0碰撞重算完成（最小净空 +${safety.minClearanceMm.toFixed(0)}mm），连接 H7 后即可 RAM 极速放行`,
+          'info'
+        );
+        return;
+      }
+      const startPose = getEffectiveStartPose(
+        safety.group.startParking,
+        safety.group.startPoseOffset
+      );
+      const parkNum: 1 | 2 = safety.group.startParking === 'parking1' ? 1 : 2;
+      void serial.dispatchRouteToRam({
+        name: `CYQM P${parkNum} (${scan.blockedEdges.join('/') || '无障'})`,
+        parking: parkNum,
+        startX: startPose.x,
+        startY: startPose.y,
+        startYawRad: degToRad(startPose.yawDeg),
+        segments: safety.group.segments,
+        autoRun: true,
+        scaraManifest,
+        scaraAllowFallback,
+      });
+    },
     onNotify: (msg, level = 'info') => pushToast(msg, level),
   });
+
+  // 订阅真实串口的 LIDAR_STATUS / LIDAR_SCAN 帧，实时联动 PC 实车联调卡与主画布扫描扇波
+  useEffect(() => {
+    return serial.subscribeLidarEvents({
+      onStatus: (st) => {
+        if (st.stage === 'extending') {
+          lidarUi.updateLidarProgress('extending', st.frame);
+        } else if (st.stage === 'scanning') {
+          lidarUi.updateLidarProgress('scanning', st.frame);
+        } else if (st.stage === 'fallback') {
+          lidarUi.updateLidarProgress('fallback', st.frame);
+          pushToast(
+            `H7 雷达上报兜底（${st.reason || '扫描异常'}）· 已切默认路线`,
+            'warning'
+          );
+        }
+      },
+      onScan: (payload) => {
+        lidarUi.applyLidarScanResult(payload);
+      },
+    });
+  }, [serial, lidarUi.updateLidarProgress, lidarUi.applyLidarScanResult, pushToast]);
 
   const [activeWorkspace, setActiveWorkspace] = useState<PcWorkspaceId>('planner');
   const [toolMode, setToolMode] = useState<CanvasToolMode>('select');
@@ -451,10 +508,28 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
       isFlashSynced,
       hasAnyFlashRoute,
     });
+    const mCfg = planner.missionConfig;
+    const lidarOpts = {
+      lidar: (mCfg.preStartLidarEnabled ? 1 : 0) as 0 | 1,
+      servoMs: mCfg.lidarServoExtendMs,
+      timeoutMs: mCfg.lidarScanTimeoutMs,
+    };
+    if (mCfg.preStartLidarEnabled) {
+      lidarUi.updateLidarProgress('extending', 0);
+    }
     serial.client
-      .sendStart(parkNum, target.routeIdx)
+      .sendStart(parkNum, target.routeIdx, lidarOpts)
       .catch((e) => pushToast(`发送 START 失败: ${e}`, 'error'));
-  }, [planner.startParking, planner.activeGroupIndex, isFlashSynced, hasAnyFlashRoute, serial.client, pushToast]);
+  }, [
+    planner.startParking,
+    planner.activeGroupIndex,
+    planner.missionConfig,
+    isFlashSynced,
+    hasAnyFlashRoute,
+    lidarUi.updateLidarProgress,
+    serial.client,
+    pushToast,
+  ]);
 
   const markGroupSynced = useCallback(
     (groupEntries: { id: string; fingerprint: string }[], target: 'header' | 'flash') => {

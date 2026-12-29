@@ -633,10 +633,25 @@ export class H7SerialClient {
     return this.sendFrame('EMERGENCY_STOP', {}, { priority: true });
   }
 
-  async sendStart(parking: 1 | 2, routeIdx?: number): Promise<number> {
+  async sendStart(
+    parking: 1 | 2,
+    routeIdx?: number,
+    lidarOpts?: { lidar?: 0 | 1; servoMs?: number; timeoutMs?: number }
+  ): Promise<number> {
     const payload: Record<string, number | string> = { parking, task_mode: 'auto' };
     if (typeof routeIdx === 'number' && Number.isInteger(routeIdx) && routeIdx >= 0) {
       payload.route_idx = routeIdx;
+    }
+    if (lidarOpts) {
+      if (lidarOpts.lidar === 0 || lidarOpts.lidar === 1) {
+        payload.lidar = lidarOpts.lidar;
+      }
+      if (typeof lidarOpts.servoMs === 'number' && Number.isFinite(lidarOpts.servoMs)) {
+        payload.servo_ms = Math.max(0, Math.round(lidarOpts.servoMs));
+      }
+      if (typeof lidarOpts.timeoutMs === 'number' && Number.isFinite(lidarOpts.timeoutMs)) {
+        payload.timeout_ms = Math.max(500, Math.round(lidarOpts.timeoutMs));
+      }
     }
     return this.sendFrame('START', payload);
   }
@@ -653,7 +668,7 @@ export class H7SerialClient {
     return this.sendFrame('RESET', {});
   }
 
-  /** 赛场 5 秒免编译换图：3 步原子事务写入 W25Q64 Flash */
+  /** 赛场 5 秒免编译换图：3 步原子事务写入 W25Q64 Flash（persist:0 时仅写入 H7 RAM 槽极速下发） */
   async sendRouteBegin(params: {
     name: string;
     parking: 1 | 2;
@@ -661,15 +676,24 @@ export class H7SerialClient {
     startY: number;
     startYawRad: number;
     segCount: number;
+    persist?: 0 | 1;
+    groupId?: number;
   }): Promise<number> {
-    return this.sendFrame('ROUTE_BEGIN', {
+    const data: Record<string, number | string> = {
       name: params.name.slice(0, 30),
       parking: params.parking,
       start_x: Number(params.startX.toFixed(4)),
       start_y: Number(params.startY.toFixed(4)),
       start_yaw: Number(params.startYawRad.toFixed(4)),
       seg_count: params.segCount,
-    });
+    };
+    if (params.persist === 0 || params.persist === 1) {
+      data.persist = params.persist;
+    }
+    if (typeof params.groupId === 'number' && Number.isInteger(params.groupId)) {
+      data.group_id = params.groupId;
+    }
+    return this.sendFrame('ROUTE_BEGIN', data);
   }
 
   async sendRouteSeg(params: {
@@ -706,8 +730,12 @@ export class H7SerialClient {
     });
   }
 
-  async sendRouteCommit(): Promise<number> {
-    return this.sendFrame('ROUTE_COMMIT', {});
+  async sendRouteCommit(opts?: { persist?: 0 | 1; autoRun?: 0 | 1; groupId?: number }): Promise<number> {
+    const data: Record<string, number> = {};
+    if (opts?.persist === 0 || opts?.persist === 1) data.persist = opts.persist;
+    if (opts?.autoRun === 0 || opts?.autoRun === 1) data.auto_run = opts.autoRun;
+    if (typeof opts?.groupId === 'number' && Number.isInteger(opts.groupId)) data.group_id = opts.groupId;
+    return this.sendFrame('ROUTE_COMMIT', data);
   }
 
   async sendRouteClear(): Promise<number> {

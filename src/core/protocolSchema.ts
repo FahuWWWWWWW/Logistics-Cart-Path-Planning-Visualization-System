@@ -4,11 +4,13 @@ import {
   BlackboxSegEntry,
   FsmState,
   HardwareDiagState,
+  LidarStatusData,
   PROTOCOL_VERSION,
   ProtocolFrame,
   ScaraState,
   TelemetryState,
 } from '../types/protocol';
+import type { CyqmLidarObstacleRaw, CyqmLidarScanPayload } from './cyqmLidar';
 
 export const MAX_PROTOCOL_LINE_BYTES = 2048;
 
@@ -244,6 +246,85 @@ export function parseHardwareDiagData(
     armTempC: finiteNumber(d.arm_temp_c, 0),
     faultFlags: Math.trunc(finiteNumber(d.fault_flags, 0)),
     updatedAtMs: nowMs,
+  };
+}
+
+/** 安全提取 CYQM 启停区雷达进度帧 LIDAR_STATUS */
+export function parseLidarStatusData(
+  data: Record<string, unknown> | null | undefined
+): LidarStatusData {
+  const d = data && typeof data === 'object' ? data : {};
+  const rawStage = safeString(d.stage, 'scanning').trim().toLowerCase();
+  const stage: LidarStatusData['stage'] =
+    rawStage === 'extending' ||
+    rawStage === 'scanning' ||
+    rawStage === 'locked' ||
+    rawStage === 'fallback'
+      ? rawStage
+      : 'scanning';
+  const total = Math.max(1, Math.min(30, Math.trunc(finiteNumber(d.total, 14))));
+  const frame = Math.max(0, Math.min(total, Math.trunc(finiteNumber(d.frame, stage === 'locked' ? total : 0))));
+  const reason = safeString(d.reason, '').trim();
+  return {
+    stage,
+    frame,
+    total,
+    ...(reason ? { reason } : {}),
+  };
+}
+
+/**
+ * 安全提取 CYQM 14 圈锁果帧 LIDAR_SCAN：
+ * - 永不抛异常；兼容 ok 为 0/1 或 boolean；
+ * - obs 为空且 ok=1 表示「全场畅通无障碍」，合法通过绝不误判异常；
+ * - 过滤非有限/越界毫米坐标，钳位 grid 与 conf
+ */
+export function parseLidarScanData(
+  data: Record<string, unknown> | null | undefined
+): CyqmLidarScanPayload {
+  const d = data && typeof data === 'object' ? data : {};
+  const zone: 1 | 2 = Math.trunc(finiteNumber(d.zone, 1)) === 2 ? 2 : 1;
+  const scan_seq = Math.max(0, Math.trunc(finiteNumber(d.scan_seq, 0)));
+  const ok: 0 | 1 = safeBool(d.ok, false) ? 1 : 0;
+
+  const rawGrids = Array.isArray(d.grids) ? d.grids : [];
+  const grids = Array.from(
+    new Set(
+      rawGrids
+        .map((g) => Math.trunc(finiteNumber(g, -1)))
+        .filter((g) => g >= 0 && g <= 24)
+    )
+  );
+
+  const rawObs = Array.isArray(d.obs) ? d.obs : [];
+  const obs: CyqmLidarObstacleRaw[] = [];
+  for (const item of rawObs) {
+    if (!item || typeof item !== 'object') continue;
+    const o = item as Record<string, unknown>;
+    const xMm = Number(o.x_mm);
+    const yMm = Number(o.y_mm);
+    if (!Number.isFinite(xMm) || !Number.isFinite(yMm)) continue;
+    if (xMm < -50 || xMm > 2450 || yMm < -50 || yMm > 2450) continue;
+
+    const rawGrid = Math.trunc(finiteNumber(o.grid, 255));
+    const grid = rawGrid >= 0 && rawGrid <= 24 ? rawGrid : 255;
+    const conf = Math.max(0, Math.min(100, Math.round(finiteNumber(o.conf, 90))));
+    const hitsRaw = o.hits !== undefined ? Math.max(0, Math.trunc(finiteNumber(o.hits, 14))) : undefined;
+    obs.push({
+      x_mm: Math.round(Math.max(0, Math.min(2400, xMm))),
+      y_mm: Math.round(Math.max(0, Math.min(2400, yMm))),
+      grid,
+      conf,
+      ...(hitsRaw !== undefined ? { hits: hitsRaw } : {}),
+    });
+  }
+
+  return {
+    zone,
+    scan_seq,
+    ok,
+    grids,
+    obs,
   };
 }
 

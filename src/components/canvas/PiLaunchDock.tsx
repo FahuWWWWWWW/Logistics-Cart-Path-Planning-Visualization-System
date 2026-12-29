@@ -272,6 +272,7 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
       {/* 3. 超级巨型防误触发车按钮（占满剩余黄金高度，7 寸屏大拇指盲拍！） */}
       <button
         type="button"
+        onContextMenu={(e) => e.preventDefault()}
         onPointerDown={handleHoldStart}
         onPointerUp={() => cancelHold(true)}
         onPointerLeave={() => cancelHold(false)}
@@ -282,6 +283,7 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
           borderColor: 'var(--border-strong)',
           color: 'var(--color-aged-paper)',
           boxShadow: '4px 4px 0 var(--border-strong)',
+          touchAction: 'none',
         }}
         title="防搬车误触：按住 0.5 秒蓄满进度条即刻触发发车"
       >

@@ -5,6 +5,7 @@ import {
   BridgeMeta,
   BridgePortInfo,
   isElectronDesktop,
+  LidarStatusData,
   LogEntry,
   MockFaultConfig,
   ParkingId,
@@ -20,9 +21,12 @@ import {
   parseBlackboxData,
   parseFsmStateData,
   parseHardwareDiagData,
+  parseLidarScanData,
+  parseLidarStatusData,
   parseScaraStateData,
   parseTelemetryData,
 } from '../core/protocolSchema';
+import type { CyqmLidarScanPayload } from '../core/cyqmLidar';
 import { telemetryStore } from '../core/telemetryStore';
 import { dist2d } from '../core/coords';
 import { downloadTextFile } from '../core/exporter';
@@ -135,6 +139,26 @@ export function useSerialSession(options: UseSerialSessionOptions) {
 
   const autoRecordRef = useRef<boolean>(true);
   autoRecordRef.current = autoRecord;
+
+  const lidarListenersRef = useRef<
+    Set<{
+      onStatus?: (status: LidarStatusData) => void;
+      onScan?: (payload: CyqmLidarScanPayload) => void;
+    }>
+  >(new Set());
+
+  const subscribeLidarEvents = useCallback(
+    (handlers: {
+      onStatus?: (status: LidarStatusData) => void;
+      onScan?: (payload: CyqmLidarScanPayload) => void;
+    }) => {
+      lidarListenersRef.current.add(handlers);
+      return () => {
+        lidarListenersRef.current.delete(handlers);
+      };
+    },
+    []
+  );
 
   const recordBufRef = useRef<{
     active: boolean;
@@ -482,6 +506,22 @@ export function useSerialSession(options: UseSerialSessionOptions) {
 
         case 'HW_DIAG': {
           telemetryStore.setHardwareDiag(parseHardwareDiagData(d));
+          break;
+        }
+
+        case 'LIDAR_STATUS': {
+          const st = parseLidarStatusData(d);
+          for (const listener of lidarListenersRef.current) {
+            listener.onStatus?.(st);
+          }
+          break;
+        }
+
+        case 'LIDAR_SCAN': {
+          const payload = parseLidarScanData(d);
+          for (const listener of lidarListenersRef.current) {
+            listener.onScan?.(payload);
+          }
           break;
         }
 
@@ -969,6 +1009,88 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     [client, onToast]
   );
 
+  /**
+   * 启停区 CYQM 扫障 RAM 极速整圈下发（~150ms，不擦写 W25Q64 Flash）：
+   * ROUTE_BEGIN(persist:0) -> ROUTE_SEG(0..N-1) -> ROUTE_COMMIT(persist:0, auto_run:1)
+   */
+  const dispatchRouteToRam = useCallback(
+    async (params: {
+      name: string;
+      parking: 1 | 2;
+      startX: number;
+      startY: number;
+      startYawRad: number;
+      segments: RouteSegmentConfig[];
+      autoRun?: boolean;
+      scaraManifest?: ScaraActionsManifest | null;
+      scaraAllowFallback?: boolean;
+    }) => {
+      if (!client.isConnected()) {
+        onToast?.('未连接 STM32H7 串口，无法下发 RAM 避障路线', 'warning');
+        return false;
+      }
+      if (params.segments.length === 0 || params.segments.length > 16) {
+        onToast?.('RAM 下发路线段数必须在 1~16 段之间', 'warning');
+        return false;
+      }
+      const actionMap: Record<string, number> = {
+        PRESET_ACT_NONE: 0,
+        PRESET_ACT_SCAN_QR: 1,
+        PRESET_ACT_GRAB_BATCH1: 2,
+        PRESET_ACT_PLACE_ROUGH_BATCH1: 3,
+        PRESET_ACT_PLACE_TEMP_BATCH1: 4,
+        PRESET_ACT_GRAB_BATCH2: 5,
+        PRESET_ACT_PLACE_ROUGH_BATCH2: 6,
+        PRESET_ACT_PLACE_TEMP_BATCH2: 7,
+        PRESET_ACT_RETURN_PARK: 8,
+      };
+      setFlashSyncing(true);
+      try {
+        await client.sendRouteBegin({
+          name: params.name,
+          parking: params.parking,
+          startX: params.startX,
+          startY: params.startY,
+          startYawRad: params.startYawRad,
+          segCount: params.segments.length,
+          persist: 0,
+          groupId: 0,
+        });
+        await new Promise((r) => setTimeout(r, 15));
+        for (let i = 0; i < params.segments.length; i++) {
+          const seg = params.segments[i];
+          await client.sendRouteSeg({
+            idx: i,
+            waypoints: seg.waypoints,
+            cornerRadiusM: seg.cornerRadiusM,
+            maxVelMps: seg.maxVelMps,
+            goalYawDeg: seg.goalYawDeg,
+            dwellMs: seg.dwellMs,
+            actionCode: actionMap[seg.action] ?? 0,
+            taskWord: encodeSegmentTaskWord(seg, params.scaraManifest, params.scaraAllowFallback ?? true),
+          });
+          await new Promise((r) => setTimeout(r, 15));
+        }
+        await client.sendRouteCommit({
+          persist: 0,
+          autoRun: params.autoRun === false ? 0 : 1,
+          groupId: 0,
+        });
+        onToast?.(
+          `RAM 极速下发完成：「${params.name}」(${params.segments.length}段 · ${params.autoRun === false ? '待发车' : '已自动放行'})`,
+          'success'
+        );
+        return true;
+      } catch (err: any) {
+        onToast?.(`RAM 避障路线下发失败: ${err?.message ?? err}`, 'error');
+        return false;
+      } finally {
+        setFlashSyncing(false);
+      }
+    },
+    [client, onToast]
+  );
+
   const clearFlashRoute = useCallback(async () => {
     if (!client.isConnected()) {
       onToast?.('请先连接 STM32 串口', 'warning');
@@ -1128,7 +1250,9 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     stopMcuReconnect,
     flashSyncing,
     saveRouteToFlash,
+    dispatchRouteToRam,
     clearFlashRoute,
+    subscribeLidarEvents,
     blackbox,
     blackboxLoading,
     requestBlackbox,

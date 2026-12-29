@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { SerialBridge } from '../server/serialBridge.mjs';
 import { QrSerialBridge } from '../server/qrBridge.mjs';
 import { MOCK_H7_PORT_PATH } from '../server/mockH7Device.mjs';
-import { parseBlackboxData, parseIncomingProtocolLine } from '../src/core/protocolSchema';
+import { parseBlackboxData, parseIncomingProtocolLine, parseLidarScanData } from '../src/core/protocolSchema';
+import { evaluateLidarReplanSafety, mapCyqmScanToField } from '../src/core/cyqmLidar';
+import { createBuiltinRouteGroups } from '../src/core/routeGroupBuilder';
 
 describe('SerialBridge + MOCK://STM32H7 + QrSerialBridge 全链路协议集成测试', () => {
   const bridges: SerialBridge[] = [];
@@ -174,5 +176,78 @@ describe('SerialBridge + MOCK://STM32H7 + QrSerialBridge 全链路协议集成�
     const diagFrame = [...frames].reverse().find((f) => f.type === 'HW_DIAG');
     expect(diagFrame?.data.batt_v).toBeLessThan(21.6);
     expect(diagFrame?.data.fault_flags).toBe(1);
+  });
+
+  it('启停区 CYQM 雷达闭环：START(lidar:1) → LIDAR_STATUS/SCAN → 0碰撞门禁重算 → RAM 极速下发(不擦Flash) → auto_run 起跑 & ok=0 兜底', async () => {
+    const bridge = await createFastMockBridge();
+    const frames: Array<{ type: string; data: Record<string, any> }> = [];
+    bridge.onRxLine((line: string) => {
+      const p = parseIncomingProtocolLine(line);
+      if (p.ok && p.frame) frames.push(p.frame);
+    });
+
+    // 先写入一条原有 Flash 路线，验证 RAM 极速下发绝不覆盖 Flash 槽
+    await bridge.sendJsonFrame('ROUTE_BEGIN', { name: 'Flash Baseline', parking: 1, seg_count: 1 });
+    await bridge.sendJsonFrame('ROUTE_SEG', { idx: 0, waypoints: [{ x: 1.2, y: 0.25 }] });
+    await bridge.sendJsonFrame('ROUTE_COMMIT', {});
+    expect(bridge.getMockState().hasFlashRoute).toBe(true);
+    expect(bridge.getMockState().flashRouteName).toBe('Flash Baseline');
+
+    // A. 触发带启停区雷达扫障的 START(lidar:1)
+    await bridge.sendJsonFrame('START', { parking: 1, route_idx: 0, lidar: 1, servo_ms: 300, timeout_ms: 3500 });
+    const statusFrames = frames.filter((f) => f.type === 'LIDAR_STATUS');
+    expect(statusFrames.some((f) => f.data.stage === 'extending')).toBe(true);
+    expect(statusFrames.some((f) => f.data.stage === 'scanning' && f.data.frame === 14)).toBe(true);
+
+    const scanFrame = [...frames].reverse().find((f) => f.type === 'LIDAR_SCAN');
+    expect(scanFrame).toBeTruthy();
+
+    // B. 上位机解析 -> 550/450/400 映射 -> 8 段重算 + SAT 0 碰撞门禁校验
+    const payload = parseLidarScanData(scanFrame!.data);
+    const mapped = mapCyqmScanToField(payload, 'parking1');
+    expect(mapped.blockedEdges).toContain('H-I');
+    expect(mapped.blockedEdges).toContain('B-C');
+
+    const baseGroup = createBuiltinRouteGroups()[0];
+    const safety = evaluateLidarReplanSafety(baseGroup, mapped, 'parking1');
+    expect(safety.isSafeToDispatch).toBe(true);
+    expect(safety.unsafeSegmentCount).toBe(0);
+    expect(safety.group.segments.length).toBe(8);
+
+    // C. RAM 极速整圈下发（persist:0 + auto_run:1）
+    await bridge.sendJsonFrame('ROUTE_BEGIN', {
+      name: 'CYQM RAM Avoid',
+      parking: 1,
+      persist: 0,
+      seg_count: safety.group.segments.length,
+    });
+    for (let i = 0; i < safety.group.segments.length; i++) {
+      const seg = safety.group.segments[i];
+      await bridge.sendJsonFrame('ROUTE_SEG', {
+        idx: i,
+        radius: seg.cornerRadiusM,
+        max_vel: seg.maxVelMps,
+        dwell_ms: seg.dwellMs,
+        waypoints: seg.waypoints.slice(1).map((p) => ({ x: p.x, y: p.y })),
+      });
+    }
+    await bridge.sendJsonFrame('ROUTE_COMMIT', { persist: 0, auto_run: 1 });
+
+    const st = bridge.getMockState();
+    expect(st.hasRamRoute).toBe(true);
+    expect(st.ramRouteName).toBe('CYQM RAM Avoid');
+    expect(st.ramSegCount).toBe(8);
+    expect(st.flashRouteName).toBe('Flash Baseline'); // Flash 未被擦写
+    expect(st.matchPhase).toBe(2); // auto_run=1 自动起跑
+
+    // D. 溢出异常用例：ok=0 时门禁必须拒绝下发并触发兜底
+    bridge.setMockFaults({ lidarOverflow: true });
+    await bridge.sendJsonFrame('START', { parking: 1, route_idx: 0, lidar: 1 });
+    const badScanFrame = [...frames].reverse().find((f) => f.type === 'LIDAR_SCAN');
+    const badPayload = parseLidarScanData(badScanFrame!.data);
+    expect(badPayload.ok).toBe(0);
+    const badSafety = evaluateLidarReplanSafety(baseGroup, mapCyqmScanToField(badPayload, 'parking1'), 'parking1');
+    expect(badSafety.isSafeToDispatch).toBe(false);
+    expect(badSafety.reason).toContain('ok=0');
   });
 });

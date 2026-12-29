@@ -7,6 +7,7 @@ import {
   WorkbenchRole,
 } from '../types';
 import { FW_CFG, getEffectiveStartPose, getStartYawDeg, getStationPositions } from '../core/constants';
+import { degToRad } from '../core/coords';
 import { buildDilatedOccupancyGrid } from '../core/astar';
 import { buildSegmentTrajectory } from '../core/trajectory';
 import { checkSegmentCollision } from '../core/collision';
@@ -17,7 +18,12 @@ import {
   replanGroupSegments,
 } from '../core/routeGroupBuilder';
 import { DEFAULT_MISSION_GLOBAL_CONFIG, sanitizeMissionGlobalConfig } from '../core/missionPlaybook';
-import { CyqmLidarScanPayload, mapCyqmScanToField, MappedLidarScanResult } from '../core/cyqmLidar';
+import {
+  CyqmLidarScanPayload,
+  evaluateLidarReplanSafety,
+  mapCyqmScanToField,
+  MappedLidarScanResult,
+} from '../core/cyqmLidar';
 import { useFsmState, useTelemetrySnapshot, useTelemetryTrail } from '../core/telemetryStore';
 import { useComm } from '../contexts/CommContext';
 import { useAppToast } from '../contexts/AppToastContext';
@@ -211,7 +217,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
       setLaunchPhase(isFallback ? 'fallback_running' : 'running');
       if (serial.isConnected) {
         try {
-          await serial.client.sendStart(parkingNum, routeIdx);
+          await serial.client.sendStart(parkingNum, routeIdx, { lidar: 0 });
         } catch (e) {
           pushToast(`发送 START 失败: ${e}`, 'error');
         }
@@ -228,28 +234,94 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
   );
 
   /**
-   * 预留给后续新对话接入真实 H7 LIDAR_SCAN 帧的车载树莓派本地处理入口：
-   * 收到即按 550/450/400 真值重算 8 段路径，成功自动切 running 并折叠，异常立即自动兜底默认路线
+   * 车载树莓派 7 寸屏真机 H7 LIDAR_SCAN 闭环处理入口：
+   * 1) 550/450/400 真值映射 + 8 段重算 + SAT 300×300mm 0 碰撞门禁
+   * 2) 全部 0 碰撞 → RAM 极速整圈下发 ROUTE_BEGIN(persist:0)/ROUTE_SEG/ROUTE_COMMIT(auto_run:1) 并折叠回赛中看板
+   * 3) 异常/断连/碰撞 → 严禁下发不安全路径，立即自动兜底改跑 Flash 默认路线
    */
   const handleIncomingPiLidarScan = useCallback(
-    (payload: CyqmLidarScanPayload) => {
+    async (payload: CyqmLidarScanPayload) => {
       clearLaunchTimers();
       const mapped = mapCyqmScanToField(payload, selectedParking);
       setLastLidarScan(mapped);
       setLidarFrameCount(14);
-      if (!payload.ok || !mapped.topologyConnected) {
-        pushToast('雷达扫障异常 · 已自动兜底改跑 Flash 默认路线', 'warning');
-        void sendDirectStart(true);
+      setLaunchPhase('replanning');
+
+      const safety = evaluateLidarReplanSafety(initialStore.activeGroup, mapped, selectedParking);
+      if (!safety.isSafeToDispatch) {
+        pushToast(
+          `安全门禁拦截（${safety.reason ?? '扫障异常'}）· 已自动兜底改跑 Flash 默认路线`,
+          'warning'
+        );
+        await sendDirectStart(true);
         return;
       }
-      setLaunchPhase('replanning');
+
       setLiveBlockedEdges(mapped.blockedEdges);
       setLiveObstacles(mapped.obstacles);
-      void sendDirectStart(false);
+
+      const startPose = getEffectiveStartPose(
+        safety.group.startParking,
+        safety.group.startPoseOffset
+      );
+      const parkingNum: 1 | 2 = selectedParking === 'parking1' ? 1 : 2;
+      if (serial.isConnected) {
+        const ok = await serial.dispatchRouteToRam({
+          name: `CYQM P${parkingNum} (${mapped.blockedEdges.join('/') || '无障'})`,
+          parking: parkingNum,
+          startX: startPose.x,
+          startY: startPose.y,
+          startYawRad: degToRad(startPose.yawDeg),
+          segments: safety.group.segments,
+          autoRun: true,
+        });
+        setLaunchPhase(ok ? 'running' : 'fallback_running');
+      } else {
+        setLaunchPhase('running');
+        pushToast(
+          `CYQM 0碰撞重算完成（最小净空 +${safety.minClearanceMm.toFixed(0)}mm），H7 未连接仅更新屏态`,
+          'info'
+        );
+      }
     },
-    [clearLaunchTimers, selectedParking, pushToast, sendDirectStart]
+    [
+      clearLaunchTimers,
+      selectedParking,
+      initialStore.activeGroup,
+      serial,
+      pushToast,
+      sendDirectStart,
+    ]
   );
-  // 挂载到 window 调试钩子，便于新对话协议接入与现场排查无警告
+
+  // 订阅真实串口的 LIDAR_STATUS / LIDAR_SCAN 帧，自动驱动 7 寸屏进度大卡与 RAM 极速下发
+  useEffect(() => {
+    return serial.subscribeLidarEvents({
+      onStatus: (st) => {
+        if (st.stage === 'extending') {
+          setLaunchPhase('lidar_extending');
+          setLidarFrameCount(st.frame);
+        } else if (st.stage === 'scanning') {
+          setLaunchPhase('lidar_scanning');
+          setLidarFrameCount(st.frame);
+        } else if (st.stage === 'locked') {
+          setLidarFrameCount(st.total);
+        } else if (st.stage === 'fallback') {
+          clearLaunchTimers();
+          setLaunchPhase('fallback_running');
+          pushToast(
+            `H7 雷达上报兜底（${st.reason || '扫描异常'}）· 已改跑 Flash 默认路线`,
+            'warning'
+          );
+        }
+      },
+      onScan: (payload) => {
+        void handleIncomingPiLidarScan(payload);
+      },
+    });
+  }, [serial, clearLaunchTimers, pushToast, handleIncomingPiLidarScan]);
+
+  // 挂载到 window 调试钩子，便于现场排查
   useEffect(() => {
     (window as any).__gc2027PiApplyLidarScan = handleIncomingPiLidarScan;
     return () => {
@@ -268,7 +340,8 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
       return;
     }
 
-    // 开启启停区 CYQM 雷达扫障：进入伸舵机/等14圈扫障态，并启动超时自动兜底保护（绝不原地趴窝）
+    // 开启启停区 CYQM 雷达扫障：透传剧本 00 号行参数进入伸舵机/等14圈扫障态，并启动超时自动兜底保护
+    const servoMs = initialStore.missionCfg.lidarServoExtendMs ?? 300;
     const timeoutMs = initialStore.missionCfg.lidarScanTimeoutMs ?? 3500;
     setLaunchPhase('lidar_extending');
     setLidarFrameCount(0);
@@ -279,9 +352,15 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
 
     if (serial.isConnected) {
       const parkingNum = selectedParking === 'parking1' ? 1 : 2;
-      void serial.client.sendStart(parkingNum, resolveStartRouteIdx()).catch((e) => {
-        pushToast(`发送 START 失败: ${e}`, 'error');
-      });
+      void serial.client
+        .sendStart(parkingNum, resolveStartRouteIdx(), {
+          lidar: 1,
+          servoMs,
+          timeoutMs,
+        })
+        .catch((e) => {
+          pushToast(`发送 START 失败: ${e}`, 'error');
+        });
     }
 
     timeoutTimerRef.current = window.setTimeout(() => {
@@ -292,6 +371,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
     clearLaunchTimers,
     lidarEnabled,
     selectedParking,
+    initialStore.missionCfg.lidarServoExtendMs,
     initialStore.missionCfg.lidarScanTimeoutMs,
     serial.isConnected,
     serial.client,

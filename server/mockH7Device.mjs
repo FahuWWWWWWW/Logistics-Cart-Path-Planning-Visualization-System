@@ -47,9 +47,12 @@ export class MockH7Device {
     // 当前跟踪中的路径队列
     this.activeMotion = null;
 
-    // W25Q64 Flash 路线事务缓冲与持久化镜像
+    // W25Q64 Flash 路线事务缓冲、持久化镜像与 RAM 极速避障路线槽
     this.flashTx = null;
     this.flashRoute = null;
+    this.ramRoute = null;
+    this.lidarScanSeq = 0;
+    this.mockLidarPresetObs = null;
 
     // 黑匣子最近一圈模拟记录
     this.blackbox = {
@@ -98,6 +101,8 @@ export class MockH7Device {
       corruptNextFrame: false,
       overTemp: false,
       stallWheel: false,
+      lidarOverflow: false,
+      lidarTimeout: false,
     };
     this.diagPhase = 0;
   }
@@ -145,6 +150,9 @@ export class MockH7Device {
       hasFlashRoute: Boolean(this.flashRoute),
       flashRouteName: this.flashRoute?.name ?? null,
       flashSegCount: this.flashRoute?.segs?.length ?? 0,
+      hasRamRoute: Boolean(this.ramRoute),
+      ramRouteName: this.ramRoute?.name ?? null,
+      ramSegCount: this.ramRoute?.segs?.length ?? 0,
       blackboxValid: Boolean(this.blackbox.valid),
       blackboxSegCount: this.blackbox.segs.length,
       scara: { ...this.scara },
@@ -162,6 +170,11 @@ export class MockH7Device {
     if (typeof patch.corruptNextFrame === 'boolean') this.faults.corruptNextFrame = patch.corruptNextFrame;
     if (typeof patch.overTemp === 'boolean') this.faults.overTemp = patch.overTemp;
     if (typeof patch.stallWheel === 'boolean') this.faults.stallWheel = patch.stallWheel;
+    if (typeof patch.lidarOverflow === 'boolean') this.faults.lidarOverflow = patch.lidarOverflow;
+    if (typeof patch.lidarTimeout === 'boolean') this.faults.lidarTimeout = patch.lidarTimeout;
+    if (Array.isArray(patch.mockLidarPresetObs) || patch.mockLidarPresetObs === null) {
+      this.mockLidarPresetObs = patch.mockLidarPresetObs;
+    }
 
     if (patch.disconnectNow === true) {
       this.stop();
@@ -366,11 +379,11 @@ export class MockH7Device {
 
       case 'START': {
         const parking = Number(d.parking) === 2 ? 2 : 1;
+        const useLidar = Number(d.lidar) === 1;
         if (Number.isFinite(Number(d.route_idx))) {
           this.activeRouteIdx = Math.max(0, Math.trunc(Number(d.route_idx)));
         }
         this.pose = parking === 2 ? { x: 0.15, y: 0.15, yawDeg: 180.0 } : { x: 2.25, y: 0.15, yawDeg: 180.0 };
-        this.matchPhase = 2;
         this.blackbox.lap += 1;
         this.blackbox.done = 0;
         this.blackbox.fin = 0;
@@ -378,6 +391,44 @@ export class MockH7Device {
         this.blackbox.wall_ms = 0;
         this.blackbox.segs = [];
         this.blackbox.grp = this.activeRouteIdx;
+
+        if (useLidar) {
+          this.matchPhase = 1; // 等待上位机 RAM 路线下发后 auto_run=1 起跑
+          this.fsm = {
+            state: 'LIDAR_SCAN',
+            step_idx: 0,
+            sub_step: '启停区 CYQM 14圈扫障',
+            blocked_by: 'WAIT_RAM_ROUTE',
+            elapsed_ms: 0,
+            error_msg: '',
+          };
+          this.emitAck(seq, true, `start lidar scan (P${parking})`, { cmd: 'START', lidar: 1 });
+          this.emitFrame('LIDAR_STATUS', { stage: 'extending', frame: 0, total: 14 });
+          if (!this.faults.lidarTimeout) {
+            this.lidarScanSeq += 1;
+            const obs = Array.isArray(this.mockLidarPresetObs)
+              ? this.mockLidarPresetObs
+              : [
+                  { x_mm: 240, y_mm: 1620, grid: 3, conf: 95, hits: 14 },
+                  { x_mm: 2110, y_mm: 1650, grid: 23, conf: 92, hits: 13 },
+                ];
+            const grids = obs
+              .map((o) => Number(o.grid))
+              .filter((g) => Number.isInteger(g) && g >= 0 && g <= 24);
+            this.emitFrame('LIDAR_STATUS', { stage: 'scanning', frame: 7, total: 14 });
+            this.emitFrame('LIDAR_STATUS', { stage: 'scanning', frame: 14, total: 14 });
+            this.emitFrame('LIDAR_SCAN', {
+              zone: parking,
+              scan_seq: this.lidarScanSeq,
+              ok: this.faults.lidarOverflow ? 0 : 1,
+              grids,
+              obs,
+            });
+          }
+          break;
+        }
+
+        this.matchPhase = 2;
         this.fsm = {
           state: 'NAVIGATING',
           step_idx: 0,
@@ -480,13 +531,17 @@ export class MockH7Device {
         this.flashTx = {
           name: String(d.name || 'Mock Flash Route').slice(0, 30),
           parking: Number(d.parking) === 2 ? 2 : 1,
+          persist: d.persist === 0 || d.persist === false ? 0 : 1,
           startX: Number(d.start_x ?? 2.25),
           startY: Number(d.start_y ?? 0.15),
           startYaw: Number(d.start_yaw ?? Math.PI),
           segCount,
           segs: [],
         };
-        this.emitAck(seq, true, 'route begin ok', { cmd: 'ROUTE_BEGIN' });
+        this.emitAck(seq, true, this.flashTx.persist === 0 ? 'route ram begin ok' : 'route begin ok', {
+          cmd: 'ROUTE_BEGIN',
+          persist: this.flashTx.persist,
+        });
         break;
       }
 
@@ -515,13 +570,39 @@ export class MockH7Device {
           this.emitAck(seq, false, `incomplete segs ${receivedCount}/${this.flashTx.segCount}`, { cmd: 'ROUTE_COMMIT' });
           break;
         }
+        const isRamOnly = this.flashTx.persist === 0 || d.persist === 0 || d.persist === false;
+        const autoRun = Number(d.auto_run) === 1 || d.auto_run === true;
+        if (isRamOnly) {
+          this.ramRoute = this.flashTx;
+          this.flashTx = null;
+          this.blackbox.grp_name = this.ramRoute.name;
+          this.blackbox.planned = this.ramRoute.segCount;
+          if (autoRun) {
+            this.matchPhase = 2;
+            this.fsm = {
+              state: 'NAVIGATING',
+              step_idx: 0,
+              sub_step: 'RAM 避障路线已放行起跑',
+              blocked_by: '',
+              elapsed_ms: 0,
+              error_msg: '',
+            };
+            this.emitTelemetry();
+          }
+          this.emitAck(seq, true, autoRun ? 'route ram committed & auto_run' : 'route ram committed', {
+            cmd: 'ROUTE_COMMIT',
+            persist: 0,
+            auto_run: autoRun ? 1 : 0,
+          });
+          break;
+        }
         this.flashRoute = this.flashTx;
         this.flashTx = null;
         this.blackbox.flash = 1;
         this.blackbox.grp = 0;
         this.blackbox.grp_name = this.flashRoute.name;
         this.blackbox.planned = this.flashRoute.segCount;
-        this.emitAck(seq, true, 'route flash committed', { cmd: 'ROUTE_COMMIT' });
+        this.emitAck(seq, true, 'route flash committed', { cmd: 'ROUTE_COMMIT', persist: 1 });
         break;
       }
 

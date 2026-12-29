@@ -1,11 +1,24 @@
-import { DynamicObstacle, ParkingId, TopoEdgeId, WorldPoint } from '../types';
+import {
+  BuiltSegmentTrajectory,
+  DynamicObstacle,
+  ParkingId,
+  RouteGroup,
+  SegmentCollisionReport,
+  TopoEdgeId,
+  WorldPoint,
+} from '../types';
 import {
   DEFAULT_OBSTACLE_DIAMETER_M,
+  getStartYawDeg,
+  getStationPositions,
   TOPO_EDGE_MAP,
   TOPO_EDGES,
   WORLD_ZONES,
 } from './constants';
-import { isTopologyFullyConnected } from './topology';
+import { isTopologyFullyConnected, planTopologySegment } from './topology';
+import { replanGroupSegments } from './routeGroupBuilder';
+import { buildSegmentTrajectory } from './trajectory';
+import { checkSegmentCollision } from './collision';
 
 /**
  * 创源启明（CYQM）智能雷达协议 v6（V1.3）精简上报载荷契约
@@ -285,5 +298,89 @@ export function mapCyqmScanToField(
     obstacles,
     topologyConnected,
     warning,
+  };
+}
+
+export interface LidarSafetyReplanResult {
+  group: RouteGroup;
+  trajectories: BuiltSegmentTrajectory[];
+  collisionReports: SegmentCollisionReport[];
+  unsafeSegmentCount: number;
+  minClearanceMm: number;
+  isSafeToDispatch: boolean;
+  reason: string | null;
+}
+
+/**
+ * 启停区 CYQM 扫障安全重算门禁（PC 与树莓派 7 寸屏共用单一真值）：
+ * - 基于扫出的阻断边与障碍点原子重算整圈路径，并对全部段跑完 SAT 300×300mm 碰撞检测；
+ * - 任一段碰撞、拓扑断连或雷达 ok=0 时，isSafeToDispatch=false，严格禁止下发不安全 RAM 路径。
+ */
+export function evaluateLidarReplanSafety(
+  baseGroup: RouteGroup,
+  scan: MappedLidarScanResult,
+  overrideParking?: ParkingId
+): LidarSafetyReplanResult {
+  const targetParking = overrideParking ?? baseGroup.startParking;
+  const adjustedSegs = baseGroup.segments.map((seg, i, arr) => {
+    if (i === 0 && seg.fromStation !== targetParking) return { ...seg, fromStation: targetParking };
+    if (i === arr.length - 1 && seg.toStation !== targetParking) return { ...seg, toStation: targetParking };
+    return seg;
+  });
+
+  const replanned = replanGroupSegments({
+    ...baseGroup,
+    startParking: targetParking,
+    blockedEdges: scan.blockedEdges,
+    obstacles: scan.obstacles,
+    segments: adjustedSegs,
+  });
+
+  const stations = getStationPositions(
+    replanned.qrBoardYGrid,
+    replanned.stationOffsets,
+    replanned.materialYGrid ?? 24
+  );
+  const blockedSet = new Set(replanned.blockedEdges);
+
+  let prevYaw = getStartYawDeg(replanned.startParking);
+  const trajectories = replanned.segments.map((seg) => {
+    const safeSeg =
+      seg.waypoints.length >= 2
+        ? seg
+        : {
+            ...seg,
+            waypoints: planTopologySegment(seg.fromStation, seg.toStation, stations, blockedSet).waypoints,
+          };
+    const traj = buildSegmentTrajectory(safeSeg, prevYaw, replanned.obstacles);
+    prevYaw = safeSeg.goalYawDeg;
+    return traj;
+  });
+
+  const collisionReports = trajectories.map((t) => checkSegmentCollision(t, replanned.obstacles));
+  const unsafeSegmentCount = collisionReports.filter((r) => !r.isSafe).length;
+  const rawMin = collisionReports.reduce(
+    (min, r) => (r.minClearanceMm < min ? r.minClearanceMm : min),
+    Infinity
+  );
+  const minClearanceMm = Number.isFinite(rawMin) ? rawMin : 0;
+
+  let reason: string | null = null;
+  if (!scan.payload.ok) {
+    reason = '雷达上报状态异常或窗口溢出 (ok=0)';
+  } else if (!scan.topologyConnected) {
+    reason = '障碍组合导致工位拓扑断连';
+  } else if (unsafeSegmentCount > 0) {
+    reason = `重算后仍有 ${unsafeSegmentCount} 段存在 SAT 碰撞风险（最小净空 ${minClearanceMm.toFixed(1)}mm）`;
+  }
+
+  return {
+    group: replanned,
+    trajectories,
+    collisionReports,
+    unsafeSegmentCount,
+    minClearanceMm,
+    isSafeToDispatch: reason === null,
+    reason,
   };
 }
