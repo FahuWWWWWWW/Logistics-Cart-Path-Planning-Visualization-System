@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Radar, X } from 'lucide-react';
 import {
   ConCopyIcon,
@@ -85,6 +85,19 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const { segments, missionConfig } = planner;
+
+  // 支持按 Esc 快捷关闭赛程剧本总表
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   const backfillPreview = useMemo(
     () => (isOpen ? computeDwellBackfillPlan(segments, scaraManifest, scaraAllowFallback) : { updates: [], matchedSegCount: 0, deltaDwellMs: 0 }),

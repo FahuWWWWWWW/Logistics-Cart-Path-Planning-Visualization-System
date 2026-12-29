@@ -217,6 +217,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
 
   const lidarUi = useLidarScanUi({
     startParking: planner.startParking,
+    isSerialConnected: serial.isConnected,
     onApplyObstacles: (blockedEdges, obstacles) => {
       planner.applyLidarObstacles(blockedEdges, obstacles);
       playback.reset();
@@ -232,14 +233,14 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
           `安全门禁拦截 RAM 下发：${safety.reason ?? '路径存在碰撞风险'}，请人工核对！`,
           'error'
         );
-        return;
+        return 'blocked';
       }
       if (!serial.isConnected) {
         pushToast(
           `CYQM 0碰撞重算完成（最小净空 +${safety.minClearanceMm.toFixed(0)}mm），连接 H7 后即可 RAM 极速放行`,
           'info'
         );
-        return;
+        return 'offline';
       }
       const startPose = getEffectiveStartPose(
         safety.group.startParking,
@@ -257,6 +258,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
         scaraManifest,
         scaraAllowFallback,
       });
+      return 'sent';
     },
     onNotify: (msg, level = 'info') => pushToast(msg, level),
   });

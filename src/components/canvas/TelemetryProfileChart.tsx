@@ -47,7 +47,7 @@ const TelemetryProfileChart: React.FC<TelemetryProfileChartProps> = ({
   const svgRef = useRef<SVGSVGElement>(null);
   const draggingRef = useRef(false);
 
-  const { velLineD, velAreaD, omgLineD, pivotBands, unsafeBands, segDividers, maxV, maxOmg, effKin } = useMemo(() => {
+  const { velLineD, velAreaD, omgLineD, pivotBands, unsafeBands, segDividers, maxV, maxOmg, effKin, chartDurationS } = useMemo(() => {
     const indices =
       scope === 'selected'
         ? [Math.min(selectedSegmentIndex, segments.length - 1)]
@@ -159,18 +159,21 @@ const TelemetryProfileChart: React.FC<TelemetryProfileChartProps> = ({
       maxV: peakV,
       maxOmg: peakOmg,
       effKin: computeEffectiveKinematics(maxConfiguredVmax || FW_CFG.DEFAULT_VMAX_MPS),
+      chartDurationS: dur,
     };
   }, [scope, selectedSegmentIndex, segments, trajectories, collisionReports]);
 
+  const effectiveDurS = Math.max(chartDurationS, totalDurationS, 0.01);
+
   const seekFromClientX = (clientX: number) => {
     const svg = svgRef.current;
-    if (!svg || totalDurationS <= 0) return;
+    if (!svg || effectiveDurS <= 0) return;
     const rect = svg.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(rect.width, 1)));
-    onSeek(ratio * totalDurationS);
+    onSeek(ratio * Math.min(totalDurationS, effectiveDurS));
   };
 
-  const cursorX = totalDurationS > 0 ? (Math.min(currentTimeS, totalDurationS) / totalDurationS) * VIEW_W : 0;
+  const cursorX = effectiveDurS > 0 ? (Math.min(currentTimeS, effectiveDurS) / effectiveDurS) * VIEW_W : 0;
 
   return (
     <div
@@ -188,7 +191,16 @@ const TelemetryProfileChart: React.FC<TelemetryProfileChartProps> = ({
       onPointerMove={(e) => {
         if (draggingRef.current) seekFromClientX(e.clientX);
       }}
-      onPointerUp={() => {
+      onPointerUp={(e) => {
+        draggingRef.current = false;
+        if ((e.currentTarget as HTMLDivElement).hasPointerCapture?.(e.pointerId)) {
+          (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
+        }
+      }}
+      onPointerCancel={() => {
+        draggingRef.current = false;
+      }}
+      onLostPointerCapture={() => {
         draggingRef.current = false;
       }}
     >

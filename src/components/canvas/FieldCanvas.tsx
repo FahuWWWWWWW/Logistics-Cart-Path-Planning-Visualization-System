@@ -475,6 +475,21 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     }
   };
 
+  // 拖拽航点或起跑车体期间绑定全局 mouseup/blur：划出画布边缘不脱手，松手或切窗口才收口
+  useEffect(() => {
+    if (!draggingWaypoint && !draggingStartPose) return;
+    const endDrag = () => {
+      setDraggingWaypoint(null);
+      setDraggingStartPose(null);
+    };
+    window.addEventListener('mouseup', endDrag);
+    window.addEventListener('blur', endDrag);
+    return () => {
+      window.removeEventListener('mouseup', endDrag);
+      window.removeEventListener('blur', endDrag);
+    };
+  }, [draggingWaypoint, draggingStartPose]);
+
   const handleMouseUp = () => {
     if (draggingStartPose) setDraggingStartPose(null);
     if (draggingWaypoint) setDraggingWaypoint(null);
@@ -484,9 +499,7 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     setCursorWorld(null);
     setHoveredEdgeId(null);
     setHoveredWaypoint(null);
-    setDraggingWaypoint(null);
     setStartPoseHover('none');
-    setDraggingStartPose(null);
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {

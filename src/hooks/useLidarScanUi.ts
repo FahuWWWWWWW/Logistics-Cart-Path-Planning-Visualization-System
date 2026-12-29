@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { DynamicObstacle, LidarCalibData, ParkingId, TopoEdgeId } from '../types';
 import {
   CyqmLidarScanPayload,
@@ -7,6 +7,8 @@ import {
 } from '../core/cyqmLidar';
 
 export type LidarDispatchMode = 'auto' | 'confirm';
+
+export type LidarDispatchOutcome = 'sent' | 'blocked' | 'offline';
 
 export type LidarUiStage =
   | 'idle'
@@ -31,12 +33,17 @@ export interface LidarCanvasOverlay {
 
 interface UseLidarScanUiOptions {
   startParking: ParkingId;
+  /** H7 串口是否在线：断连时自动解锁卡在 extending/scanning/calibrating 的状态，避免重连后维护按钮灰掉锁死 */
+  isSerialConnected?: boolean;
   /** 将雷达映射出的阻断走廊与障碍点原子写入当前路线组并触发 8 段自动重规划 */
   onApplyObstacles: (blockedEdges: TopoEdgeId[], obstacles: DynamicObstacle[]) => void;
   /** 清空当前地图障碍并复原 8 段路线 */
   onClearObstacles: () => void;
-  /** 赛场自动放行或调试人工确认后的下发回调（后续新对话接入 RAM 整圈快发） */
-  onDispatchPlannedRoute?: (scan: MappedLidarScanResult, mode: LidarDispatchMode) => void;
+  /** 赛场自动放行或调试人工确认后的下发回调；返回实际派发结果避免被门禁拦截或离线时误标绿灯 */
+  onDispatchPlannedRoute?: (
+    scan: MappedLidarScanResult,
+    mode: LidarDispatchMode
+  ) => LidarDispatchOutcome | void;
   onNotify?: (msg: string, level?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
@@ -48,6 +55,7 @@ const LIDAR_MODE_STORAGE_KEY = 'gc2027_lidar_dispatch_mode_v1';
  */
 export function useLidarScanUi({
   startParking,
+  isSerialConnected = true,
   onApplyObstacles,
   onClearObstacles,
   onDispatchPlannedRoute,
@@ -65,6 +73,14 @@ export function useLidarScanUi({
   const [showGrid5x5, setShowGrid5x5] = useState(false);
   const [lastScan, setLastScan] = useState<MappedLidarScanResult | null>(null);
   const [calibInfo, setCalibInfo] = useState<LidarCalibData | null>(null);
+
+  // 串口断开时自动解除雷达忙碌/校准锁，杜绝断连重连后「伸出/收回/校准」4 键全灰卡死
+  useEffect(() => {
+    if (isSerialConnected) return;
+    setStage((prev) =>
+      prev === 'extending' || prev === 'scanning' || prev === 'calibrating' ? 'idle' : prev
+    );
+  }, [isSerialConnected]);
 
   const setMode = useCallback((next: LidarDispatchMode) => {
     setModeState(next);
@@ -101,12 +117,18 @@ export function useLidarScanUi({
 
       const edgeText = mapped.blockedEdges.length > 0 ? mapped.blockedEdges.join(' / ') : '无障碍';
       if (mode === 'auto') {
-        setStage('auto_sent');
-        onDispatchPlannedRoute?.(mapped, 'auto');
-        onNotify?.(
-          `CYQM 扫障锁果 [${edgeText}] → 已自动重算 8 段路径并准备 RAM 放行`,
-          'success'
-        );
+        const outcome = onDispatchPlannedRoute?.(mapped, 'auto') ?? 'sent';
+        if (outcome === 'sent') {
+          setStage('auto_sent');
+          onNotify?.(
+            `CYQM 扫障锁果 [${edgeText}] → 已通过 0 碰撞校验并 RAM 放行`,
+            'success'
+          );
+        } else if (outcome === 'blocked') {
+          setStage('fallback');
+        } else {
+          setStage('wait_confirm');
+        }
       } else {
         setStage('wait_confirm');
         onNotify?.(
@@ -122,12 +144,18 @@ export function useLidarScanUi({
   /** 调试确认模式下，人工核对完避障路径后点击「确认下发 RAM 路线并放行」 */
   const confirmDispatch = useCallback(() => {
     if (!lastScan) return;
-    setStage('auto_sent');
-    onDispatchPlannedRoute?.(lastScan, 'confirm');
-    onNotify?.(
-      `已确认 CYQM 避障路线（阻断 ${lastScan.blockedEdges.join(' / ') || '无'}），等待 RAM 极速下发`,
-      'success'
-    );
+    const outcome = onDispatchPlannedRoute?.(lastScan, 'confirm') ?? 'sent';
+    if (outcome === 'sent') {
+      setStage('auto_sent');
+      onNotify?.(
+        `已确认 CYQM 避障路线（阻断 ${lastScan.blockedEdges.join(' / ') || '无'}），已发起 RAM 极速放行`,
+        'success'
+      );
+    } else if (outcome === 'blocked') {
+      setStage('fallback');
+    } else {
+      setStage('wait_confirm');
+    }
   }, [lastScan, onDispatchPlannedRoute, onNotify]);
 
   /** 接收 H7 回报的 LIDAR_CALIB（免拔线两点校准结果或雷达状态查询回报） */

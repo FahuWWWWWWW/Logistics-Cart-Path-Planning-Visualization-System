@@ -265,13 +265,15 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
   const pushPreviewToDualViews = (
     nextAnchor: AnchorPreset,
     nextDx: number,
-    nextDy: number
+    nextDy: number,
+    nextBlockHeightMm: ScaraBlockHeightOption = blockHeightMm
   ) => {
+    const resolvedZ = nextAnchor.id === 'stack2' ? nextBlockHeightMm : nextAnchor.z;
     onPreviewTarget?.(
       {
         x_mm: nextAnchor.x + nextDx,
         y_mm: nextAnchor.y + nextDy,
-        z_mm: nextAnchor.z,
+        z_mm: resolvedZ,
         liftServoDeg: nextAnchor.liftServoDeg,
         trayServoDeg: nextAnchor.trayServoDeg,
         gripperRatio: nextAnchor.gripperRatio,
@@ -503,7 +505,12 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
                 <button
                   key={h}
                   type="button"
-                  onClick={() => setBlockHeightMm(h)}
+                  onClick={() => {
+                    setBlockHeightMm(h);
+                    if (liveFrame?.source === 'acceptance' && anchor.id === 'stack2') {
+                      pushPreviewToDualViews(anchor, dxMm, dyMm, h);
+                    }
+                  }}
                   className="w-[22px] text-center py-px font-black cursor-pointer"
                   style={
                     blockHeightMm === h

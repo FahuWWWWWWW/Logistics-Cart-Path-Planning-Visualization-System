@@ -285,11 +285,12 @@ function mapManifestActionToDemo(a: ScaraManifestAction): DemoAction {
   };
 }
 
-// 俯视 2D SVG 视口（mm）：覆盖双主动轴、300检具框、储物盘(0,70)与前方转盘(0,278)/三环(±150,245)
+// 俯视 2D SVG 视口（mm）：覆盖双主动轴、300检具框、储物盘(0,82)与前方转盘(0,278)/三环(±150,245)
+// 横轴 X ∈ [-260, +260] mm 与右侧 XZ 主视图严格 1:1 对齐，伸向环1/环3时左右肘关节完整留画不裁切
 const SVG_W = 300;
 const SVG_H = 228;
-const X_MIN = -235;
-const X_MAX = 235;
+const X_MIN = -260;
+const X_MAX = 260;
 const Y_MIN = -115;
 const Y_MAX = 410;
 
@@ -300,7 +301,7 @@ const LIFT_MARKS = [
   { deg: 15, z: 90, tag: '巡航' },
   { deg: 55, z: 40, tag: '载台' },
   { deg: 65, z: 30, tag: '转盘' },
-  { deg: 85, z: 20, tag: '二层' },
+  { deg: 85, z: 70, tag: '二层' },
   { deg: 120, z: 0, tag: '地面' },
 ] as const;
 
@@ -444,8 +445,8 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
       setAnimPose(sample.pose);
       setMotionPhase(sample.phase);
 
-      const frameBlocks = u >= 0.9 ? blocksArrived : blocksMoving;
-      if (u >= 0.9) setLiveBlocks(blocksArrived);
+      // 物块归属仅在真正到达终点 (u >= 1) 时切换一次，彻底避免下压途中 u=0.9 提前瞬移与重复 setState
+      const frameBlocks = u >= 1 ? blocksArrived : blocksMoving;
 
       const lastPt = trailBuf[trailBuf.length - 1];
       if (

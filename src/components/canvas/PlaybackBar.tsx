@@ -105,8 +105,8 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
           <ConResetIcon className="w-3.5 h-3.5" />
         </button>
 
-        {/* 时间轴拖动条（等宽锁定当前/总时长，防止 9.9s → 10.0s 抖动） */}
-        <div className="flex items-center gap-2 flex-1 min-w-[150px] overflow-hidden">
+        {/* 时间轴拖动条（等宽 tabular-nums 锁定当前/总时长，防止 9.9s → 10.0s 抖动） */}
+        <div className="flex items-center gap-2 flex-1 min-w-[150px] overflow-hidden tabular-nums">
           <span className="font-mono-num text-[11px] shrink-0 w-[44px] text-right font-black" style={{ color: 'var(--text-primary)' }}>
             {currentTimeS.toFixed(1)}s
           </span>
@@ -167,21 +167,26 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
             </button>
             {dualReplayEnabled && onChangeDualReplayOffset && (
               <div
-                className="inline-flex items-center px-1 py-0.5 rounded-full border font-mono-num text-[10px] gap-0.5"
-                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
+                className="inline-flex items-center px-1 py-0.5 border-2 font-mono-num tabular-nums text-[10px] gap-0.5 font-bold"
+                style={{
+                  borderColor: 'var(--border-strong)',
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  boxShadow: '2px 2px 0 var(--border-strong)',
+                }}
                 title="时间轴起跑对齐偏移（用于补偿按发车键与录包起点的时间差）"
               >
                 <button
                   type="button"
                   onClick={() => onChangeDualReplayOffset(Number((dualReplayOffsetS - 0.1).toFixed(1)))}
-                  className="px-1 rounded hover:bg-[var(--bg-hover)]"
+                  className="px-1 hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
                   -
                 </button>
                 <button
                   type="button"
                   onClick={() => onChangeDualReplayOffset(0)}
-                  className="px-0.5"
+                  className="px-0.5 cursor-pointer"
                   title="点击归零对齐偏移"
                 >
                   {dualReplayOffsetS >= 0 ? '+' : ''}
@@ -190,7 +195,7 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
                 <button
                   type="button"
                   onClick={() => onChangeDualReplayOffset(Number((dualReplayOffsetS + 0.1).toFixed(1)))}
-                  className="px-1 rounded hover:bg-[var(--bg-hover)]"
+                  className="px-1 hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
                   +
                 </button>
@@ -198,8 +203,9 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
             )}
             {dualReplayEnabled && dualSyncDelta && (
               <span
-                className="px-2 py-0.5 rounded-full border font-mono-num text-[10px] font-semibold whitespace-nowrap"
+                className="px-2 py-0.5 border-2 font-mono-num tabular-nums text-[10px] font-black whitespace-nowrap"
                 style={{
+                  backgroundColor: 'var(--bg-elevated)',
                   borderColor:
                     dualSyncDelta.posErrMm > 35
                       ? 'var(--danger)'
@@ -212,6 +218,7 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
                       : dualSyncDelta.posErrMm > 15
                         ? 'var(--warning)'
                         : 'var(--success)',
+                  boxShadow: '2px 2px 0 var(--border-strong)',
                 }}
                 title="同期仿真蓝车 vs 录包实车绿车的瞬时位置差与航向差"
               >
@@ -235,7 +242,7 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
       </div>
 
       {/* 下行：高可读双行等宽仪表面板（3 组独立硬框仪表舱，所有数值槽严格定宽，预留 4px 底影防裁切） */}
-      <div className="h-[46px] flex items-stretch gap-2.5 flex-nowrap overflow-x-hidden pb-[4px] pr-[3px] font-mono-num">
+      <div className="h-[46px] flex items-stretch gap-2.5 flex-nowrap overflow-x-hidden pb-[4px] pr-[3px] font-mono-num tabular-nums">
         {pose ? (
           <>
             {/* 舱 1：当前赛程段 & 实时世界坐标（占满左侧弹性空间，不挤压中右两舱） */}

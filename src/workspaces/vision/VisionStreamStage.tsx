@@ -139,12 +139,16 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
 
   useEffect(() => () => stopLocalCamera(), [stopLocalCamera]);
 
-  const startLocalCamera = async () => {
+  const startLocalCamera = async (overrideDeviceId?: string) => {
+    const targetId = overrideDeviceId ?? selectedCamera;
     try {
       setLocalError('');
+      // 切流前先释放旧流，避免设备句柄冲突
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: selectedCamera
-          ? { deviceId: { exact: selectedCamera }, width: { ideal: 640 }, height: { ideal: 480 } }
+        video: targetId
+          ? { deviceId: { exact: targetId }, width: { ideal: 640 }, height: { ideal: 480 } }
           : { width: { ideal: 640 }, height: { ideal: 480 } },
         audio: false,
       });
@@ -563,8 +567,12 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
           {cameras.length > 1 && (
             <ConSelect
               value={selectedCamera}
-              disabled={isLocalOn}
-              onChange={setSelectedCamera}
+              onChange={(nextId) => {
+                setSelectedCamera(nextId);
+                if (isLocalOn) {
+                  void startLocalCamera(nextId);
+                }
+              }}
               size="sm"
               className="w-full shrink-0"
               ariaLabel="选择本机摄像头"
@@ -597,7 +605,7 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
           </div>
           <div className="flex gap-2 shrink-0">
             {!isLocalOn ? (
-              <button onClick={startLocalCamera} className="wb-btn wb-btn-primary flex-1 text-xs">
+              <button onClick={() => void startLocalCamera()} className="wb-btn wb-btn-primary flex-1 text-xs">
                 打开本机摄像头
               </button>
             ) : (
