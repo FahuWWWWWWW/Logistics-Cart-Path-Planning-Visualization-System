@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  Cpu,
   Gamepad2,
   Lock,
   OctagonAlert,
@@ -16,14 +15,21 @@ import {
 } from 'lucide-react';
 import { ManualVelFrame } from '../types';
 import { MANUAL_VEL_LIMITS } from '../core/protocolSchema';
-import { useRcState, useTelemetrySnapshot } from '../core/telemetryStore';
+import { useRcState } from '../core/telemetryStore';
 import { useComm } from '../contexts/CommContext';
 
 const SEND_INTERVAL_MS = 80; // 12.5 Hz（对齐固件 10~15Hz 与 300ms 看门狗）
 const SBUS_POLL_INTERVAL_MS = 200; // 5 Hz 按需监视
+
+// 1:1 对齐固件 bsp_sbus.h / chassis_manual_ctrl.h
 const SBUS_MIN = 172;
 const SBUS_MID = 992;
 const SBUS_MAX = 1811;
+const SBUS_SPAN = 820;
+const SBUS_KNOB_SPAN = SBUS_MAX - SBUS_MIN; // 1639
+const STICK_DEADBAND = 0.06; // 6% 摇杆死区
+const MANUAL_V_MIN_MPS = 0.15;
+const MANUAL_V_MAX_MPS = 1.0;
 
 type DriveKey = 'W' | 'S' | 'A' | 'D' | 'Q' | 'E';
 
@@ -36,6 +42,25 @@ const CODE_TO_KEY: Record<string, DriveKey | undefined> = {
   KeyE: 'E',
 };
 
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function normSbus(raw: number): number {
+  return clamp((raw - SBUS_MID) / SBUS_SPAN, -1, 1);
+}
+
+function knobSbus01(raw: number): number {
+  return clamp((raw - SBUS_MIN) / SBUS_KNOB_SPAN, 0, 1);
+}
+
+function switch3Pos(raw: number): -1 | 0 | 1 {
+  const n = normSbus(raw);
+  if (n < -0.4) return -1;
+  if (n > 0.4) return 1;
+  return 0;
+}
+
 function computeVelocity(
   activeKeys: Set<DriveKey>,
   speedMps: number,
@@ -45,7 +70,7 @@ function computeVelocity(
   const left = (activeKeys.has('A') ? 1 : 0) - (activeKeys.has('D') ? 1 : 0);
   const ccw = (activeKeys.has('Q') ? 1 : 0) - (activeKeys.has('E') ? 1 : 0);
 
-  const vLin = Math.max(0.15, Math.min(0.8, speedMps));
+  const vLin = clamp(speedMps, 0.15, 0.8);
   const vLatMax = Math.min(vLin, MANUAL_VEL_LIMITS.MAX_VY);
   const wzMax = Math.min(MANUAL_VEL_LIMITS.MAX_WZ, Number((vLin * 3.0).toFixed(2)));
 
@@ -71,15 +96,198 @@ function isEditableTarget(el: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
 }
 
+interface StickPadProps {
+  title: string;
+  xLabel: string;
+  yLabel: string;
+  rawX: number | null;
+  rawY: number | null;
+  failsafe: boolean;
+}
+
+/** 2D 墨黑高对比摇杆十字靶盘（含 6% 死区虚线框，对齐固件 MANUAL_STICK_DEADBAND） */
+const StickPad: React.FC<StickPadProps> = ({ title, xLabel, yLabel, rawX, rawY, failsafe }) => {
+  const hasData = rawX !== null && rawY !== null;
+  const nx = hasData ? normSbus(rawX) : 0;
+  const ny = hasData ? normSbus(rawY) : 0;
+  const inDeadband = Math.abs(nx) <= STICK_DEADBAND && Math.abs(ny) <= STICK_DEADBAND;
+  const leftPct = 50 + nx * 44;
+  const topPct = 50 - ny * 44;
+  const dbSizePct = STICK_DEADBAND * 88;
+
+  return (
+    <div
+      className="p-2.5 border-2 flex flex-col gap-2"
+      style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
+    >
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="font-display font-black tracking-wide truncate">{title}</span>
+        <span
+          className="px-1.5 py-0.5 text-[9.5px] font-mono-num font-bold border shrink-0"
+          style={{
+            backgroundColor: hasData && !inDeadband ? 'var(--color-poster-red)' : 'var(--bg-surface)',
+            borderColor: 'var(--border-strong)',
+            color: hasData && !inDeadband ? 'var(--color-aged-paper)' : 'var(--text-muted)',
+          }}
+        >
+          {hasData ? (inDeadband ? '死区' : '输出中') : '待查询'}
+        </span>
+      </div>
+
+      {/* 十字靶盘（固定正方形，防止窄屏压扁） */}
+      <div className="flex items-center justify-center">
+        <div
+          className="relative w-full max-w-[164px] aspect-square border-2 overflow-hidden"
+          style={{ backgroundColor: 'var(--color-ink)', borderColor: 'var(--border-strong)' }}
+        >
+          {/* 中心十字准星 */}
+          <div
+            className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2"
+            style={{ backgroundColor: 'rgba(242, 232, 213, 0.28)' }}
+          />
+          <div
+            className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2"
+            style={{ backgroundColor: 'rgba(242, 232, 213, 0.28)' }}
+          />
+          {/* 6% 死区虚线框 */}
+          <div
+            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 border border-dashed"
+            style={{
+              width: `${Math.max(12, dbSizePct)}%`,
+              height: `${Math.max(12, dbSizePct)}%`,
+              borderColor: 'rgba(212, 168, 67, 0.75)',
+            }}
+            title="固件死区 ±6%"
+          />
+          {/* 落点方块 */}
+          {hasData && (
+            <>
+              <div
+                className="absolute w-3.5 h-3.5 -translate-x-1/2 -translate-y-1/2 border-2 transition-[left,top] duration-75"
+                style={{
+                  left: `${leftPct.toFixed(1)}%`,
+                  top: `${topPct.toFixed(1)}%`,
+                  backgroundColor: failsafe
+                    ? 'var(--danger)'
+                    : inDeadband
+                      ? 'var(--color-gold)'
+                      : 'var(--color-poster-red)',
+                  borderColor: 'var(--color-aged-paper)',
+                }}
+              />
+            </>
+          )}
+          <span
+            className="absolute top-1 left-1/2 -translate-x-1/2 text-[8.5px] font-mono-num"
+            style={{ color: 'rgba(242, 232, 213, 0.5)' }}
+          >
+            +100%
+          </span>
+          <span
+            className="absolute bottom-1 left-1/2 -translate-x-1/2 text-[8.5px] font-mono-num"
+            style={{ color: 'rgba(242, 232, 213, 0.5)' }}
+          >
+            -100%
+          </span>
+        </div>
+      </div>
+
+      {/* 轴向原始值与百分比（定宽 tabular-nums） */}
+      <div className="grid grid-cols-2 gap-1.5 font-mono-num tabular-nums text-[10px]">
+        <div
+          className="px-2 py-1 border flex items-center justify-between gap-1"
+          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+        >
+          <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+            {xLabel}
+          </span>
+          <span className="font-black whitespace-nowrap">
+            {hasData ? `${rawX} (${nx >= 0 ? '+' : ''}${Math.round(nx * 100)}%)` : '----'}
+          </span>
+        </div>
+        <div
+          className="px-2 py-1 border flex items-center justify-between gap-1"
+          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+        >
+          <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+            {yLabel}
+          </span>
+          <span className="font-black whitespace-nowrap">
+            {hasData ? `${rawY} (${ny >= 0 ? '+' : ''}${Math.round(ny * 100)}%)` : '----'}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+interface SwitchRowProps {
+  chLabel: string;
+  raw: number | null;
+  options: [
+    { pos: -1; label: string; danger?: boolean },
+    { pos: 0; label: string; danger?: boolean },
+    { pos: 1; label: string; danger?: boolean },
+  ];
+}
+
+/** 三段拨杆档位高亮行（阈值 ±0.40，严格对齐 BSP_Sbus_GetSwitch3） */
+const SwitchRow: React.FC<SwitchRowProps> = ({ chLabel, raw, options }) => {
+  const pos = raw !== null ? switch3Pos(raw) : null;
+
+  return (
+    <div
+      className="px-2.5 py-2 border-2 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2"
+      style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
+    >
+      <div className="flex items-center justify-between sm:w-[146px] shrink-0 gap-2">
+        <span className="font-display text-[11px] font-black whitespace-nowrap">{chLabel}</span>
+        <span
+          className="font-mono-num tabular-nums text-[10.5px] font-bold w-[36px] text-right"
+          style={{ color: raw !== null ? 'var(--text-primary)' : 'var(--text-muted)' }}
+        >
+          {raw !== null ? raw : '----'}
+        </span>
+      </div>
+
+      <div className="flex-1 grid grid-cols-3 gap-1">
+        {options.map((opt) => {
+          const active = pos === opt.pos;
+          return (
+            <div
+              key={opt.pos}
+              className="py-1 px-1.5 border text-center text-[10px] font-black whitespace-nowrap truncate"
+              style={{
+                backgroundColor: active
+                  ? opt.danger
+                    ? 'var(--color-poster-red)'
+                    : 'var(--color-ink)'
+                  : 'var(--bg-surface)',
+                borderColor: 'var(--border-strong)',
+                color: active
+                  ? opt.danger
+                    ? 'var(--color-aged-paper)'
+                    : 'var(--color-gold)'
+                  : 'var(--text-muted)',
+              }}
+            >
+              {opt.label}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 /**
  * 独立懒加载子工作台 · WS-04 手动遥控挪车 (WASD / MANUAL_VEL) & HT-10A SBUS 10 通道监视台
- * - 视觉对齐 FsmHardwareWorkspace（构成主义一屏工业控制台）
- * - 切离工作台即卸载，自动停止键盘遥控并补发全零停车、停止 5Hz SBUS 轮询零开销
- * - 严格遵守多端主控锁：只读围观态禁用运动发包，但允许查询 SBUS 10 通道并提供「接管主控」按钮
+ * - 不含虚拟车入口与顶部里程计 KPI（真机直连核对遥控器与应急挪车）
+ * - 不订阅 10Hz 遥测，切离工作台自动停键盘遥控、发全零停车并停 SBUS 轮询，零冗余开销
+ * - 右栏 1:1 映射 HT-10A 10 通道物理布局：双摇杆 2D 靶盘 + 四拨杆三段档位 + 双旋钮进度条
  */
 const ManualRcWorkspace: React.FC = () => {
   const { serial } = useComm();
-  const telemetry = useTelemetrySnapshot();
   const rcState = useRcState();
 
   const [driveEnabled, setDriveEnabled] = useState(false);
@@ -278,17 +486,23 @@ const ManualRcWorkspace: React.FC = () => {
 
   const isKeyActive = (key: DriveKey) => activeKeysView.includes(key);
   const linkedWz = Math.min(MANUAL_VEL_LIMITS.MAX_WZ, Number((speedMps * 3.0).toFixed(2)));
-  const battKnown =
-    serial.isConnected && Number.isFinite(telemetry.busVoltage) && telemetry.busVoltage > 0;
-  const battDanger = battKnown && telemetry.busVoltage < 21.6;
-  const battWarn = battKnown && !battDanger && telemetry.busVoltage < 22.8;
+
+  // 提取 10 通道原始值（0-based 对齐 chassis_manual_ctrl.h）
+  const chRaw = (idx: number): number | null =>
+    rcState ? (rcState.ch[idx] ?? SBUS_MID) : null;
+  const vraRaw = chRaw(8);
+  const vra01 = vraRaw !== null ? knobSbus01(vraRaw) : null;
+  const vraVel = vra01 !== null ? MANUAL_V_MIN_MPS + vra01 * (MANUAL_V_MAX_MPS - MANUAL_V_MIN_MPS) : null;
+  const vrbRaw = chRaw(9);
+  const vrb01 = vrbRaw !== null ? knobSbus01(vrbRaw) : null;
+  const vrbGroup = vrb01 !== null ? Math.min(3, Math.floor(vrb01 * 4)) : null;
 
   return (
     <div
       className="flex-1 min-w-0 min-h-0 overflow-y-auto xl:overflow-hidden p-3 flex flex-col gap-2.5"
       style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' }}
     >
-      {/* 1. 顶部构成主义战情报头 */}
+      {/* 1. 顶部构成主义精简报头 */}
       <div
         className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b-4 shrink-0"
         style={{ borderColor: 'var(--border-strong)' }}
@@ -296,7 +510,7 @@ const ManualRcWorkspace: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <span className="con-agitprop-tag text-[11px]">WS-04</span>
           <h2 className="font-display text-sm sm:text-base font-black tracking-wide truncate">
-            手动遥控挪车 &amp; HT-10A SBUS 10 通道监视
+            HT-10A SBUS 遥控监视 &amp; 键盘应急挪车
           </h2>
           <span
             className={`wb-badge text-[10px] ${
@@ -313,14 +527,9 @@ const ManualRcWorkspace: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {!serial.isConnected && (
-            <button
-              type="button"
-              onClick={serial.connectLocalMock}
-              className="wb-btn wb-btn-cyan text-xs !py-1 !px-2.5"
-            >
-              <Cpu className="w-3.5 h-3.5" />
-              <span>启动离线虚拟车联调</span>
-            </button>
+            <span className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
+              请先在「路径 → 实车联调」连接 H7 串口
+            </span>
           )}
           {serial.isConnected && serial.isReadonlyObserver && (
             <button
@@ -335,137 +544,11 @@ const ManualRcWorkspace: React.FC = () => {
         </div>
       </div>
 
-      {/* 2. 顶部 4 格实时位姿 / 电源 KPI 仪表舱（等宽 tabular-nums，方便看坐标挪车入框） */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 shrink-0 font-mono-num">
-        <div
-          className="px-3 py-2 border-[3px] flex items-center justify-between gap-2"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-strong)',
-            boxShadow: '3px 3px 0 var(--border-strong)',
-          }}
-        >
-          <div className="min-w-0">
-            <div className="text-[9.5px] font-display font-black tracking-wider opacity-75">
-              ODOM X / 实车横坐标
-            </div>
-            <div className="text-lg font-black tabular-nums leading-tight mt-0.5">
-              {serial.isConnected ? `${telemetry.odomX.toFixed(3)} m` : '-.--- m'}
-            </div>
-          </div>
-          <span
-            className="px-1.5 py-0.5 text-[9.5px] font-display font-black border-2 shrink-0"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-strong)',
-            }}
-          >
-            0~2.4m
-          </span>
-        </div>
-
-        <div
-          className="px-3 py-2 border-[3px] flex items-center justify-between gap-2"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-strong)',
-            boxShadow: '3px 3px 0 var(--border-strong)',
-          }}
-        >
-          <div className="min-w-0">
-            <div className="text-[9.5px] font-display font-black tracking-wider opacity-75">
-              ODOM Y / 实车纵坐标
-            </div>
-            <div className="text-lg font-black tabular-nums leading-tight mt-0.5">
-              {serial.isConnected ? `${telemetry.odomY.toFixed(3)} m` : '-.--- m'}
-            </div>
-          </div>
-          <span
-            className="px-1.5 py-0.5 text-[9.5px] font-display font-black border-2 shrink-0"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-strong)',
-            }}
-          >
-            0~2.4m
-          </span>
-        </div>
-
-        <div
-          className="px-3 py-2 border-[3px] flex items-center justify-between gap-2"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-strong)',
-            boxShadow: '3px 3px 0 var(--border-strong)',
-          }}
-        >
-          <div className="min-w-0">
-            <div className="text-[9.5px] font-display font-black tracking-wider opacity-75">
-              YAW / 实车航向角
-            </div>
-            <div className="text-lg font-black tabular-nums leading-tight mt-0.5">
-              {serial.isConnected ? `${telemetry.yawDeg.toFixed(1)}°` : '---.-°'}
-            </div>
-          </div>
-          <span
-            className="px-1.5 py-0.5 text-[9.5px] font-display font-black border-2 shrink-0"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-strong)',
-            }}
-          >
-            DEG
-          </span>
-        </div>
-
-        <div
-          className="px-3 py-2 border-[3px] flex items-center justify-between gap-2"
-          style={{
-            backgroundColor: battDanger
-              ? 'var(--color-poster-red)'
-              : battWarn
-                ? 'var(--color-gold)'
-                : 'var(--color-ink)',
-            borderColor: 'var(--border-strong)',
-            color: battWarn ? 'var(--color-ink)' : 'var(--color-aged-paper)',
-            boxShadow: battDanger
-              ? '3px 3px 0 var(--border-strong)'
-              : '3px 3px 0 var(--color-poster-red)',
-          }}
-        >
-          <div className="min-w-0">
-            <div
-              className="text-[9.5px] font-display font-black tracking-wider opacity-85"
-              style={{ color: battWarn ? 'var(--color-ink)' : 'var(--color-gold)' }}
-            >
-              BUS 24V / 总线电压
-            </div>
-            <div className="text-lg font-black tabular-nums leading-tight mt-0.5">
-              {battKnown ? `${telemetry.busVoltage.toFixed(2)} V` : '--.-- V'}
-            </div>
-          </div>
-          <span
-            className="px-1.5 py-0.5 text-[9.5px] font-display font-black shrink-0"
-            style={{
-              backgroundColor: battDanger ? 'var(--color-ink)' : 'transparent',
-              color: battDanger
-                ? 'var(--color-gold)'
-                : battWarn
-                  ? 'var(--color-ink)'
-                  : 'var(--color-aged-paper)',
-              border: `1.5px solid ${battWarn ? 'var(--color-ink)' : 'var(--color-gold)'}`,
-            }}
-          >
-            {battDanger ? '欠压红警' : battWarn ? '偏低预警' : battKnown ? '正常' : '待采集'}
-          </span>
-        </div>
-      </div>
-
-      {/* 3. 主双栏控制台：左 5 列（键盘 / 鼠标遥控挪车），右 7 列（HT-10A SBUS 10 通道监视） */}
+      {/* 2. 主双栏控制台：左 4 列（紧凑键盘 / 点动应急挪车），右 8 列（HT-10A 物理分组监视） */}
       <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 gap-3 items-stretch">
-        {/* 左栏：MANUAL_VEL 键盘/点动遥控 */}
+        {/* 左栏（4 列）：MANUAL_VEL 键盘/点动遥控 */}
         <section
-          className="xl:col-span-5 min-h-0 p-3.5 border-[3px] flex flex-col gap-3 overflow-y-auto"
+          className="xl:col-span-4 min-h-0 p-3 border-[3px] flex flex-col gap-2.5 overflow-y-auto"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-strong)',
@@ -476,14 +559,14 @@ const ManualRcWorkspace: React.FC = () => {
             className="flex items-center justify-between gap-2 pb-2 border-b-2 shrink-0"
             style={{ borderColor: 'var(--border-strong)' }}
           >
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
               <Gamepad2 className="w-4 h-4 shrink-0" style={{ color: 'var(--color-poster-red)' }} />
-              <h3 className="font-display text-sm font-black truncate">
-                键盘 / 点动遥控挪车 (MANUAL_VEL)
+              <h3 className="font-display text-xs sm:text-sm font-black truncate">
+                键盘 / 点动应急挪车
               </h3>
             </div>
             <span
-              className={`wb-badge font-mono-num text-[10px] w-[66px] justify-center whitespace-nowrap shrink-0 ${
+              className={`wb-badge font-mono-num text-[10px] w-[62px] justify-center whitespace-nowrap shrink-0 ${
                 driveEnabled && canDrive
                   ? 'wb-badge-danger'
                   : serial.isReadonlyObserver && serial.isConnected
@@ -503,16 +586,16 @@ const ManualRcWorkspace: React.FC = () => {
 
           {serial.isConnected && serial.isReadonlyObserver && (
             <div
-              className="px-2.5 py-2 border-2 text-[11px] flex items-center justify-between gap-2 shrink-0"
+              className="px-2 py-1.5 border-2 text-[10.5px] flex items-center justify-between gap-2 shrink-0"
               style={{
                 backgroundColor: 'var(--warning-soft)',
                 borderColor: 'var(--warning)',
                 color: 'var(--color-ink)',
               }}
             >
-              <span className="flex items-center gap-1.5 min-w-0">
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>当前为只读围观，接管主控后方可发车（右侧仍可查 SBUS）。</span>
+              <span className="flex items-center gap-1 min-w-0">
+                <Lock className="w-3 h-3 shrink-0" />
+                <span>只读围观态，接管主控后方可挪车。</span>
               </span>
               <button
                 type="button"
@@ -525,7 +608,7 @@ const ManualRcWorkspace: React.FC = () => {
           )}
 
           {/* 启用开关 + 坐标系切换 */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               type="button"
               disabled={!canDrive}
@@ -537,12 +620,12 @@ const ManualRcWorkspace: React.FC = () => {
                   setDriveEnabled(true);
                 }
               }}
-              className={`wb-btn flex-1 min-w-[140px] text-xs !py-2 whitespace-nowrap ${
+              className={`wb-btn flex-1 min-w-[120px] text-[11px] !py-1.5 whitespace-nowrap ${
                 driveEnabled ? 'wb-btn-danger' : 'wb-btn-primary'
               }`}
               title="启用后捕获阶段接管 WASD/QE 与 Space（急停），输入框打字自动屏蔽"
             >
-              <span>{driveEnabled ? '停止键盘遥控 (已激活)' : '启用键盘遥控'}</span>
+              <span>{driveEnabled ? '停止键盘遥控' : '启用键盘遥控'}</span>
             </button>
 
             <div className="wb-segmented shrink-0">
@@ -552,7 +635,7 @@ const ManualRcWorkspace: React.FC = () => {
                   hardStopAndClear();
                   setFrame('body');
                 }}
-                className={`wb-seg-btn !py-1.5 !px-2.5 !text-[11px] ${frame === 'body' ? 'active' : ''}`}
+                className={`wb-seg-btn !py-1 !px-2 !text-[10px] ${frame === 'body' ? 'active' : ''}`}
                 title="车体有头系：W前 / S后 / A左 / D右 / Q逆 / E顺"
               >
                 车体系
@@ -563,7 +646,7 @@ const ManualRcWorkspace: React.FC = () => {
                   hardStopAndClear();
                   setFrame('field');
                 }}
-                className={`wb-seg-btn !py-1.5 !px-2.5 !text-[11px] ${frame === 'field' ? 'active' : ''}`}
+                className={`wb-seg-btn !py-1 !px-2 !text-[10px] ${frame === 'field' ? 'active' : ''}`}
                 title="场地无头系：W顶墙(+Y) / S底墙(-Y) / D右墙(+X) / A左墙(-X)"
               >
                 场地无头
@@ -571,14 +654,14 @@ const ManualRcWorkspace: React.FC = () => {
             </div>
           </div>
 
-          {/* 单速度滑块（自动联动角速度 wz） */}
-          <div className="space-y-1.5 shrink-0">
-            <div className="flex items-center justify-between text-[11px] font-mono-num tabular-nums">
+          {/* 速度滑块（自动联动角速度 wz） */}
+          <div className="space-y-1 shrink-0">
+            <div className="flex items-center justify-between text-[10.5px] font-mono-num tabular-nums">
               <span className="font-bold" style={{ color: 'var(--text-muted)' }}>
-                遥控速度（自动联动角速度）
+                线速 / 联动角速
               </span>
-              <span className="font-black whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
-                {speedMps.toFixed(2)} m/s · {linkedWz.toFixed(2)} rad/s
+              <span className="font-black whitespace-nowrap">
+                {speedMps.toFixed(2)} m/s · {linkedWz.toFixed(2)} r/s
               </span>
             </div>
             <input
@@ -594,15 +677,15 @@ const ManualRcWorkspace: React.FC = () => {
 
           {/* 定宽实时速度指令条 */}
           <div
-            className="grid grid-cols-3 gap-2 px-3 py-2 border-2 text-xs font-mono-num tabular-nums text-center shrink-0"
+            className="grid grid-cols-3 gap-1.5 px-2 py-1.5 border-2 text-[10.5px] font-mono-num tabular-nums text-center shrink-0"
             style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
           >
             <div>
-              <div className="text-[9.5px] font-bold" style={{ color: 'var(--text-muted)' }}>
-                VX (m/s)
+              <div className="text-[9px] font-bold" style={{ color: 'var(--text-muted)' }}>
+                VX
               </div>
               <div
-                className="text-sm font-black mt-0.5"
+                className="font-black"
                 style={{
                   color: Math.abs(currentVel.vx) > 0 ? 'var(--accent-text)' : 'var(--text-primary)',
                 }}
@@ -612,11 +695,11 @@ const ManualRcWorkspace: React.FC = () => {
               </div>
             </div>
             <div>
-              <div className="text-[9.5px] font-bold" style={{ color: 'var(--text-muted)' }}>
-                VY (m/s)
+              <div className="text-[9px] font-bold" style={{ color: 'var(--text-muted)' }}>
+                VY
               </div>
               <div
-                className="text-sm font-black mt-0.5"
+                className="font-black"
                 style={{
                   color: Math.abs(currentVel.vy) > 0 ? 'var(--accent-text)' : 'var(--text-primary)',
                 }}
@@ -626,11 +709,11 @@ const ManualRcWorkspace: React.FC = () => {
               </div>
             </div>
             <div>
-              <div className="text-[9.5px] font-bold" style={{ color: 'var(--text-muted)' }}>
-                WZ (rad/s)
+              <div className="text-[9px] font-bold" style={{ color: 'var(--text-muted)' }}>
+                WZ
               </div>
               <div
-                className="text-sm font-black mt-0.5"
+                className="font-black"
                 style={{
                   color: Math.abs(currentVel.wz) > 0 ? 'var(--accent-text)' : 'var(--text-primary)',
                 }}
@@ -641,39 +724,39 @@ const ManualRcWorkspace: React.FC = () => {
             </div>
           </div>
 
-          {/* 大号 3×3 Pointer 点动方向垫 */}
-          <div className="flex-1 min-h-[190px] grid grid-cols-3 grid-rows-3 gap-2 select-none">
+          {/* 紧凑 3×3 Pointer 点动方向垫 */}
+          <div className="flex-1 min-h-[180px] grid grid-cols-3 grid-rows-3 gap-1.5 select-none">
             <button
               type="button"
               disabled={!canDrive}
               {...bindPad('Q')}
-              className={`wb-btn flex-col !gap-1 text-xs font-mono-num ${isKeyActive('Q') ? 'wb-btn-active' : ''}`}
+              className={`wb-btn flex-col !gap-0.5 text-[10.5px] font-mono-num ${isKeyActive('Q') ? 'wb-btn-active' : ''}`}
               style={{ touchAction: 'none' }}
               title="按住逆时针旋转 (Q)"
             >
-              <RotateCcw className="w-5 h-5" />
+              <RotateCcw className="w-4 h-4" />
               <span>Q 逆转</span>
             </button>
             <button
               type="button"
               disabled={!canDrive}
               {...bindPad('W')}
-              className={`wb-btn flex-col !gap-1 text-xs font-mono-num ${isKeyActive('W') ? 'wb-btn-active' : ''}`}
+              className={`wb-btn flex-col !gap-0.5 text-[10.5px] font-mono-num ${isKeyActive('W') ? 'wb-btn-active' : ''}`}
               style={{ touchAction: 'none' }}
               title={frame === 'field' ? '按住朝顶墙移动 (W)' : '按住前进 (W)'}
             >
-              <ArrowUp className="w-5 h-5" />
+              <ArrowUp className="w-4 h-4" />
               <span>{frame === 'field' ? 'W 顶墙' : 'W 前进'}</span>
             </button>
             <button
               type="button"
               disabled={!canDrive}
               {...bindPad('E')}
-              className={`wb-btn flex-col !gap-1 text-xs font-mono-num ${isKeyActive('E') ? 'wb-btn-active' : ''}`}
+              className={`wb-btn flex-col !gap-0.5 text-[10.5px] font-mono-num ${isKeyActive('E') ? 'wb-btn-active' : ''}`}
               style={{ touchAction: 'none' }}
               title="按住顺时针旋转 (E)"
             >
-              <RotateCw className="w-5 h-5" />
+              <RotateCw className="w-4 h-4" />
               <span>E 顺转</span>
             </button>
 
@@ -681,11 +764,11 @@ const ManualRcWorkspace: React.FC = () => {
               type="button"
               disabled={!canDrive}
               {...bindPad('A')}
-              className={`wb-btn flex-col !gap-1 text-xs font-mono-num ${isKeyActive('A') ? 'wb-btn-active' : ''}`}
+              className={`wb-btn flex-col !gap-0.5 text-[10.5px] font-mono-num ${isKeyActive('A') ? 'wb-btn-active' : ''}`}
               style={{ touchAction: 'none' }}
               title={frame === 'field' ? '按住朝左墙移动 (A)' : '按住左横移 (A)'}
             >
-              <ArrowLeft className="w-5 h-5" />
+              <ArrowLeft className="w-4 h-4" />
               <span>{frame === 'field' ? 'A 左墙' : 'A 左移'}</span>
             </button>
             <button
@@ -694,55 +777,62 @@ const ManualRcWorkspace: React.FC = () => {
                 hardStopAndClear();
                 void serial.emergencyStop();
               }}
-              className="wb-btn wb-btn-danger flex-col !gap-1 text-xs font-black"
+              className="wb-btn wb-btn-danger flex-col !gap-0.5 text-[10.5px] font-black"
               title="立即停车并发送最高优先级急停 (Space)"
             >
-              <OctagonAlert className="w-5 h-5" />
+              <OctagonAlert className="w-4 h-4" />
               <span>急停</span>
             </button>
             <button
               type="button"
               disabled={!canDrive}
               {...bindPad('D')}
-              className={`wb-btn flex-col !gap-1 text-xs font-mono-num ${isKeyActive('D') ? 'wb-btn-active' : ''}`}
+              className={`wb-btn flex-col !gap-0.5 text-[10.5px] font-mono-num ${isKeyActive('D') ? 'wb-btn-active' : ''}`}
               style={{ touchAction: 'none' }}
               title={frame === 'field' ? '按住朝右墙移动 (D)' : '按住右横移 (D)'}
             >
-              <ArrowRight className="w-5 h-5" />
+              <ArrowRight className="w-4 h-4" />
               <span>{frame === 'field' ? 'D 右墙' : 'D 右移'}</span>
             </button>
 
             <div
-              className="flex flex-col items-center justify-center border-2 border-dashed text-[10px] font-mono-num text-center px-1"
+              className="flex flex-col items-center justify-center border border-dashed text-[9.5px] font-mono-num text-center px-1"
               style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
             >
-              <span className="font-bold">{frame === 'field' ? '场地无头系' : '车体有头系'}</span>
-              <span>80ms / 12.5Hz</span>
+              <span className="font-bold">{frame === 'field' ? '无头系' : '车体系'}</span>
+              <span>12.5Hz</span>
             </div>
             <button
               type="button"
               disabled={!canDrive}
               {...bindPad('S')}
-              className={`wb-btn flex-col !gap-1 text-xs font-mono-num ${isKeyActive('S') ? 'wb-btn-active' : ''}`}
+              className={`wb-btn flex-col !gap-0.5 text-[10.5px] font-mono-num ${isKeyActive('S') ? 'wb-btn-active' : ''}`}
               style={{ touchAction: 'none' }}
               title={frame === 'field' ? '按住朝底墙移动 (S)' : '按住后退 (S)'}
             >
-              <ArrowDown className="w-5 h-5" />
+              <ArrowDown className="w-4 h-4" />
               <span>{frame === 'field' ? 'S 底墙' : 'S 后退'}</span>
             </button>
             <div
-              className="flex flex-col items-center justify-center border-2 border-dashed text-[10px] font-mono-num text-center px-1"
+              className="flex flex-col items-center justify-center border border-dashed text-[9.5px] font-mono-num text-center px-1"
               style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
             >
-              <span className="font-bold">Space 急停</span>
-              <span>失焦/切页刹停</span>
+              <span className="font-bold">Space</span>
+              <span>失焦刹停</span>
             </div>
+          </div>
+
+          <div
+            className="mt-auto text-[10px] font-mono-num leading-snug pt-1 border-t shrink-0"
+            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+          >
+            发送帧：`MANUAL_VEL` · 看门狗 300ms · 切离本页自动归零
           </div>
         </section>
 
-        {/* 右栏：HT-10A SBUS 10 通道监视 */}
+        {/* 右栏（8 列）：HT-10A SBUS 10 通道物理分组视图 */}
         <section
-          className="xl:col-span-7 min-h-0 p-3.5 border-[3px] flex flex-col gap-3 overflow-y-auto"
+          className="xl:col-span-8 min-h-0 p-3 border-[3px] flex flex-col gap-2.5 overflow-y-auto"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-strong)',
@@ -756,26 +846,26 @@ const ManualRcWorkspace: React.FC = () => {
           >
             <div className="flex items-center gap-2 min-w-0">
               <Radio className="w-4 h-4 shrink-0" style={{ color: 'var(--color-poster-red)' }} />
-              <h3 className="font-display text-sm font-black truncate">
-                HT-10A SBUS 10 通道监视 (REQ_RC / RC_STATE)
+              <h3 className="font-display text-xs sm:text-sm font-black truncate">
+                HT-10A 物理分组监视 (REQ_RC / RC_STATE)
               </h3>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 disabled={!serial.isConnected}
                 onClick={() => void serial.sendReqRc(false)}
-                className="wb-btn !py-1.5 !px-3 text-xs whitespace-nowrap"
+                className="wb-btn !py-1 !px-2.5 text-[11px] whitespace-nowrap"
               >
                 <Radio className="w-3.5 h-3.5 shrink-0" />
-                <span>单次查询 REQ_RC</span>
+                <span>单次查询</span>
               </button>
               <button
                 type="button"
                 disabled={!serial.isConnected}
                 onClick={() => setSbusLive((v) => !v)}
-                className={`wb-btn !py-1.5 !px-3 text-xs whitespace-nowrap ${
+                className={`wb-btn !py-1 !px-2.5 text-[11px] whitespace-nowrap ${
                   sbusLive ? 'wb-btn-cyan' : ''
                 }`}
                 title="按 5Hz 实时轮询 REQ_RC 监视摇杆与拨杆，切离工作台或断连自动停止"
@@ -791,11 +881,7 @@ const ManualRcWorkspace: React.FC = () => {
             <div
               className="px-2.5 py-1.5 border-2 flex flex-col justify-between"
               style={{
-                backgroundColor: rcState?.failsafe
-                  ? 'var(--color-poster-red)'
-                  : rcState?.online
-                    ? 'var(--bg-elevated)'
-                    : 'var(--bg-elevated)',
+                backgroundColor: rcState?.failsafe ? 'var(--color-poster-red)' : 'var(--bg-elevated)',
                 borderColor: 'var(--border-strong)',
                 color: rcState?.failsafe ? 'var(--color-aged-paper)' : 'var(--text-primary)',
               }}
@@ -837,7 +923,7 @@ const ManualRcWorkspace: React.FC = () => {
               className="px-2.5 py-1.5 border-2 flex flex-col justify-between"
               style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
             >
-              <span className="text-[9.5px] font-bold opacity-75">模式 (MODE)</span>
+              <span className="text-[9.5px] font-bold opacity-75">控制模式</span>
               <span className="text-xs font-black mt-0.5" style={{ color: 'var(--accent-text)' }}>
                 {rcState ? rcState.mode : '--'}
               </span>
@@ -847,7 +933,7 @@ const ManualRcWorkspace: React.FC = () => {
               className="px-2.5 py-1.5 border-2 flex flex-col justify-between"
               style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
             >
-              <span className="text-[9.5px] font-bold opacity-75">坐标系 (FRAME)</span>
+              <span className="text-[9.5px] font-bold opacity-75">坐标系</span>
               <span className="text-xs font-black mt-0.5">
                 {rcState ? (rcState.frame === 'field' ? 'FIELD 无头' : 'BODY 车体') : '--'}
               </span>
@@ -864,78 +950,169 @@ const ManualRcWorkspace: React.FC = () => {
             </div>
           </div>
 
-          {/* 2×5 大号 CH1~CH10 实时条形监视器 */}
-          <div className="flex-1 min-h-0 grid grid-cols-1 sm:grid-cols-2 gap-2.5 content-start font-mono-num tabular-nums">
-            {Array.from({ length: 10 }, (_, idx) => {
-              const val = rcState ? (rcState.ch[idx] ?? SBUS_MID) : null;
-              const pct =
-                val !== null
-                  ? Math.max(0, Math.min(100, ((val - SBUS_MIN) / (SBUS_MAX - SBUS_MIN)) * 100))
-                  : 0;
-              const midPct = ((SBUS_MID - SBUS_MIN) / (SBUS_MAX - SBUS_MIN)) * 100;
-              return (
+          {/* 物理分组区：双摇杆 + 四拨杆 + 双旋钮 */}
+          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2.5 content-start">
+            {/* 双摇杆 2D 十字靶盘 (CH1~CH4) */}
+            <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <StickPad
+                title="左摇杆 · 自转 / 预留"
+                xLabel="CH4 旋转"
+                yLabel="CH3 预留"
+                rawX={chRaw(3)}
+                rawY={chRaw(2)}
+                failsafe={Boolean(rcState?.failsafe)}
+              />
+              <StickPad
+                title="右摇杆 · 平动控制"
+                xLabel="CH1 左右"
+                yLabel="CH2 前后"
+                rawX={chRaw(0)}
+                rawY={chRaw(1)}
+                failsafe={Boolean(rcState?.failsafe)}
+              />
+            </div>
+
+            {/* 四拨杆三段档位高亮 (CH5~CH8) */}
+            <div className="lg:col-span-6 flex flex-col gap-2">
+              <SwitchRow
+                chLabel="CH5 · SWA 模式"
+                raw={chRaw(4)}
+                options={[
+                  { pos: -1, label: 'AUTO' },
+                  { pos: 0, label: 'MANUAL' },
+                  { pos: 1, label: 'ESTOP', danger: true },
+                ]}
+              />
+              <SwitchRow
+                chLabel="CH6 · SWB 坐标系"
+                raw={chRaw(5)}
+                options={[
+                  { pos: -1, label: '车体系' },
+                  { pos: 0, label: '车体系' },
+                  { pos: 1, label: '场地无头' },
+                ]}
+              />
+              <SwitchRow
+                chLabel="CH7 · SWC 启停"
+                raw={chRaw(6)}
+                options={[
+                  { pos: -1, label: '待机' },
+                  { pos: 0, label: '中位' },
+                  { pos: 1, label: '启停触发' },
+                ]}
+              />
+              <SwitchRow
+                chLabel="CH8 · SWD 雷达齿条"
+                raw={chRaw(7)}
+                options={[
+                  { pos: -1, label: '收回' },
+                  { pos: 0, label: '保持' },
+                  { pos: 1, label: '伸出' },
+                ]}
+              />
+            </div>
+
+            {/* 双旋钮进度条 (CH9~CH10) */}
+            <div className="lg:col-span-12 grid grid-cols-1 md:grid-cols-2 gap-2.5 font-mono-num tabular-nums">
+              {/* CH9 · VRA 速度倍率 */}
+              <div
+                className="p-2.5 border-2 flex flex-col gap-1.5"
+                style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-display font-black">CH9 · VRA 速度倍率</span>
+                  <span className="font-black whitespace-nowrap">
+                    {vra01 !== null && vraVel !== null
+                      ? `${Math.round(vra01 * 100)}% · ${vraVel.toFixed(2)} m/s`
+                      : '--% · -.-- m/s'}
+                  </span>
+                </div>
                 <div
-                  key={idx}
-                  className="px-3 py-2.5 border-2 flex flex-col gap-1.5"
-                  style={{
-                    backgroundColor: 'var(--bg-elevated)',
-                    borderColor: 'var(--border-strong)',
-                  }}
+                  className="relative h-3.5 border-2 overflow-hidden"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
                 >
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-display font-black tracking-wide">
-                      CH{String(idx + 1).padStart(2, '0')}
-                    </span>
-                    <span
-                      className="font-black text-sm w-[46px] text-right"
-                      style={{ color: val !== null ? 'var(--text-primary)' : 'var(--text-muted)' }}
-                    >
-                      {val !== null ? val : '----'}
-                    </span>
-                  </div>
-                  <div
-                    className="relative h-3.5 border-2 overflow-hidden"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-strong)',
-                    }}
-                  >
-                    {val !== null && (
-                      <div
-                        className="absolute inset-y-0 left-0 transition-[width] duration-75"
-                        style={{
-                          width: `${pct.toFixed(1)}%`,
-                          backgroundColor: rcState?.failsafe
-                            ? 'var(--danger)'
-                            : 'var(--color-poster-red)',
-                        }}
-                      />
-                    )}
-                    <span
-                      className="absolute inset-y-0 w-[2px]"
+                  {vra01 !== null && (
+                    <div
+                      className="absolute inset-y-0 left-0 transition-[width] duration-75"
                       style={{
-                        left: `${midPct.toFixed(1)}%`,
-                        backgroundColor: 'var(--color-ink)',
+                        width: `${(vra01 * 100).toFixed(1)}%`,
+                        backgroundColor: 'var(--color-poster-red)',
                       }}
-                      title="SBUS 中位 992"
                     />
-                  </div>
-                  <div
-                    className="flex items-center justify-between text-[9.5px]"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    <span>172</span>
-                    <span>992</span>
-                    <span>1811</span>
+                  )}
+                </div>
+                <div
+                  className="flex items-center justify-between text-[9.5px]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <span>0.15 m/s (172)</span>
+                  <span>原始: {vraRaw !== null ? vraRaw : '----'}</span>
+                  <span>1.00 m/s (1811)</span>
+                </div>
+              </div>
+
+              {/* CH10 · VRB 路线组选择 */}
+              <div
+                className="p-2.5 border-2 flex flex-col gap-1.5"
+                style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-display font-black">CH10 · VRB 路线组</span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {[0, 1, 2, 3].map((g) => {
+                      const active = vrbGroup === g;
+                      return (
+                        <span
+                          key={g}
+                          className="px-1.5 py-0.5 border text-[9.5px] font-black"
+                          style={{
+                            backgroundColor: active ? 'var(--color-ink)' : 'var(--bg-surface)',
+                            borderColor: 'var(--border-strong)',
+                            color: active ? 'var(--color-gold)' : 'var(--text-muted)',
+                          }}
+                        >
+                          G{g}
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
-              );
-            })}
+                <div
+                  className="relative h-3.5 border-2 overflow-hidden"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
+                >
+                  {vrb01 !== null && (
+                    <div
+                      className="absolute inset-y-0 left-0 transition-[width] duration-75"
+                      style={{
+                        width: `${(vrb01 * 100).toFixed(1)}%`,
+                        backgroundColor: 'var(--color-gold)',
+                      }}
+                    />
+                  )}
+                  {[25, 50, 75].map((tick) => (
+                    <span
+                      key={tick}
+                      className="absolute inset-y-0 w-px"
+                      style={{ left: `${tick}%`, backgroundColor: 'var(--border-strong)' }}
+                    />
+                  ))}
+                </div>
+                <div
+                  className="flex items-center justify-between text-[9.5px]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <span>G0 (172)</span>
+                  <span>原始: {vrbRaw !== null ? vrbRaw : '----'}</span>
+                  <span>G3 (1811)</span>
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* 底部简洁协议说明 */}
           <div
-            className="mt-auto px-3 py-2 border-2 text-[11px] flex flex-wrap items-center justify-between gap-2 shrink-0"
+            className="mt-auto px-2.5 py-1.5 border-2 text-[10.5px] flex flex-wrap items-center justify-between gap-2 shrink-0"
             style={{
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-subtle)',
@@ -945,12 +1122,12 @@ const ManualRcWorkspace: React.FC = () => {
             <span className="flex items-center gap-1.5">
               <ShieldAlert className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-poster-red)' }} />
               <span>
-                标准 SBUS 脉宽范围 <strong>172 ~ 1811</strong>（中位 <strong>992</strong>）；
-                H7 断连看门狗 <strong>300 ms</strong>。
+                脉宽 <strong>172 ~ 1811</strong>（中位 <strong>992</strong>）· 死区 <strong>6%</strong> ·
+                三段阈值 <strong>±0.40</strong>
               </span>
             </span>
             <span className="font-mono-num text-[10px]">
-              支持只读围观端直接查询 REQ_RC · 切离本工作台自动停轮询
+              只读围观端支持查询 REQ_RC · 切离本工作台自动停轮询
             </span>
           </div>
         </section>
