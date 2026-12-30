@@ -149,6 +149,7 @@ EOF
 
   systemctl --user daemon-reload
   systemctl --user enable --now "${VISION_SERVICE_NAME}.service"
+  sync
   echo "✅ 视觉程序已注册为开机常驻服务 (${VISION_SERVICE_NAME}.service)"
   echo "   入口脚本 : $abs_script"
   echo "   Python   : $py_bin"
@@ -179,6 +180,7 @@ case "$CMD" in
     cd "$PROJECT_DIR"
     npm install
     npm run build
+    sync
     ;;
   update)
     cd "$PROJECT_DIR"
@@ -187,6 +189,7 @@ case "$CMD" in
     echo "[2/3] 更新依赖并重新构建..."
     npm install
     npm run build
+    sync
     echo "[3/3] 重启常驻服务..."
     if systemctl --user is-enabled "${SERVICE_NAME}.service" >/dev/null 2>&1; then
       systemctl --user restart "${SERVICE_NAME}.service"
@@ -195,6 +198,7 @@ case "$CMD" in
       "$SCRIPT_DIR/stop-rpi.sh" || true
       "$SCRIPT_DIR/start-rpi.sh"
     fi
+    sync
     run_doctor
     ;;
   doctor|status)

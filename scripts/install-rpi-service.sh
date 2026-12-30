@@ -120,16 +120,23 @@ if [ "$ENABLE_KIOSK" -eq 1 ]; then
   KIOSK_RUNNER="$SCRIPT_DIR/kiosk-rpi.sh"
   cat > "$KIOSK_RUNNER" <<'EOF'
 #!/bin/bash
-# 等待本地服务就绪（最多 20 秒）
-for _ in $(seq 1 40); do
-  if curl -fsS http://127.0.0.1:8899/api/health >/dev/null 2>&1; then
+# 等待本地服务就绪（最多 25 秒）
+for _ in $(seq 1 50); do
+  if curl -fsS --max-time 1 http://127.0.0.1:8899/api/health >/dev/null 2>&1; then
     break
   fi
   sleep 0.5
 done
 
-# X11 环境下关闭屏保与 DPMS 自动息屏
-if [ -n "${DISPLAY:-}" ] && command -v xset >/dev/null 2>&1; then
+# 关闭息屏与屏保（兼容 Wayland labwc 与 X11）
+if [ -n "${WAYLAND_DISPLAY:-}" ] || [ -S "/run/user/$(id -u)/wayland-0" ]; then
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+  export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
+  killall -q swayidle 2>/dev/null || true
+  if command -v wlopm >/dev/null 2>&1; then
+    wlopm --on \* >/dev/null 2>&1 || true
+  fi
+elif [ -n "${DISPLAY:-}" ] && command -v xset >/dev/null 2>&1; then
   xset s off || true
   xset -dpms || true
   xset s noblank || true
@@ -141,13 +148,20 @@ if [ -z "$BROWSER_BIN" ]; then
   exit 1
 fi
 
-exec "$BROWSER_BIN" \
-  --kiosk \
-  --noerrdialogs \
-  --disable-infobars \
-  --disable-session-crashed-bubble \
-  --check-for-update-interval=31536000 \
-  "http://127.0.0.1:8899/?mode=pi"
+CHROME_FLAGS=(
+  --app="http://127.0.0.1:8899/?mode=pi"
+  --start-fullscreen
+  --window-size=1024,600
+  --noerrdialogs
+  --disable-infobars
+  --disable-session-crashed-bubble
+  --check-for-update-interval=31536000
+)
+if [ -n "${WAYLAND_DISPLAY:-}" ] || [ -S "/run/user/$(id -u)/wayland-0" ]; then
+  CHROME_FLAGS+=(--ozone-platform=wayland)
+fi
+
+exec "$BROWSER_BIN" "${CHROME_FLAGS[@]}"
 EOF
   chmod +x "$KIOSK_RUNNER"
 
@@ -170,6 +184,7 @@ if ! id -nG "$USER" | grep -qw dialout; then
   echo "  ⚠ 当前用户不在 dialout 组，请执行: sudo usermod -a -G dialout $USER && sudo reboot"
 fi
 
+sync
 echo ""
 echo "✅ 树莓派服务安装完成！"
 echo "   本机 Pi 驾驶舱: http://127.0.0.1:8899/?mode=pi"

@@ -253,6 +253,7 @@ class SixColorClassifier:
         bgr: np.ndarray,
         color_name: str,
         roi_circle: Optional[Tuple[float, float, float]] = None,
+        precomputed_lab: Optional[np.ndarray] = None,
     ) -> Tuple[List[ColorBlob], np.ndarray]:
         """提取指定颜色在画面（或转盘圆形 ROI）内的全部候选色块（按面积降序）。"""
         h, w = bgr.shape[:2]
@@ -261,8 +262,11 @@ class SixColorClassifier:
             return [], np.zeros((h, w), dtype=np.uint8)
 
         # 关键防坑：黑色与浅蓝色严禁全局 CLAHE，避免黑块变灰或浅蓝/深蓝亮度塌缩
-        allow_clahe = self.use_clahe_for_vivid and (color_name not in NO_CLAHE_COLORS)
-        lab = self._prepare_lab(bgr, apply_clahe=allow_clahe)
+        if precomputed_lab is not None:
+            lab = precomputed_lab
+        else:
+            allow_clahe = self.use_clahe_for_vivid and (color_name not in NO_CLAHE_COLORS)
+            lab = self._prepare_lab(bgr, apply_clahe=allow_clahe)
 
         lower = np.array(rng["lower"], dtype=np.uint8)
         upper = np.array(rng["upper"], dtype=np.uint8)
@@ -303,13 +307,45 @@ class SixColorClassifier:
         roi_circle: Optional[Tuple[float, float, float]] = None,
         max_per_color: int = 1,
     ) -> List[ColorBlob]:
-        """在转盘 ROI 内一次性扫描全部已配置颜色，按面积排序返回。"""
+        """在转盘 ROI 内一次性扫描全部已配置颜色，按面积排序返回（单帧共享 LAB 计算）。"""
+        blobs, _ = self.detect_all_with_mask(
+            bgr, target_color="", roi_circle=roi_circle, max_per_color=max_per_color
+        )
+        return blobs
+
+    def detect_all_with_mask(
+        self,
+        bgr: np.ndarray,
+        target_color: str,
+        roi_circle: Optional[Tuple[float, float, float]] = None,
+        max_per_color: int = 1,
+    ) -> Tuple[List[ColorBlob], np.ndarray]:
+        """单次遍历全部已配置颜色并同步返回 target_color 的二值 mask，避免每帧重复模糊与 BGR2LAB。"""
+        h, w = bgr.shape[:2]
         out: List[ColorBlob] = []
+        target_mask: Optional[np.ndarray] = None
+
+        lab_plain: Optional[np.ndarray] = None
+        lab_clahe: Optional[np.ndarray] = None
+        need_clahe = self.use_clahe_for_vivid and any(c not in NO_CLAHE_COLORS for c in self.colors_cfg.keys())
+        need_plain = (not self.use_clahe_for_vivid) or any(c in NO_CLAHE_COLORS for c in self.colors_cfg.keys())
+        if need_plain:
+            lab_plain = self._prepare_lab(bgr, apply_clahe=False)
+        if need_clahe:
+            lab_clahe = self._prepare_lab(bgr, apply_clahe=True)
+
         for cname in self.colors_cfg.keys():
-            blobs, _ = self.detect_color(bgr, cname, roi_circle=roi_circle)
+            use_clahe = self.use_clahe_for_vivid and (cname not in NO_CLAHE_COLORS)
+            lab = lab_clahe if (use_clahe and lab_clahe is not None) else lab_plain
+            blobs, mask = self.detect_color(bgr, cname, roi_circle=roi_circle, precomputed_lab=lab)
             out.extend(blobs[:max_per_color])
+            if cname == target_color:
+                target_mask = mask
+
         out.sort(key=lambda b: b.area, reverse=True)
-        return out
+        if target_mask is None:
+            target_mask = np.zeros((h, w), dtype=np.uint8)
+        return out, target_mask
 
     def vote_slot(self, slot_key: str, observed_color: str) -> str:
         """对同一槽位进行 N 帧滑动多数投票，消除单帧反光误判。"""

@@ -141,6 +141,8 @@ def main() -> None:
     parser.add_argument("--height", type=int, default=480, help="采集高度（默认 480）")
     parser.add_argument("--port", type=int, default=8080, help="HTTP 串流端口（默认 8080）")
     parser.add_argument("--bridge", default="http://127.0.0.1:8899", help="上位机串口桥地址")
+    parser.add_argument("--fps", type=float, default=15.0, help="有人看流或仿真任务态帧率上限（默认 15.0）")
+    parser.add_argument("--idle-fps", type=float, default=5.0, help="无人看流且 idle 时自动节能降频上限（默认 5.0）")
     parser.add_argument("--mock", action="store_true", help="无摄像头合成转盘/三环模拟模式")
     args = parser.parse_args()
 
@@ -183,7 +185,8 @@ def main() -> None:
     last_reopen_ts = 0.0
     try:
         while True:
-            now = time.monotonic()
+            loop_t0 = time.monotonic()
+            now = loop_t0
             h_mode = streamer.height_mode
             mapper.set_mode(h_mode)
 
@@ -270,9 +273,8 @@ def main() -> None:
                     align=align_info,
                 )
             else:
-                # 高位转盘模式：6 色识别 + 转盘 ω/提前量双模判定
-                all_blobs = classifier.detect_all_colors(frame, max_per_color=1)
-                _, mask = classifier.detect_color(frame, target_color)
+                # 高位转盘模式：6 色识别 + 转盘 ω/提前量双模判定（单帧共享 LAB 计算）
+                all_blobs, mask = classifier.detect_all_with_mask(frame, target_color, max_per_color=1)
                 blobs_mm: Dict[str, Tuple[float, float]] = {}
                 for b in all_blobs:
                     mx, my = mapper.pixel_to_arm_mm(b.u, b.v, mode="high")
@@ -343,6 +345,13 @@ def main() -> None:
             if now - last_rx_poll >= 0.5:
                 last_rx_poll = now
                 h7.poll_rx()
+
+            if not args.mock:
+                active = (streamer.active_streams > 0) or (streamer.active_sim_task != "idle")
+                target_fps = max(1.0, args.fps if active else args.idle_fps)
+                sleep_s = (1.0 / target_fps) - (time.monotonic() - loop_t0)
+                if sleep_s > 0.002:
+                    time.sleep(sleep_s)
     except KeyboardInterrupt:
         print("\n[GC-Vision] 正在关闭...")
     finally:
