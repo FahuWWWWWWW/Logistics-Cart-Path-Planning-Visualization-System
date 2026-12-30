@@ -141,10 +141,11 @@ def main() -> None:
     parser.add_argument("--height", type=int, default=480, help="采集高度（默认 480）")
     parser.add_argument("--port", type=int, default=8080, help="HTTP 串流端口（默认 8080）")
     parser.add_argument("--bridge", default="http://127.0.0.1:8899", help="上位机串口桥地址")
-    parser.add_argument("--fps", type=float, default=15.0, help="有人看流或仿真任务态帧率上限（默认 15.0）")
-    parser.add_argument("--idle-fps", type=float, default=5.0, help="无人看流且 idle 时自动节能降频上限（默认 5.0）")
+    parser.add_argument("--fps", type=float, default=12.0, help="有人看流或任务态帧率上限（默认 12.0）")
+    parser.add_argument("--idle-fps", type=float, default=4.0, help="无人看流且 idle 时自动节能降频上限（默认 4.0）")
     parser.add_argument("--mock", action="store_true", help="无摄像头合成转盘/三环模拟模式")
     args = parser.parse_args()
+    cv2.setNumThreads(2)
 
     latest_isp: dict = {}
     cam: Optional[UvcCameraController] = None
@@ -347,8 +348,13 @@ def main() -> None:
                 h7.poll_rx()
 
             if not args.mock:
-                active = (streamer.active_streams > 0) or (streamer.active_sim_task != "idle")
-                target_fps = max(1.0, args.fps if active else args.idle_fps)
+                if streamer.active_sim_task != "idle":
+                    target_fps = max(1.0, args.fps)
+                elif streamer.active_streams > 0:
+                    req_fps = streamer.requested_max_fps
+                    target_fps = min(args.fps, max(args.idle_fps, req_fps + 1.0)) if req_fps > 0 else args.fps
+                else:
+                    target_fps = max(1.0, args.idle_fps)
                 sleep_s = (1.0 / target_fps) - (time.monotonic() - loop_t0)
                 if sleep_s > 0.002:
                     time.sleep(sleep_s)

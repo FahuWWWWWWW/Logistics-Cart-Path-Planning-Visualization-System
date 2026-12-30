@@ -660,7 +660,7 @@ export const PiVisionLivePane: React.FC<{
           ) : (
             <img
               key={`${visionUrl}-${viewType}-${nonce}`}
-              src={getVisionStreamUrl(visionUrl, viewType, 8, 55)}
+              src={getVisionStreamUrl(visionUrl, viewType, 6, 50, 320)}
               alt="并联 SCARA 视觉实时画面"
               onError={() => setImgError(true)}
               className="w-full h-full object-contain"
@@ -680,7 +680,7 @@ export const PiVisionLivePane: React.FC<{
               className="w-1.5 h-1.5 inline-block"
               style={{ backgroundColor: online ? '#4ade80' : '#d4a843' }}
             />
-            <span>{online && health ? `${health.fps.toFixed(1)} FPS${streamActive ? ' · 8HZ' : ' · ECO'}` : 'OFFLINE'}</span>
+            <span>{online && health ? `${health.fps.toFixed(1)} FPS${streamActive ? ' · 6HZ' : ' · ECO'}` : 'OFFLINE'}</span>
           </div>
         </div>
       </div>

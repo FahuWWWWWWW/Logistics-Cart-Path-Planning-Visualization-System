@@ -61,6 +61,49 @@ interface PiCockpitAppProps {
 }
 
 /**
+ * 独立隔离的视觉轮询容器：
+ * 仅在组件内部按 1s 周期轮询 /api/vision/health，仅在 online 布尔值或 qr_text 真实变化时通知父级，
+ * 彻底杜绝轮询导致的 PiCockpitApp / FieldCanvas / 任务码面板每秒多次无效重渲染。
+ */
+const PiVisionPaneIsolated: React.FC<{
+  visionUrl: string;
+  autoPauseForRace: boolean;
+  onControlVisionService: (action: 'start' | 'restart') => Promise<void>;
+  serviceBusy: boolean;
+  onOnlineChange: (online: boolean) => void;
+  onQrTextChange: (qrText: string | undefined) => void;
+}> = ({
+  visionUrl,
+  autoPauseForRace,
+  onControlVisionService,
+  serviceBusy,
+  onOnlineChange,
+  onQrTextChange,
+}) => {
+  const visionPoll = useVisionHealthPoll(visionUrl, true, 1000);
+  const qrText = visionPoll.online ? visionPoll.health?.target?.qr_text : undefined;
+
+  useEffect(() => {
+    onOnlineChange(visionPoll.online);
+  }, [visionPoll.online, onOnlineChange]);
+
+  useEffect(() => {
+    onQrTextChange(qrText);
+  }, [qrText, onQrTextChange]);
+
+  return (
+    <PiVisionLivePane
+      visionUrl={visionUrl}
+      health={visionPoll.health}
+      online={visionPoll.online}
+      autoPauseForRace={autoPauseForRace}
+      onControlVisionService={onControlVisionService}
+      serviceBusy={serviceBusy}
+    />
+  );
+};
+
+/**
  * 树莓派 7 寸独立赛场驾驶舱（?mode=pi）
  * - 车上 7 寸触摸屏作为比赛现场唯一发车触发源：底部常驻防误触 0.5s 蓄力【发车发射台】+【复位/新圈】
  * - 发车后自动折叠为 1 行极简赛中进度条，确保左侧 60% 裁判巨字任务码零遮挡
@@ -76,7 +119,8 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
   const fsmState = useFsmState();
   const [perfLite, setPerfLite] = useState(true);
 
-  const visionPoll = useVisionHealthPoll(visionUrl, true, 500);
+  const [visionOnline, setVisionOnline] = useState(false);
+  const [liveQrText, setLiveQrText] = useState<string | undefined>(undefined);
 
   // 安全防呆：进入 Pi 端侧赛场模式自动确保二维码走「现场直通 H7」
   useEffect(() => {
@@ -649,7 +693,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
             <PiTaskCodeBanner
               taskCode={taskCode}
               taskInfo={taskInfo}
-              liveQrText={visionPoll.online ? visionPoll.health?.target?.qr_text : undefined}
+              liveQrText={liveQrText}
             />
           </SectionErrorBoundary>
         </div>
@@ -661,13 +705,13 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
           {/* 右上 56%：实时视觉流（待命 8fps 低功耗预览，发车自动挂起省电，保持左侧 60% 任务码不变并明显放大画面） */}
           <div className="h-[56%] min-h-0 flex flex-col overflow-hidden">
             <SectionErrorBoundary name="SCARA 实时视觉画面">
-              <PiVisionLivePane
+              <PiVisionPaneIsolated
                 visionUrl={visionUrl}
-                health={visionPoll.health}
-                online={visionPoll.online}
                 autoPauseForRace={launchPhase !== 'ready'}
                 onControlVisionService={handleControlVisionService}
                 serviceBusy={visionSvcBusy}
+                onOnlineChange={setVisionOnline}
+                onQrTextChange={setLiveQrText}
               />
             </SectionErrorBoundary>
           </div>
@@ -759,7 +803,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
                   onToggleLidar={() => setLidarEnabled((v) => !v)}
                   lidarTimeoutMs={initialStore.missionCfg.lidarScanTimeoutMs ?? 3500}
                   isSerialConnected={serial.isConnected}
-                  isVisionOnline={visionPoll.online}
+                  isVisionOnline={visionOnline}
                   phase={launchPhase}
                   frameCount={lidarFrameCount}
                   calibInfo={lidarCalibInfo}

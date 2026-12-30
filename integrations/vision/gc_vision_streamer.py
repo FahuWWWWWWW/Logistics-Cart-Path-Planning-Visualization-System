@@ -142,6 +142,7 @@ class VisionStreamer:
 
         # 流客户端与编码计数（无人拉流时 active_streams == 0，不触发任何 JPEG 编码）
         self._active_streams = 0
+        self._stream_fps_reqs: Dict[int, float] = {}
         self.encode_count = 0
 
         self._httpd: Optional[ThreadingHTTPServer] = None
@@ -153,6 +154,11 @@ class VisionStreamer:
     def active_streams(self) -> int:
         with self._lock:
             return self._active_streams
+
+    @property
+    def requested_max_fps(self) -> float:
+        with self._lock:
+            return max(self._stream_fps_reqs.values()) if self._stream_fps_reqs else 0.0
 
     @property
     def preview_mode(self) -> str:
@@ -334,9 +340,14 @@ class VisionStreamer:
                         quality = int(qs.get("q", ["75"])[0])
                     except ValueError:
                         quality = 75
+                    try:
+                        raw_w = int(qs.get("w", ["0"])[0])
+                    except ValueError:
+                        raw_w = 0
                     fps = max(1.0, min(30.0, fps))
                     quality = max(30, min(95, quality))
-                    self._serve_mjpeg(view, fps, quality)
+                    max_width = max(160, min(1280, raw_w)) if raw_w > 0 else 0
+                    self._serve_mjpeg(view, fps, quality, max_width)
                     return
 
                 self._send_json(404, {"ok": False, "error": f"未知路径: {path}"})
@@ -392,7 +403,7 @@ class VisionStreamer:
 
                 self._send_json(404, {"ok": False, "error": f"未知路径: {path}"})
 
-            def _serve_mjpeg(self, view: str, fps: float, quality: int) -> None:
+            def _serve_mjpeg(self, view: str, fps: float, quality: int, max_width: int = 0) -> None:
                 boundary = "gc2027frame"
                 self.send_response(200)
                 self._send_cors()
@@ -402,6 +413,9 @@ class VisionStreamer:
                 self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={boundary}")
                 self.end_headers()
 
+                stream_id = threading.get_ident()
+                with streamer._lock:
+                    streamer._stream_fps_reqs[stream_id] = fps
                 streamer._inc_stream(1)
                 interval = 1.0 / fps
                 last_seq = -1
@@ -419,7 +433,11 @@ class VisionStreamer:
                             continue
                         last_seq = seq
                         last_send_ts = t0
-                        ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+                        encode_img = img
+                        if max_width > 0 and img.shape[1] > max_width:
+                            new_h = max(1, int(round(img.shape[0] * max_width / img.shape[1])))
+                            encode_img = cv2.resize(img, (max_width, new_h), interpolation=cv2.INTER_AREA)
+                        ok, buf = cv2.imencode(".jpg", encode_img, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
                         if not ok:
                             time.sleep(0.05)
                             continue
@@ -441,6 +459,8 @@ class VisionStreamer:
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
                     pass
                 finally:
+                    with streamer._lock:
+                        streamer._stream_fps_reqs.pop(stream_id, None)
                     streamer._inc_stream(-1)
 
         class ReusableThreadingHTTPServer(ThreadingHTTPServer):

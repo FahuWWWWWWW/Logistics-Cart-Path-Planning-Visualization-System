@@ -140,6 +140,7 @@ WorkingDirectory=${work_dir}
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONPATH=${PROJECT_DIR}/integrations/vision:${work_dir}
 ExecStart=${py_bin} ${abs_script}${extra_args:+ ${extra_args}}
+Nice=5
 Restart=always
 RestartSec=1.5
 

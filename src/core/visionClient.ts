@@ -355,9 +355,16 @@ export async function discoverVisionServices(currentUrl?: string): Promise<Disco
     }));
 }
 
-export function getVisionStreamUrl(baseUrl: string, view: VisionViewType, fps = 15, quality = 75): string {
+export function getVisionStreamUrl(
+  baseUrl: string,
+  view: VisionViewType,
+  fps = 15,
+  quality = 75,
+  maxWidth?: number
+): string {
   const clean = baseUrl.replace(/\/+$/, '');
-  return `${clean}/stream/${view}?fps=${fps}&q=${quality}`;
+  const wParam = maxWidth && maxWidth > 0 ? `&w=${Math.round(maxWidth)}` : '';
+  return `${clean}/stream/${view}?fps=${fps}&q=${quality}${wParam}`;
 }
 
 export function getVisionSnapshotUrl(baseUrl: string, view: VisionViewType): string {
