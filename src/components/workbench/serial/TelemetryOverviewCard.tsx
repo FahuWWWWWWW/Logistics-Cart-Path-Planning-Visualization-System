@@ -25,10 +25,13 @@ export const TelemetryOverviewCard: React.FC = () => {
             实时遥测 (10Hz)
           </span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <span className="wb-badge text-[10px]" style={{ color: phaseMeta.color }}>
-            <Activity className="w-3 h-3" />
-            {phaseMeta.label}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span
+            className="wb-badge text-[10px] w-[72px] justify-center whitespace-nowrap shrink-0"
+            style={{ color: phaseMeta.color }}
+          >
+            <Activity className="w-3 h-3 shrink-0" />
+            <span>{phaseMeta.label}</span>
           </span>
           <button onClick={serial.clearTrail} className="wb-btn text-[10px] py-0.5 px-2" title="清除实车轨迹尾迹">
             <Trash2 className="w-3 h-3" />
@@ -87,18 +90,28 @@ export const TelemetryOverviewCard: React.FC = () => {
         </div>
       </div>
 
-      {serial.lastAck && (
-        <div
-          className="px-2.5 py-1.5 rounded-xl text-[11px] font-mono-num flex items-center justify-between"
-          style={{
-            backgroundColor: serial.lastAck.ok ? 'var(--success-soft)' : 'var(--danger-soft)',
-            color: serial.lastAck.ok ? 'var(--success)' : 'var(--danger)',
-          }}
-        >
-          <span>ACK #{serial.lastAck.seq}</span>
-          <span>{serial.lastAck.msg || (serial.lastAck.ok ? 'ok' : 'error')}</span>
-        </div>
-      )}
+      <div
+        className="h-[28px] px-2.5 rounded-xl text-[11px] font-mono-num flex items-center justify-between gap-2 overflow-hidden whitespace-nowrap"
+        style={{
+          backgroundColor: serial.lastAck
+            ? serial.lastAck.ok
+              ? 'var(--success-soft)'
+              : 'var(--danger-soft)'
+            : 'var(--bg-surface)',
+          color: serial.lastAck
+            ? serial.lastAck.ok
+              ? 'var(--success)'
+              : 'var(--danger)'
+            : 'var(--text-muted)',
+        }}
+      >
+        <span className="shrink-0 tabular-nums">
+          {serial.lastAck ? `ACK #${serial.lastAck.seq}` : 'ACK --'}
+        </span>
+        <span className="truncate min-w-0">
+          {serial.lastAck ? serial.lastAck.msg || (serial.lastAck.ok ? 'ok' : 'error') : '等待指令回执'}
+        </span>
+      </div>
     </div>
   );
 };

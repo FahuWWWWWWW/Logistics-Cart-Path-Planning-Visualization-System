@@ -319,15 +319,15 @@ const TopBar: React.FC<TopBarProps> = ({
               style={{ color: 'var(--text-secondary)' }}
               title={`全赛程里程 ${totalLengthM.toFixed(2)}m · 纯运动 ${totalTravelTimeS.toFixed(2)}s（含停留 ${totalTimeS.toFixed(1)}s）· 最小安全净空 ${minClearanceMm.toFixed(1)}mm`}
             >
-              <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+              <span className="font-semibold tabular-nums min-w-[46px] text-right" style={{ color: 'var(--text-primary)' }}>
                 {totalLengthM.toFixed(2)}<span className="text-[10px] font-normal ml-0.5" style={{ color: 'var(--text-muted)' }}>m</span>
               </span>
-              <span className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--cyan)' }}>
-                <ConDiagIcon className="w-3.5 h-3.5" />
+              <span className="inline-flex items-center gap-1 font-semibold tabular-nums min-w-[54px] justify-center" style={{ color: 'var(--cyan)' }}>
+                <ConDiagIcon className="w-3.5 h-3.5 shrink-0" />
                 {totalTravelTimeS.toFixed(1)}s
               </span>
               <span
-                className="inline-flex items-center gap-1 font-semibold"
+                className="inline-flex items-center gap-1 font-semibold tabular-nums min-w-[66px] justify-center"
                 style={{
                   color:
                     unsafeSegmentCount > 0
@@ -338,9 +338,9 @@ const TopBar: React.FC<TopBarProps> = ({
                 }}
               >
                 {unsafeSegmentCount > 0 ? (
-                  <ConShieldWarnIcon className="w-3.5 h-3.5" />
+                  <ConShieldWarnIcon className="w-3.5 h-3.5 shrink-0" />
                 ) : (
-                  <ConShieldOkIcon className="w-3.5 h-3.5" />
+                  <ConShieldOkIcon className="w-3.5 h-3.5 shrink-0" />
                 )}
                 {unsafeSegmentCount > 0
                   ? `碰擦 ${unsafeSegmentCount}段`
@@ -383,15 +383,15 @@ const TopBar: React.FC<TopBarProps> = ({
       <div ref={rightRef} className="flex items-center gap-2 shrink-0">
         {isSerialConnected && (
           <span
-            className={`wb-badge font-mono-num ${isLowBatt ? 'wb-badge-danger' : 'wb-badge-success'}`}
+            className={`wb-badge font-mono-num tabular-nums w-[78px] justify-center whitespace-nowrap shrink-0 ${isLowBatt ? 'wb-badge-danger' : 'wb-badge-success'}`}
             title={transportMode === 'ws-bridge' ? '通过远程 WS 串口桥连接 STM32H7' : '本机 USB-CDC 连接 STM32H7'}
           >
             <span
-              className="w-1.5 h-1.5 hud-pulse-dot"
+              className="w-1.5 h-1.5 hud-pulse-dot shrink-0"
               style={{ backgroundColor: isLowBatt ? 'var(--color-gold)' : 'var(--color-gold)' }}
             />
-            {transportMode === 'ws-bridge' ? <Wifi className="w-3 h-3" /> : <Usb className="w-3 h-3" />}
-            {telemetry.busVoltage > 0 ? `${telemetry.busVoltage.toFixed(2)}V` : '在线'}
+            {transportMode === 'ws-bridge' ? <Wifi className="w-3 h-3 shrink-0" /> : <Usb className="w-3 h-3 shrink-0" />}
+            <span>{telemetry.busVoltage > 0 ? `${telemetry.busVoltage.toFixed(2)}V` : '在线'}</span>
           </span>
         )}
 

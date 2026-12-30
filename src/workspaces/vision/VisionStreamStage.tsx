@@ -188,9 +188,9 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
             视觉调参 &amp; SCARA 执行验收
           </span>
           {sourceMode === 'remote' && connected && (
-            <span className="wb-badge wb-badge-success font-mono-num text-[10px]">
-              <span className="w-1.5 h-1.5 rounded-full hud-pulse-dot" style={{ backgroundColor: 'var(--success)' }} />
-              {health ? `${health.fps.toFixed(1)} FPS` : 'LIVE'}
+            <span className="wb-badge wb-badge-success font-mono-num tabular-nums text-[10px] w-[78px] justify-center whitespace-nowrap shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full hud-pulse-dot shrink-0" style={{ backgroundColor: 'var(--success)' }} />
+              <span>{health ? `${health.fps.toFixed(1)} FPS` : 'LIVE'}</span>
             </span>
           )}
         </div>
@@ -500,62 +500,115 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
             )}
           </div>
 
-          {/* 底部目标像素/物理坐标遥测条 + 抓拍快捷栏 */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num shrink-0">
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              {target?.found ? (
-                <>
-                  <span className="wb-badge wb-badge-success">{target.label || target.mode}</span>
-                  {target.u !== undefined && (
-                    <span style={{ color: 'var(--text-primary)' }}>({target.u},{target.v})px</span>
-                  )}
-                  {target.dx_px !== undefined && (
-                    <span style={{ color: 'var(--warning)' }}>
-                      Δ({target.dx_px >= 0 ? '+' : ''}{target.dx_px},{target.dy_px! >= 0 ? '+' : ''}{target.dy_px})
-                    </span>
-                  )}
-                  {target.phys_x_mm !== null && target.phys_x_mm !== undefined && (
-                    <span style={{ color: 'var(--cyan)' }}>
-                      物理 ({target.phys_x_mm >= 0 ? '+' : ''}{target.phys_x_mm}, {target.phys_y_mm! >= 0 ? '+' : ''}{target.phys_y_mm})mm
-                    </span>
-                  )}
-                </>
+          {/* 底部目标像素/物理坐标遥测条 + 抓拍快捷栏（锁死单行 h-[32px] + 定宽槽位，彻底消除识别波动引发的视频视口抽搐） */}
+          <div className="h-[32px] flex items-center justify-between gap-2 flex-nowrap overflow-hidden text-[11px] font-mono-num tabular-nums shrink-0">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden flex-nowrap">
+              {/* 槽 1：目标标签 / 状态机 */}
+              <span
+                className={`wb-badge w-[96px] justify-center whitespace-nowrap shrink-0 truncate !text-[10px] !py-0.5 !px-1.5 ${target?.found ? 'wb-badge-success' : ''}`}
+                title={
+                  target?.found
+                    ? target.label || target.mode
+                    : connected
+                      ? `状态机: ${health?.fsm_state ?? 'IDLE'} · 无锁定目标`
+                      : '视觉流离线'
+                }
+              >
+                <span className="truncate">
+                  {target?.found
+                    ? target.label || target.mode
+                    : connected
+                      ? health?.fsm_state ?? 'IDLE'
+                      : 'OFFLINE'}
+                </span>
+              </span>
+
+              {/* 槽 2：物理坐标 (mm) */}
+              <span
+                className="w-[162px] shrink-0 whitespace-nowrap truncate text-[10.5px]"
+                style={{
+                  color:
+                    target?.found && target.phys_x_mm !== null && target.phys_x_mm !== undefined
+                      ? 'var(--cyan)'
+                      : 'var(--text-muted)',
+                }}
+                title={
+                  target?.found && target.phys_x_mm !== null && target.phys_x_mm !== undefined
+                    ? `物理 (${target.phys_x_mm >= 0 ? '+' : ''}${target.phys_x_mm}, ${target.phys_y_mm! >= 0 ? '+' : ''}${target.phys_y_mm})mm`
+                    : '暂无物理坐标输出'
+                }
+              >
+                {target?.found && target.phys_x_mm !== null && target.phys_x_mm !== undefined
+                  ? `物理 ${target.phys_x_mm >= 0 ? '+' : ''}${target.phys_x_mm}, ${target.phys_y_mm! >= 0 ? '+' : ''}${target.phys_y_mm} mm`
+                  : '物理 --.-, --.- mm'}
+              </span>
+
+              {/* 槽 3：像素坐标与偏差（仅超宽屏 2xl 展示） */}
+              <span
+                className="hidden 2xl:inline-block w-[166px] shrink-0 whitespace-nowrap truncate text-[10.5px]"
+                style={{
+                  color: target?.found && target.u !== undefined ? 'var(--warning)' : 'var(--text-muted)',
+                }}
+                title={
+                  target?.found && target.u !== undefined
+                    ? `像素 (${target.u},${target.v}) · 偏差 Δ(${target.dx_px !== undefined && target.dx_px >= 0 ? '+' : ''}${target.dx_px ?? '--'},${target.dy_px !== undefined && target.dy_px >= 0 ? '+' : ''}${target.dy_px ?? '--'})`
+                    : '暂无像素坐标输出'
+                }
+              >
+                {target?.found && target.u !== undefined
+                  ? `(${target.u},${target.v}) Δ(${target.dx_px !== undefined && target.dx_px >= 0 ? '+' : ''}${target.dx_px ?? '--'},${target.dy_px !== undefined && target.dy_px >= 0 ? '+' : ''}${target.dy_px ?? '--'})`
+                  : '(---,---) Δ(--,--)'}
+              </span>
+
+              {/* 槽 4：转盘 ω/ETA 或圆环 Δθ */}
+              {connected && health?.turntable ? (
+                <span
+                  className={`wb-badge w-[186px] justify-center whitespace-nowrap shrink-0 truncate !text-[10px] !py-0.5 !px-1.5 ${health.turntable.trigger_ready ? 'wb-badge-success' : 'wb-badge-cyan'}`}
+                  title={`ω ${health.turntable.omega_deg_s >= 0 ? '+' : ''}${health.turntable.omega_deg_s.toFixed(1)}°/s · ${health.turntable.mode.toUpperCase()}${health.turntable.eta_s !== null ? ` · ETA ${health.turntable.eta_s.toFixed(2)}s` : ''}`}
+                >
+                  <span className="truncate">
+                    ω {health.turntable.omega_deg_s >= 0 ? '+' : ''}
+                    {health.turntable.omega_deg_s.toFixed(1)}°/s · {health.turntable.mode.toUpperCase()}
+                    {health.turntable.eta_s !== null ? ` · ${health.turntable.eta_s.toFixed(1)}s` : ''}
+                  </span>
+                </span>
+              ) : connected && health?.align ? (
+                <span
+                  className="wb-badge wb-badge-warning w-[186px] justify-center whitespace-nowrap shrink-0 truncate !text-[10px] !py-0.5 !px-1.5"
+                  title={`Δθ ${health.align.delta_theta_deg >= 0 ? '+' : ''}${health.align.delta_theta_deg.toFixed(2)}°`}
+                >
+                  <span className="truncate">
+                    Δθ {health.align.delta_theta_deg >= 0 ? '+' : ''}
+                    {health.align.delta_theta_deg.toFixed(2)}°
+                  </span>
+                </span>
               ) : (
-                <span style={{ color: 'var(--text-muted)' }}>
-                  {connected ? `状态机: ${health?.fsm_state ?? 'IDLE'} · 无锁定目标` : '视觉流离线'}
-                </span>
-              )}
-              {connected && health?.turntable && (
-                <span className={`wb-badge ${health.turntable.trigger_ready ? 'wb-badge-success' : 'wb-badge-cyan'}`}>
-                  ω {health.turntable.omega_deg_s >= 0 ? '+' : ''}{health.turntable.omega_deg_s.toFixed(1)}°/s ·{' '}
-                  {health.turntable.mode.toUpperCase()}
-                  {health.turntable.eta_s !== null ? ` · ETA ${health.turntable.eta_s.toFixed(2)}s` : ''}
-                </span>
-              )}
-              {connected && health?.align && (
-                <span className="wb-badge wb-badge-warning">
-                  Δθ {health.align.delta_theta_deg >= 0 ? '+' : ''}{health.align.delta_theta_deg.toFixed(2)}°
+                <span
+                  className="wb-badge w-[186px] justify-center whitespace-nowrap shrink-0 truncate !text-[10px] !py-0.5 !px-1.5"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  ω --.-°/s · STANDBY
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
               <button
                 disabled={!connected || capturing}
                 onClick={onCaptureToPi}
-                className="wb-btn text-[10px] !py-1 !px-2"
+                className="wb-btn text-[10px] !py-1 !px-2 whitespace-nowrap"
                 title="保存原图+标注图+掩膜图至树莓派 logs/captures/"
               >
-                <HardDriveDownload className="w-3 h-3" />
+                <HardDriveDownload className="w-3 h-3 shrink-0" />
                 <span>存数据集</span>
               </button>
               <button
                 disabled={!connected}
                 onClick={onDownloadSnapshot}
-                className="wb-btn text-[10px] !py-1 !px-2"
+                className="wb-btn text-[10px] !py-1 !px-2 whitespace-nowrap"
                 title="下载当前画面 PNG 至本机"
               >
-                <Download className="w-3 h-3" />
+                <Download className="w-3 h-3 shrink-0" />
                 <span>下载帧</span>
               </button>
             </div>

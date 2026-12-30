@@ -124,16 +124,16 @@ export const HardwareWaveformCard: React.FC = () => {
         boxShadow: '4px 4px 0 var(--border-strong)',
       }}
     >
-      {/* 墨黑红边示波器报头 */}
+      {/* 墨黑红边示波器报头（锁死单行 h-[38px] + 定宽点数/摘要槽，彻底避免折行顶跳 SVG 示波屏） */}
       <div
-        className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 border-b-[3px] shrink-0"
+        className="h-[38px] px-3 py-1 flex items-center justify-between gap-2 flex-nowrap overflow-hidden border-b-[3px] shrink-0"
         style={{
           backgroundColor: 'var(--color-ink)',
           borderBottomColor: 'var(--color-poster-red)',
           color: 'var(--color-aged-paper)',
         }}
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden flex-nowrap">
           <span
             className="px-1.5 py-0.5 font-display text-[10px] font-black tracking-wider con-angle-neg3 shrink-0"
             style={{ backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)' }}
@@ -141,17 +141,23 @@ export const HardwareWaveformCard: React.FC = () => {
             SCOPE
           </span>
           <Activity className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-gold)' }} />
-          <span className="font-display font-black text-xs tracking-wide truncate">
-            多通道实时硬件示波器 ({samples.length} PTS)
+          <span className="font-display font-black text-xs tracking-wide truncate min-w-0">
+            多通道实时硬件示波器
+          </span>
+          <span className="font-mono-num tabular-nums text-[10px] font-black inline-block w-[58px] text-left whitespace-nowrap shrink-0 opacity-85">
+            {samples.length} PTS
           </span>
           {currSummary && (
-            <span className="hidden sm:inline font-mono-num text-[10px] px-1.5 py-0.5 border border-[#d4a843]/50" style={{ color: 'var(--color-gold)' }}>
+            <span
+              className="hidden xl:inline-flex w-[144px] justify-center whitespace-nowrap shrink-0 font-mono-num tabular-nums text-[10px] px-1.5 py-0.5 border border-[#d4a843]/50"
+              style={{ color: 'var(--color-gold)' }}
+            >
               Σ {currSummary.sumA.toFixed(2)}A · Δ {currSummary.diffMa.toFixed(0)}mA
             </span>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
           <div className="wb-segmented">
             <button
               onClick={() => setMode('current')}
@@ -360,7 +366,7 @@ export const HardwareWaveformCard: React.FC = () => {
                   />
                   <span className="truncate">{ch.label}</span>
                 </span>
-                <strong className="text-xs font-black tabular-nums shrink-0">
+                <strong className="w-[74px] text-right whitespace-nowrap text-xs font-black tabular-nums shrink-0">
                   {val !== null
                     ? `${mode === 'power_temp' ? val.toFixed(1) : val.toFixed(0)} ${ch.unit}`
                     : `-- ${ch.unit}`}

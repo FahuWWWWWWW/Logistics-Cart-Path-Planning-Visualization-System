@@ -203,7 +203,7 @@ export const PlaybackBar: React.FC<PlaybackBarProps> = ({
             )}
             {dualReplayEnabled && dualSyncDelta && (
               <span
-                className="px-2 py-0.5 border-2 font-mono-num tabular-nums text-[10px] font-black whitespace-nowrap"
+                className="w-[108px] text-center inline-block shrink-0 px-2 py-0.5 border-2 font-mono-num tabular-nums text-[10px] font-black whitespace-nowrap"
                 style={{
                   backgroundColor: 'var(--bg-elevated)',
                   borderColor:

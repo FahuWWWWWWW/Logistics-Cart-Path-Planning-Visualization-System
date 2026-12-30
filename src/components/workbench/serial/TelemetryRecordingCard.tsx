@@ -42,19 +42,19 @@ export const TelemetryRecordingCard: React.FC<TelemetryRecordingCardProps> = ({
           </span>
         </div>
         {isRecording ? (
-          <span className="wb-badge wb-badge-danger font-mono-num">
-            <span className="w-1.5 h-1.5 rounded-full hud-pulse-dot" style={{ backgroundColor: 'var(--danger)' }} />
-            REC · {recordingFrameCount}帧
+          <span className="wb-badge wb-badge-danger font-mono-num tabular-nums min-w-[92px] justify-center whitespace-nowrap shrink-0">
+            <span className="w-1.5 h-1.5 rounded-full hud-pulse-dot shrink-0" style={{ backgroundColor: 'var(--danger)' }} />
+            <span>REC · {recordingFrameCount}帧</span>
           </span>
         ) : telemetryAnalysis ? (
           <span
-            className="wb-badge wb-badge-cyan font-mono-num"
+            className="wb-badge wb-badge-cyan font-mono-num tabular-nums whitespace-nowrap shrink-0"
             title={`实测纯动 ${telemetryAnalysis.movingDurationS.toFixed(1)}s · 含停留总时 ${telemetryAnalysis.durationS.toFixed(1)}s · 仿真纯动 ${telemetryAnalysis.simTotalTravelTimeS.toFixed(1)}s`}
           >
             {telemetryAnalysis.frameCount}帧 · 纯动 {telemetryAnalysis.movingDurationS.toFixed(1)}s
           </span>
         ) : (
-          <span className="text-[10px] font-mono-num" style={{ color: 'var(--text-muted)' }}>
+          <span className="text-[10px] font-mono-num whitespace-nowrap shrink-0" style={{ color: 'var(--text-muted)' }}>
             10Hz CTE 量化
           </span>
         )}

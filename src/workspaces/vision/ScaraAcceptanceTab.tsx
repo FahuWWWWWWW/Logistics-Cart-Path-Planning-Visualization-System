@@ -1045,21 +1045,21 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
         className="p-2.5 border-2 space-y-2"
         style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
       >
-        <div className="flex items-center justify-between gap-1">
-          <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+        <div className="h-6 flex items-center justify-between gap-1 flex-nowrap">
+          <span className="font-semibold truncate min-w-0" style={{ color: 'var(--text-primary)' }}>
             基准位 + 视觉偏置 (ARM_OFFSET)
           </span>
-          {hasVisionPhys && (
-            <button
-              type="button"
-              onClick={handleSyncFromVision}
-              className="wb-btn !py-0.5 !px-1.5 text-[10px]"
-              style={{ color: 'var(--cyan)' }}
-            >
-              <Crosshair className="w-3 h-3" />
-              <span>填入视觉实测</span>
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={!hasVisionPhys}
+            onClick={handleSyncFromVision}
+            className="wb-btn !py-0.5 !px-1.5 text-[10px] w-[98px] justify-center whitespace-nowrap shrink-0"
+            style={{ color: hasVisionPhys ? 'var(--cyan)' : 'var(--text-muted)' }}
+            title={hasVisionPhys ? '将当前视觉实测物理偏差一键填入 dX / dY 并联动双视图' : '当前无锁定的视觉物理偏差目标'}
+          >
+            <Crosshair className="w-3 h-3 shrink-0" />
+            <span>{hasVisionPhys ? '填入视觉实测' : '无视觉目标'}</span>
+          </button>
         </div>
 
         <div className="flex flex-wrap gap-1">

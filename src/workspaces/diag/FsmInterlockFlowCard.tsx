@@ -56,28 +56,28 @@ export const FsmInterlockFlowCard: React.FC = () => {
         boxShadow: '4px 4px 0 var(--border-strong)',
       }}
     >
-      {/* 墨黑红边硬核报头 */}
+      {/* 墨黑红边硬核报头（定高单行防折行） */}
       <div
-        className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 border-b-[3px]"
+        className="h-[36px] px-3 py-1 flex items-center justify-between gap-2 flex-nowrap overflow-hidden border-b-[3px]"
         style={{
           backgroundColor: 'var(--color-ink)',
           borderBottomColor: 'var(--color-poster-red)',
           color: 'var(--color-aged-paper)',
         }}
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
           <span
             className="px-1.5 py-0.5 font-display text-[10px] font-black tracking-wider con-angle-neg3 shrink-0"
             style={{ backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)' }}
           >
             FSM
           </span>
-          <span className="font-display font-black text-xs tracking-wide truncate">
+          <span className="font-display font-black text-xs tracking-wide truncate min-w-0">
             整车全流程联锁状态机（底盘 ↔ 视觉 ↔ SCARA）
           </span>
         </div>
         <span
-          className="px-2 py-0.5 font-display text-[10px] font-black tracking-wider shrink-0"
+          className="w-[104px] text-center whitespace-nowrap px-2 py-0.5 font-display text-[10px] font-black tracking-wider shrink-0"
           style={{
             backgroundColor: isFault
               ? 'var(--color-poster-red)'
