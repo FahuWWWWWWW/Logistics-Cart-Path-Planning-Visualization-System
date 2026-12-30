@@ -30,7 +30,7 @@ if ! curl -fsS --max-time 1 "$HEALTH_URL" >/dev/null 2>&1; then
   fi
 fi
 
-CHROME_FLAGS=(--app="$URL" --start-fullscreen --window-size=1024,600)
+CHROME_FLAGS=(--app="$URL" --start-fullscreen --window-size=1024,600 --touch-events=enabled)
 if [ -n "${WAYLAND_DISPLAY:-}" ] || [ -S "/run/user/$(id -u)/wayland-0" ]; then
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
   export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"

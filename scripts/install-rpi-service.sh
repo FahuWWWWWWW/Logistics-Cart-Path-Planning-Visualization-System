@@ -152,6 +152,7 @@ CHROME_FLAGS=(
   --app="http://127.0.0.1:8899/?mode=pi"
   --start-fullscreen
   --window-size=1024,600
+  --touch-events=enabled
   --noerrdialogs
   --disable-infobars
   --disable-session-crashed-bubble

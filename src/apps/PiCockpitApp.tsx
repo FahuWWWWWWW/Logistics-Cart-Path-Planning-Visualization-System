@@ -658,8 +658,8 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
           className="w-[40%] min-w-[280px] h-full border-l-4 flex flex-col overflow-hidden"
           style={{ borderColor: 'var(--border-strong)' }}
         >
-          {/* 右上 46%：实时视觉流（待命 8fps 低功耗预览，发车自动挂起省电，留足 54% 给右下地图与巨型发车/校准区） */}
-          <div className="h-[46%] min-h-0 flex flex-col overflow-hidden">
+          {/* 右上 56%：实时视觉流（待命 8fps 低功耗预览，发车自动挂起省电，保持左侧 60% 任务码不变并明显放大画面） */}
+          <div className="h-[56%] min-h-0 flex flex-col overflow-hidden">
             <SectionErrorBoundary name="SCARA 实时视觉画面">
               <PiVisionLivePane
                 visionUrl={visionUrl}
@@ -672,7 +672,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
             </SectionErrorBoundary>
           </div>
 
-          {/* 右下 54%：左严格 1:1 正方形地图 + 右「赛前大按钮发车区 ↔ 赛中实时数据看板」自动切换 */}
+          {/* 右下 44%：左严格 1:1 正方形地图 + 右「赛前大按钮发车区 ↔ 赛中实时数据看板」自动切换 */}
           <div
             className="flex-1 min-h-0 border-t-4 flex overflow-hidden"
             style={{ borderColor: 'var(--border-strong)' }}

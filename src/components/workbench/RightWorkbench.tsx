@@ -28,6 +28,9 @@ const MIN_STAGE_RESERVE_W = 520; // 为左侧 Rail + 中间 2.4m 舞台留足保
 
 function computeMaxInspectorWidth(): number {
   if (typeof window === 'undefined') return 560;
+  if (window.innerWidth <= 1120) {
+    return 320;
+  }
   return Math.max(MIN_INSPECTOR_W, Math.min(560, window.innerWidth - MIN_STAGE_RESERVE_W));
 }
 
@@ -58,7 +61,7 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
   const draggingRef = useRef(false);
 
   useEffect(() => {
-    const onMove = (e: MouseEvent) => {
+    const onMove = (e: PointerEvent) => {
       if (!draggingRef.current) return;
       setWidth(clampInspectorWidth(window.innerWidth - e.clientX));
     };
@@ -72,12 +75,14 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
     const onResize = () => {
       setWidth((prev) => clampInspectorWidth(prev));
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     window.addEventListener('resize', onResize);
     return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       window.removeEventListener('resize', onResize);
     };
   }, []);
@@ -166,16 +171,18 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
         borderColor: 'var(--border-strong)',
       }}
     >
-      {/* 可拖拽左边缘分隔条（支持双击一键恢复 400px 默认宽） */}
+      {/* 可拖拽左边缘分隔条（统一 Pointer Events 兼容触控拖拽 · 双击恢复默认宽） */}
       <div
-        onMouseDown={() => {
+        onPointerDown={(e) => {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
           draggingRef.current = true;
           document.body.style.cursor = 'col-resize';
           document.body.style.userSelect = 'none';
         }}
         onDoubleClick={() => setWidth(clampInspectorWidth(DEFAULT_INSPECTOR_W))}
-        title="左右拖拽调整属性检查器宽度 · 双击恢复默认 400px"
-        className="absolute left-0 top-0 bottom-0 w-2 z-20 cursor-col-resize hover:bg-[var(--color-poster-red)] transition-colors"
+        title="左右拖拽调整属性检查器宽度 · 双击恢复默认宽度"
+        style={{ touchAction: 'none' }}
+        className="absolute left-0 top-0 bottom-0 w-3 z-20 cursor-col-resize hover:bg-[var(--color-poster-red)] transition-colors"
       />
 
       {/* 构成主义硬派三页签栏（4px 粗黑底分隔 + 红黑反转选中块） */}

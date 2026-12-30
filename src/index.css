@@ -1225,6 +1225,12 @@ input[type='range'].wb-range {
   appearance: none;
   background: transparent;
   cursor: pointer;
+  touch-action: pan-y;
+}
+
+.overflow-y-auto {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
 }
 
 input[type='range'].wb-range::-webkit-slider-runnable-track {

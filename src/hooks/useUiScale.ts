@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { isElectronDesktop } from '../types';
 
-const UI_SCALE_KEY_PC = 'gc2027_ui_scale_v1';
+const UI_SCALE_KEY_PC = 'gc2027_ui_scale_pc_v2';
 const UI_SCALE_KEY_PI = 'gc2027_ui_scale_pi_v1';
 export const UI_SCALE_MIN = 0.75;
 export const UI_SCALE_MAX = 1.50;

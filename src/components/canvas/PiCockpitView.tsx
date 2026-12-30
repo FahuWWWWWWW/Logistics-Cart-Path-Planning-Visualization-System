@@ -784,13 +784,13 @@ export const PiTelemetryMiniPanel: React.FC<{
 
   return (
     <aside
-      className="flex-1 min-w-0 h-full border-l-[3px] p-2 flex flex-col justify-between gap-1.5 overflow-hidden select-none font-mono-num"
+      className="flex-1 min-w-0 h-full border-l-[3px] p-1.5 flex flex-col justify-between gap-1 overflow-hidden select-none font-mono-num"
       style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
       data-testid="pi-telemetry-mini-panel"
     >
       {/* 1. 电池电压 (欠压高亮) + 比赛阶段 */}
       <div
-        className="px-2 py-1.5 border-2 flex items-center justify-between gap-1.5 shrink-0"
+        className="px-2 py-1 border-2 flex items-center justify-between gap-1.5 shrink-0"
         style={{
           backgroundColor: isLowBatt ? 'var(--danger-soft)' : 'var(--bg-elevated)',
           borderColor: isLowBatt ? 'var(--color-poster-red)' : 'var(--border-strong)',
@@ -821,7 +821,7 @@ export const PiTelemetryMiniPanel: React.FC<{
 
       {/* 2. 实车位姿 (X/Y/Yaw) + 夹放计数 */}
       <div
-        className="px-2 py-1.5 rounded-xl border space-y-1 shrink-0"
+        className="px-2 py-1 rounded-xl border space-y-0.5 shrink-0"
         style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
       >
         <div className="flex items-center justify-between text-[10px]">
@@ -852,7 +852,7 @@ export const PiTelemetryMiniPanel: React.FC<{
 
       {/* 3. 整车状态机 FSM 当前段与阻塞原因 */}
       <div
-        className="px-2 py-1.5 rounded-xl border space-y-0.5 shrink-0"
+        className="px-2 py-1 rounded-xl border space-y-0.5 shrink-0"
         style={{
           backgroundColor: fsm?.blockedBy ? 'var(--warning-soft)' : 'var(--bg-elevated)',
           borderColor: fsm?.blockedBy ? 'var(--warning)' : 'var(--border-subtle)',
