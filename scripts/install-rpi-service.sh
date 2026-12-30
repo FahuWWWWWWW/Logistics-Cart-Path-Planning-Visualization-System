@@ -89,13 +89,17 @@ fi
 
 echo "[3/5] 写入桌面与应用菜单快捷方式..."
 mkdir -p "$APP_DIR"
+ICON_FILE="$PROJECT_DIR/public/icon-512.png"
+if [ ! -f "$ICON_FILE" ]; then
+  ICON_FILE="$PROJECT_DIR/public/app-icon.png"
+fi
 DESKTOP_CONTENT="[Desktop Entry]
 Version=1.0
 Type=Application
 Name=GC-2027 物流底盘工作台
 Comment=2027 工创赛路径规划、物理仿真与双串口 HUD
-Exec=/bin/bash -c '\"$SCRIPT_DIR/start-rpi.sh\"'
-Icon=$PROJECT_DIR/public/icon.svg
+Exec=/bin/bash \"$SCRIPT_DIR/start-rpi.sh\"
+Icon=$ICON_FILE
 Terminal=false
 Categories=Development;Engineering;
 StartupNotify=true
@@ -106,6 +110,9 @@ chmod +x "$APP_DIR/${SERVICE_NAME}.desktop"
 if [ -d "$DESKTOP_DIR" ]; then
   printf "%s" "$DESKTOP_CONTENT" > "$DESKTOP_DIR/GC-2027工作台.desktop"
   chmod +x "$DESKTOP_DIR/GC-2027工作台.desktop"
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database "$APP_DIR" 2>/dev/null || true
 fi
 
 echo "[4/5] 配置 7 寸屏全屏 Kiosk 开机自启..."
