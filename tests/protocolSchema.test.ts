@@ -8,6 +8,7 @@ import {
   parseLidarCalibData,
   parseLidarScanData,
   parseLidarStatusData,
+  parseRcStateData,
   parseScaraStateData,
   parseTelemetryData,
   validateOutgoingFrame,
@@ -235,5 +236,50 @@ describe('protocolSchema 协议解析与防崩溃校验', () => {
     expect(badCalib.online).toBe(false);
     expect(badCalib.curZone).toBe(0);
     expect(badCalib.msg).toBe('lidar_offline');
+  });
+
+  it('parseRcStateData 安全归一化 SBUS 10 通道与限幅，validateOutgoingFrame 拦截越界 MANUAL_VEL', () => {
+    const rc = parseRcStateData({
+      online: 1,
+      failsafe: 0,
+      rx_inv: 1,
+      frames: 120,
+      mode: 'rc',
+      frame: 'field',
+      speed_pct: 140,
+      ch: [172, 992, 1811, -5, 3000, 'NaN'],
+    });
+    expect(rc.online).toBe(true);
+    expect(rc.failsafe).toBe(false);
+    expect(rc.rxInv).toBe(true);
+    expect(rc.frames).toBe(120);
+    expect(rc.mode).toBe('RC');
+    expect(rc.frame).toBe('field');
+    expect(rc.speedPct).toBe(100);
+    expect(rc.ch).toHaveLength(10);
+    expect(rc.ch[0]).toBe(172);
+    expect(rc.ch[3]).toBe(0);
+    expect(rc.ch[4]).toBe(2047);
+    expect(rc.ch[5]).toBe(992); // 非有限值回退中位
+    expect(rc.ch[9]).toBe(992); // 不足 10 通道自动补齐
+
+    expect(
+      validateOutgoingFrame('MANUAL_VEL', { vx: 0.35, vy: -0.68, wz: 2.4, frame: 'body', ttl_ms: 300 }).ok
+    ).toBe(true);
+    expect(
+      validateOutgoingFrame('MANUAL_VEL', { vx: 1.01, vy: 0, wz: 0, frame: 'body' }).ok
+    ).toBe(false);
+    expect(
+      validateOutgoingFrame('MANUAL_VEL', { vx: 0, vy: 0.7, wz: 0, frame: 'field' }).ok
+    ).toBe(false);
+    expect(
+      validateOutgoingFrame('MANUAL_VEL', { vx: 0, vy: 0, wz: -2.5, frame: 'body' }).ok
+    ).toBe(false);
+    expect(
+      validateOutgoingFrame('MANUAL_VEL', { vx: 0.2, vy: 0, wz: 0, frame: 'invalid' }).ok
+    ).toBe(false);
+    expect(
+      validateOutgoingFrame('MANUAL_VEL', { vx: NaN, vy: 0, wz: 0 }).ok
+    ).toBe(false);
   });
 });

@@ -21,6 +21,9 @@ export type TxFrameType =
   | 'RESET'
   // 2027 启停区 CYQM 激光雷达维护与免拔线校准
   | 'LIDAR_CTRL'
+  // 2027 手动遥控挪车与 SBUS 10 通道监视
+  | 'MANUAL_VEL'
+  | 'REQ_RC'
   // Phase 3/4 扩展草案帧（MOCK://STM32H7 已预置支持，待下位机按规范接入）
   | 'SCARA_MOVE'
   | 'SCARA_ACTION'
@@ -44,6 +47,8 @@ export type RxFrameType =
   | 'LIDAR_STATUS'
   | 'LIDAR_SCAN'
   | 'LIDAR_CALIB'
+  // 2027 HT-10A SBUS 10 通道监视
+  | 'RC_STATE'
   // Phase 3/4 扩展草案帧
   | 'SCARA_STATE'
   | 'FSM_STATE'
@@ -246,6 +251,22 @@ export interface HardwareDiagState {
   wheelCurrMa: [number, number, number, number];
   armTempC: number;
   faultFlags: number;
+  updatedAtMs: number;
+}
+
+/** 底盘手动速度遥控坐标系：车体有头系 / 场地无头系 */
+export type ManualVelFrame = 'body' | 'field';
+
+/** HT-10A SBUS 10 通道实时监视快照（REQ_RC → RC_STATE） */
+export interface RcStateData {
+  online: boolean;
+  failsafe: boolean;
+  rxInv: boolean;
+  frames: number;
+  mode: string;
+  frame: ManualVelFrame;
+  speedPct: number;
+  ch: number[];
   updatedAtMs: number;
 }
 
@@ -582,5 +603,41 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
       { field: 'fault_flags', type: 'number', required: false, desc: '硬件故障位图 (0=正常)' },
     ],
     example: '{"ver":"1.0.0","type":"HW_DIAG","seq":0,"ts":1700000000,"data":{"batt_v":24.18,"imu_temp_c":36.4,"hwt_ok":true,"wheel_rpm":[0,0,0,0],"wheel_curr_ma":[120,115,118,122],"arm_temp_c":33.0,"fault_flags":0}}',
+  },
+  {
+    type: 'MANUAL_VEL',
+    direction: 'TX',
+    name: '底盘手动速度遥控 (WASD)',
+    firmwareSource: 'json_protocol_dispatch.c',
+    description: '按 10~15Hz 持续发送底盘手动目标速度（带 300ms 看门狗超时刹停），松键补发全零停车。正常静默不回 ACK；若处于自动跑图或硬件遥控器接管态则回 manual_vel_blocked。',
+    fields: [
+      { field: 'vx / vy', type: 'number', required: true, desc: '线速度 (m/s)，|vx|≤1.00，|vy|≤0.68' },
+      { field: 'wz', type: 'number', required: true, desc: '角速度 (rad/s)，|wz|≤2.40，逆时针为正' },
+      { field: 'frame', type: '"body" | "field"', required: false, desc: '车体有头系 / 场地无头系（默认 body）' },
+      { field: 'ttl_ms', type: 'number', required: false, desc: '断线自动刹停看门狗 (ms)，默认 300' },
+    ],
+    example: '{"ver":"1.0.0","type":"MANUAL_VEL","seq":1,"ts":1798600000000,"data":{"vx":0.35,"vy":0.00,"wz":0.00,"frame":"body","ttl_ms":300}}',
+  },
+  {
+    type: 'REQ_RC',
+    direction: 'TX',
+    name: '查询 SBUS 遥控器 10 通道状态',
+    firmwareSource: 'json_protocol_dispatch.c',
+    description: '请求 STM32H7 立即回报一帧 RC_STATE（只读围观端也可安全查询）。',
+    fields: [],
+    example: '{"ver":"1.0.0","type":"REQ_RC","seq":1,"ts":1798600000000,"data":{}}',
+  },
+  {
+    type: 'RC_STATE',
+    direction: 'RX',
+    name: 'HT-10A SBUS 10 通道快照',
+    firmwareSource: 'json_protocol_dispatch.c',
+    description: '回报 SBUS-A 接收机在线状态、失控保护、反相标志、累计帧数、驾驶模式与 CH1~CH10 原始值 (172~1811)。',
+    fields: [
+      { field: 'online / failsafe / rx_inv', type: '0 | 1', required: true, desc: '在线 / 失控保护 / 信号反相' },
+      { field: 'mode / frame / speed_pct', type: 'string / string / number', required: true, desc: 'AUTO|RC 等模式、坐标系与速度挡位%' },
+      { field: 'ch', type: 'number[10]', required: true, desc: 'CH1~CH10 原始 SBUS 通道值' },
+    ],
+    example: '{"ver":"1.0.0","type":"RC_STATE","seq":1,"ts":12345,"data":{"online":1,"failsafe":0,"rx_inv":0,"frames":120,"mode":"AUTO","frame":"body","speed_pct":45,"ch":[992,992,172,992,172,992,172,172,880,172]}}',
   },
 ];

@@ -2,6 +2,7 @@ import {
   BridgeMeta,
   BridgePortInfo,
   LogEntry,
+  ManualVelFrame,
   MockFaultConfig,
   PROTOCOL_VERSION,
   ProtocolFrame,
@@ -12,7 +13,7 @@ import {
   WorldPoint,
 } from '../types';
 import { MockH7Device, MOCK_H7_PORT_PATH } from '../../server/mockH7Device.mjs';
-import { parseIncomingProtocolLine, validateOutgoingFrame } from './protocolSchema';
+import { MANUAL_VEL_LIMITS, parseIncomingProtocolLine, validateOutgoingFrame } from './protocolSchema';
 import { FW_CFG } from './constants';
 import { degToRad } from './coords';
 
@@ -771,6 +772,39 @@ export class H7SerialClient {
       }
     }
     return this.sendFrame('START', payload);
+  }
+
+  /** 发送手动速度遥控 MANUAL_VEL（默认静默不刷底部串口日志，避免 10~15Hz 高频发包拖卡界面） */
+  async sendManualVel(
+    vx: number,
+    vy: number,
+    wz: number,
+    frame: ManualVelFrame = 'body',
+    ttlMs = 300,
+    options?: { silent?: boolean }
+  ): Promise<number> {
+    const clamp = (v: number, lim: number) =>
+      Math.max(-lim, Math.min(lim, Number.isFinite(v) ? v : 0));
+    const safeVx = Number(clamp(vx, MANUAL_VEL_LIMITS.MAX_VX).toFixed(3));
+    const safeVy = Number(clamp(vy, MANUAL_VEL_LIMITS.MAX_VY).toFixed(3));
+    const safeWz = Number(clamp(wz, MANUAL_VEL_LIMITS.MAX_WZ).toFixed(3));
+    const safeTtl = Math.max(100, Math.min(1500, Math.round(Number.isFinite(ttlMs) ? ttlMs : 300)));
+    return this.sendFrame(
+      'MANUAL_VEL',
+      {
+        vx: safeVx,
+        vy: safeVy,
+        wz: safeWz,
+        frame: frame === 'field' ? 'field' : 'body',
+        ttl_ms: safeTtl,
+      },
+      { silent: options?.silent ?? true }
+    );
+  }
+
+  /** 请求查询 HT-10A SBUS 10 通道状态快照（H7 回报 RC_STATE） */
+  async sendReqRc(options?: { silent?: boolean }): Promise<number> {
+    return this.sendFrame('REQ_RC', {}, { silent: options?.silent ?? false });
   }
 
   async sendReqStatus(): Promise<number> {

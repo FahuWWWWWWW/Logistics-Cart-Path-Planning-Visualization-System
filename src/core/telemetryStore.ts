@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import {
   FsmState,
   HardwareDiagState,
+  RcStateData,
   ScaraState,
   TelemetryState,
   WorldPoint,
@@ -66,6 +67,7 @@ class TelemetryStore {
   readonly fsmCell = new SubscribableCell<FsmState | null>(null);
   readonly hwDiagCell = new SubscribableCell<HardwareDiagState | null>(null);
   readonly diagHistoryCell = new SubscribableCell<DiagSamplePoint[]>([]);
+  readonly rcStateCell = new SubscribableCell<RcStateData | null>(null);
 
   setTelemetry(next: TelemetryState): void {
     this.telemetryCell.set(next);
@@ -115,12 +117,17 @@ class TelemetryStore {
     this.diagHistoryCell.set([]);
   }
 
+  setRcState(next: RcStateData | null): void {
+    this.rcStateCell.set(next);
+  }
+
   resetOnDisconnect(): void {
     this.telemetryCell.set(INITIAL_TELEMETRY);
     this.scaraCell.set(null);
     this.fsmCell.set(null);
     this.hwDiagCell.set(null);
     this.diagHistoryCell.set([]);
+    this.rcStateCell.set(null);
   }
 }
 
@@ -171,5 +178,13 @@ export function useDiagHistory(): DiagSamplePoint[] {
     telemetryStore.diagHistoryCell.subscribe,
     telemetryStore.diagHistoryCell.get,
     telemetryStore.diagHistoryCell.get
+  );
+}
+
+export function useRcState(): RcStateData | null {
+  return useSyncExternalStore(
+    telemetryStore.rcStateCell.subscribe,
+    telemetryStore.rcStateCell.get,
+    telemetryStore.rcStateCell.get
   );
 }

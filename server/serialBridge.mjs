@@ -21,7 +21,8 @@ function isAlwaysAllowedTxLine(line, priority = false) {
       type === 'EMERGENCY_STOP' ||
       type === 'PING' ||
       type === 'REQ_DIAG' ||
-      type === 'REQ_BLACKBOX'
+      type === 'REQ_BLACKBOX' ||
+      type === 'REQ_RC'
     ) {
       return true;
     }

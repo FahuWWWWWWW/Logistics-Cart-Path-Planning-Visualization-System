@@ -101,6 +101,19 @@ export class MockH7Device {
       error_msg: '',
     };
 
+    // 手动键盘/摇杆速度指令（300ms 看门狗超时刹停）与 SBUS 10 通道仿真状态
+    this.manualVel = { vx: 0, vy: 0, wz: 0, frame: 'body', expiresAtMs: 0 };
+    this.rcState = {
+      online: 1,
+      failsafe: 0,
+      rx_inv: 0,
+      frames: 120,
+      mode: 'AUTO',
+      frame: 'body',
+      speed_pct: 45,
+      ch: [992, 992, 172, 992, 172, 992, 172, 172, 880, 172],
+    };
+
     // 故障注入开关
     this.faults = {
       dropAck: false,
@@ -326,6 +339,26 @@ export class MockH7Device {
           m.seq
         );
       }
+    } else if (this.matchPhase !== 3 && this.manualVel.expiresAtMs > 0) {
+      if (Date.now() <= this.manualVel.expiresAtMs) {
+        let wx = this.manualVel.vx;
+        let wy = this.manualVel.vy;
+        if (this.manualVel.frame === 'body') {
+          const rad = (this.pose.yawDeg * Math.PI) / 180;
+          const c = Math.cos(rad);
+          const s = Math.sin(rad);
+          wx = this.manualVel.vx * c - this.manualVel.vy * s;
+          wy = this.manualVel.vx * s + this.manualVel.vy * c;
+        }
+        this.pose.x = Math.max(0.15, Math.min(2.25, this.pose.x + wx * dt));
+        this.pose.y = Math.max(0.15, Math.min(2.25, this.pose.y + wy * dt));
+        let nextYaw = this.pose.yawDeg + (this.manualVel.wz * 180 * dt) / Math.PI;
+        while (nextYaw > 180) nextYaw -= 360;
+        while (nextYaw <= -180) nextYaw += 360;
+        this.pose.yawDeg = nextYaw;
+      } else {
+        this.manualVel = { vx: 0, vy: 0, wz: 0, frame: this.manualVel.frame, expiresAtMs: 0 };
+      }
     }
 
     this.emitTelemetry();
@@ -355,6 +388,7 @@ export class MockH7Device {
 
       case 'EMERGENCY_STOP':
         this.activeMotion = null;
+        this.manualVel = { vx: 0, vy: 0, wz: 0, frame: 'body', expiresAtMs: 0 };
         this.matchPhase = 3; // ERROR / 保护
         this.scara.busy = false;
         this.fsm = {
@@ -768,6 +802,42 @@ export class MockH7Device {
         }
         this.emitAck(seq, true, `fsm ${cmd} ok`, { cmd: 'FSM_CMD' });
         this.emitFrame('FSM_STATE', { ...this.fsm }, seq);
+        break;
+      }
+
+      case 'MANUAL_VEL': {
+        if (this.activeMotion || this.matchPhase === 2 || this.rcState.mode === 'RC') {
+          this.emitAck(seq, false, 'manual_vel_blocked', { cmd: 'MANUAL_VEL' });
+          break;
+        }
+        const vx = Math.max(-1.0, Math.min(1.0, Number(d.vx) || 0));
+        const vy = Math.max(-0.68, Math.min(0.68, Number(d.vy) || 0));
+        const wz = Math.max(-2.4, Math.min(2.4, Number(d.wz) || 0));
+        const frame = d.frame === 'field' ? 'field' : 'body';
+        const ttlMs = Math.max(100, Math.min(1500, Math.round(Number(d.ttl_ms) || 300)));
+        this.manualVel = {
+          vx,
+          vy,
+          wz,
+          frame,
+          expiresAtMs: Math.abs(vx) < 1e-4 && Math.abs(vy) < 1e-4 && Math.abs(wz) < 1e-4 ? 0 : Date.now() + ttlMs,
+        };
+        if (d.ack === 1 || d.ack === true) {
+          this.emitAck(seq, true, 'manual_vel ok', { cmd: 'MANUAL_VEL' });
+        }
+        break;
+      }
+
+      case 'REQ_RC': {
+        this.rcState.frames += 1;
+        this.emitFrame(
+          'RC_STATE',
+          {
+            ...this.rcState,
+            ch: [...this.rcState.ch],
+          },
+          seq
+        );
         break;
       }
 

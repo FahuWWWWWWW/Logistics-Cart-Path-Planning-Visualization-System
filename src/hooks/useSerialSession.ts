@@ -9,6 +9,7 @@ import {
   LidarCtrlAction,
   LidarStatusData,
   LogEntry,
+  ManualVelFrame,
   MockFaultConfig,
   ParkingId,
   ProtocolFrame,
@@ -28,6 +29,7 @@ import {
   parseLidarCalibData,
   parseLidarScanData,
   parseLidarStatusData,
+  parseRcStateData,
   parseScaraStateData,
   parseTelemetryData,
 } from '../core/protocolSchema';
@@ -173,6 +175,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
 
   const autoRecordRef = useRef<boolean>(true);
   autoRecordRef.current = autoRecord;
+  const lastManualBlockedToastRef = useRef<number>(0);
 
   const lidarListenersRef = useRef<
     Set<{
@@ -545,6 +548,11 @@ export function useSerialSession(options: UseSerialSessionOptions) {
           break;
         }
 
+        case 'RC_STATE': {
+          telemetryStore.setRcState(parseRcStateData(d));
+          break;
+        }
+
         case 'LIDAR_STATUS': {
           const st = parseLidarStatusData(d);
           for (const listener of lidarListenersRef.current) {
@@ -588,6 +596,14 @@ export function useSerialSession(options: UseSerialSessionOptions) {
           const ack = parseAckData(frame);
           const { msg, ok } = ack;
           setLastAck(ack);
+
+          if (!ok && msg === 'manual_vel_blocked') {
+            const now = Date.now();
+            if (now - lastManualBlockedToastRef.current >= 1500) {
+              lastManualBlockedToastRef.current = now;
+              onToast?.('手动遥控被 H7 拦截（自动跑图或硬件遥控器已接管）', 'warning');
+            }
+          }
 
           const ctx = runnerRef.current;
           if (ctx.active && ctx.phase === 'waiting_ack' && ctx.expectedAckSeq === frame.seq) {
@@ -1026,6 +1042,43 @@ function pickPreferredMcuPort(ports: BridgePortInfo[]): string {
     [client, onToast]
   );
 
+  const sendManualVel = useCallback(
+    async (
+      vx: number,
+      vy: number,
+      wz: number,
+      frame: ManualVelFrame = 'body',
+      ttlMs = 300,
+      silent = true
+    ) => {
+      if (!client.isConnected()) return;
+      try {
+        await client.sendManualVel(vx, vy, wz, frame, ttlMs, { silent });
+      } catch (err: any) {
+        const now = Date.now();
+        if (now - lastManualBlockedToastRef.current >= 1500) {
+          lastManualBlockedToastRef.current = now;
+          onToast?.(`遥控指令发送失败: ${err?.message ?? err}`, 'warning');
+        }
+      }
+    },
+    [client, onToast]
+  );
+
+  const sendReqRc = useCallback(
+    async (silent = false) => {
+      if (!client.isConnected()) return;
+      try {
+        await client.sendReqRc({ silent });
+      } catch (err: any) {
+        if (!silent) {
+          onToast?.(`查询 SBUS 状态失败: ${err?.message ?? err}`, 'warning');
+        }
+      }
+    },
+    [client, onToast]
+  );
+
   /** 一键将当前路线组（1~16 段）原子写入 STM32 外部 W25Q64 Flash（掉电保存，免编译 5 秒换图） */
   const saveRouteToFlash = useCallback(
     async (params: {
@@ -1446,6 +1499,8 @@ function pickPreferredMcuPort(ports: BridgePortInfo[]): string {
     sendTargetPose,
     sendArmOffset,
     sendLidarCtrl,
+    sendManualVel,
+    sendReqRc,
     sendRawLine,
     mcuAutoConnectOnBoot,
     setMcuAutoConnectOnBoot,

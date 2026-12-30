@@ -2,7 +2,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { SerialBridge } from '../server/serialBridge.mjs';
 import { QrSerialBridge } from '../server/qrBridge.mjs';
 import { MOCK_H7_PORT_PATH } from '../server/mockH7Device.mjs';
-import { parseBlackboxData, parseIncomingProtocolLine, parseLidarCalibData, parseLidarScanData } from '../src/core/protocolSchema';
+import {
+  parseBlackboxData,
+  parseIncomingProtocolLine,
+  parseLidarCalibData,
+  parseLidarScanData,
+  parseRcStateData,
+} from '../src/core/protocolSchema';
 import { evaluateLidarReplanSafety, mapCyqmScanToField } from '../src/core/cyqmLidar';
 import { createBuiltinRouteGroups } from '../src/core/routeGroupBuilder';
 
@@ -289,5 +295,48 @@ describe('SerialBridge + MOCK://STM32H7 + QrSerialBridge 全链路协议集成�
     expect(lastCalib.online).toBe(true);
     expect(lastCalib.z1.valid).toBe(true);
     expect(lastCalib.z2.valid).toBe(true);
+  });
+
+  it('MANUAL_VEL 手动遥控挪车（积分/TTL自动停/自动跑图拦截）与 REQ_RC -> RC_STATE 10 通道查询闭环', async () => {
+    const bridge = await createFastMockBridge();
+    const frames: Array<{ type: string; data: Record<string, any> }> = [];
+    bridge.onRxLine((line: string) => {
+      const p = parseIncomingProtocolLine(line);
+      if (p.ok && p.frame) frames.push(p.frame);
+    });
+
+    // 1. REQ_RC 返回完整 10 通道快照
+    await bridge.sendJsonFrame('REQ_RC', {});
+    const rcFrame = [...frames].reverse().find((f) => f.type === 'RC_STATE');
+    expect(rcFrame).toBeDefined();
+    const rc = parseRcStateData(rcFrame!.data);
+    expect(rc.ch).toHaveLength(10);
+    expect(rc.frames).toBeGreaterThanOrEqual(1);
+
+    // 2. MANUAL_VEL 在场地无头系下向顶墙 (+vy) 推进并积分更新里程计
+    const startX = bridge.mockDevice.pose.x;
+    const startY = bridge.mockDevice.pose.y;
+    const ackBefore = frames.filter((f) => f.type === 'ACK').length;
+    await bridge.sendJsonFrame('MANUAL_VEL', { vx: -0.5, vy: 0.4, wz: 0, frame: 'field', ttl_ms: 200 });
+    expect(frames.filter((f) => f.type === 'ACK').length).toBe(ackBefore); // 默认静默不回 ACK
+
+    bridge.mockDevice.tick(0.1);
+    expect(bridge.mockDevice.pose.x).toBeLessThan(startX);
+    expect(bridge.mockDevice.pose.y).toBeGreaterThan(startY);
+
+    // 3. TTL 超时后自动刹停归零
+    await new Promise((r) => setTimeout(r, 230));
+    const settledX = bridge.mockDevice.pose.x;
+    const settledY = bridge.mockDevice.pose.y;
+    bridge.mockDevice.tick(0.1);
+    expect(bridge.mockDevice.pose.x).toBeCloseTo(settledX, 4);
+    expect(bridge.mockDevice.pose.y).toBeCloseTo(settledY, 4);
+
+    // 4. 自动跑图态下发 MANUAL_VEL 必须回 manual_vel_blocked
+    await bridge.sendJsonFrame('START', { parking: 1, route_idx: 0 });
+    await bridge.sendJsonFrame('MANUAL_VEL', { vx: 0.35, vy: 0, wz: 0, frame: 'body', ttl_ms: 300 });
+    const blockedAck = [...frames].reverse().find((f) => f.type === 'ACK' && f.data.msg === 'manual_vel_blocked');
+    expect(blockedAck).toBeDefined();
+    expect(blockedAck!.data.status).toBe(1);
   });
 });

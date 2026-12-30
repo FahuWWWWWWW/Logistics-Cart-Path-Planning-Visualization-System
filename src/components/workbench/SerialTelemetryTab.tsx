@@ -6,6 +6,7 @@ import SectionErrorBoundary from '../SectionErrorBoundary';
 import { SerialConnectionCard } from './serial/SerialConnectionCard';
 import { QrSerialCard } from './serial/QrSerialCard';
 import { TelemetryOverviewCard } from './serial/TelemetryOverviewCard';
+import { ManualControlCard } from './serial/ManualControlCard';
 import { LidarScanCard } from './serial/LidarScanCard';
 import { RouteDispatchCard } from './serial/RouteDispatchCard';
 import { TelemetryRecordingCard } from './serial/TelemetryRecordingCard';
@@ -57,6 +58,10 @@ const SerialTelemetryTab: React.FC<SerialTelemetryTabProps> = ({
 
       <SectionErrorBoundary name="实时遥测" compact>
         <TelemetryOverviewCard />
+      </SectionErrorBoundary>
+
+      <SectionErrorBoundary name="键盘遥控与 SBUS 监视" compact>
+        <ManualControlCard />
       </SectionErrorBoundary>
 
       <SectionErrorBoundary name="启停区 CYQM 雷达扫障" compact>

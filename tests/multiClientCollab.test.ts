@@ -99,6 +99,28 @@ describe('multiClientCollab: 视觉 + 电控 + 树莓派多端协同主控锁与
     expect(blockedRes.kind).toBe('error');
     expect(blockedRes.code).toBe('READONLY_CLIENT');
 
+    // 3b. 只读端发 REQ_RC 放行，发 MANUAL_VEL 硬拦截
+    const reqRcLine = JSON.stringify({
+      ver: '1.0.0',
+      type: 'REQ_RC',
+      seq: 15,
+      ts: Date.now(),
+      data: {},
+    });
+    const reqRcRes = await sendReq(wsVision, 15, { kind: 'tx', line: reqRcLine });
+    expect(reqRcRes.kind).toBe('tx_ok');
+
+    const manualVelLine = JSON.stringify({
+      ver: '1.0.0',
+      type: 'MANUAL_VEL',
+      seq: 16,
+      ts: Date.now(),
+      data: { vx: 0.35, vy: 0, wz: 0, frame: 'body', ttl_ms: 300 },
+    });
+    const manualBlocked = await sendReq(wsVision, 16, { kind: 'tx', line: manualVelLine });
+    expect(manualBlocked.kind).toBe('error');
+    expect(manualBlocked.code).toBe('READONLY_CLIENT');
+
     // 4. 视觉只读端拍急停 EMERGENCY_STOP → 必须 100% 放行！
     const estopLine = JSON.stringify({
       ver: '1.0.0',

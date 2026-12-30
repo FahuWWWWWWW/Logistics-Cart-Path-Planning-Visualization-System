@@ -7,14 +7,22 @@ import {
   LidarCalibData,
   LidarCalibZonePose,
   LidarStatusData,
+  ManualVelFrame,
   PROTOCOL_VERSION,
   ProtocolFrame,
+  RcStateData,
   ScaraState,
   TelemetryState,
 } from '../types/protocol';
 import type { CyqmLidarObstacleRaw, CyqmLidarScanPayload } from './cyqmLidar';
 
 export const MAX_PROTOCOL_LINE_BYTES = 2048;
+
+export const MANUAL_VEL_LIMITS = {
+  MAX_VX: 1.0,
+  MAX_VY: 0.68,
+  MAX_WZ: 2.4,
+} as const;
 
 export interface ParsedProtocolLine {
   ok: boolean;
@@ -370,6 +378,34 @@ export function parseLidarCalibData(
   };
 }
 
+/** 安全提取 HT-10A SBUS 10 通道监视快照 RC_STATE */
+export function parseRcStateData(
+  data: Record<string, unknown> | null | undefined,
+  nowMs = Date.now()
+): RcStateData {
+  const d = data && typeof data === 'object' ? data : {};
+  const rawFrame = safeString(d.frame, 'body').trim().toLowerCase();
+  const frame: ManualVelFrame = rawFrame === 'field' ? 'field' : 'body';
+  const rawCh = Array.isArray(d.ch) ? d.ch : [];
+  const ch: number[] = [];
+  for (let i = 0; i < 10; i++) {
+    const val = Math.round(finiteNumber(rawCh[i], 992));
+    ch.push(Math.max(0, Math.min(2047, val)));
+  }
+
+  return {
+    online: safeBool(d.online, false),
+    failsafe: safeBool(d.failsafe, false),
+    rxInv: safeBool(d.rx_inv, false),
+    frames: Math.max(0, Math.trunc(finiteNumber(d.frames, 0))),
+    mode: safeString(d.mode, 'AUTO').trim().toUpperCase() || 'AUTO',
+    frame,
+    speedPct: Math.max(0, Math.min(100, Math.round(finiteNumber(d.speed_pct, 0)))),
+    ch,
+    updatedAtMs: nowMs,
+  };
+}
+
 /**
  * 出站 TX 帧打包前校验：提前拦截非有限数字与超长帧，防止非法数据发往 STM32H7。
  */
@@ -404,6 +440,26 @@ export function validateOutgoingFrame(
       if (!Number.isFinite(Number(data.dx_mm)) || !Number.isFinite(Number(data.dy_mm))) {
         return { ok: false, error: 'ARM_OFFSET 有效偏置必须提供数值 dx_mm / dy_mm' };
       }
+    }
+  } else if (type === 'MANUAL_VEL') {
+    const vx = Number(data.vx);
+    const vy = Number(data.vy);
+    const wz = Number(data.wz);
+    if (!Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(wz)) {
+      return { ok: false, error: 'MANUAL_VEL 必须提供数值 vx / vy / wz' };
+    }
+    if (
+      Math.abs(vx) > MANUAL_VEL_LIMITS.MAX_VX + 1e-6 ||
+      Math.abs(vy) > MANUAL_VEL_LIMITS.MAX_VY + 1e-6 ||
+      Math.abs(wz) > MANUAL_VEL_LIMITS.MAX_WZ + 1e-6
+    ) {
+      return {
+        ok: false,
+        error: `MANUAL_VEL 超出安全上限 (|vx|≤${MANUAL_VEL_LIMITS.MAX_VX}, |vy|≤${MANUAL_VEL_LIMITS.MAX_VY}, |wz|≤${MANUAL_VEL_LIMITS.MAX_WZ})`,
+      };
+    }
+    if (data.frame !== undefined && data.frame !== 'body' && data.frame !== 'field') {
+      return { ok: false, error: 'MANUAL_VEL frame 仅支持 body 或 field' };
     }
   }
 
