@@ -303,7 +303,7 @@ const ManualRcWorkspace: React.FC = () => {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const wasMovingRef = useRef(false);
 
-  const canDrive = serial.isConnected && !serial.isReadonlyObserver;
+  const canDrive = serial.isConnected && !serial.isReadonlyObserver && !serial.isRcOverride;
 
   const stopTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -567,22 +567,46 @@ const ManualRcWorkspace: React.FC = () => {
             </div>
             <span
               className={`wb-badge font-mono-num text-[10px] w-[62px] justify-center whitespace-nowrap shrink-0 ${
-                driveEnabled && canDrive
-                  ? 'wb-badge-danger'
-                  : serial.isReadonlyObserver && serial.isConnected
-                    ? 'wb-badge-warning'
-                    : ''
+                serial.isRcOverride
+                  ? serial.rcMode === 'RC_ESTOP'
+                    ? 'wb-badge-danger'
+                    : 'wb-badge-warning'
+                  : driveEnabled && canDrive
+                    ? 'wb-badge-danger'
+                    : serial.isReadonlyObserver && serial.isConnected
+                      ? 'wb-badge-warning'
+                      : ''
               }`}
             >
               {!serial.isConnected
                 ? '离线'
-                : serial.isReadonlyObserver
-                  ? '只读锁'
-                  : driveEnabled
-                    ? 'ACTIVE'
-                    : 'OFF'}
+                : serial.isRcOverride
+                  ? serial.rcMode === 'RC_ESTOP'
+                    ? 'RC急停'
+                    : 'RC接管'
+                  : serial.isReadonlyObserver
+                    ? '只读锁'
+                    : driveEnabled
+                      ? 'ACTIVE'
+                      : 'OFF'}
             </span>
           </div>
+
+          {serial.isRcOverride && (
+            <div
+              className="px-2 py-1.5 border-2 text-[10.5px] font-bold flex items-center gap-1.5 shrink-0"
+              style={{
+                backgroundColor: serial.rcMode === 'RC_ESTOP' ? 'var(--color-poster-red)' : 'var(--warning-soft)',
+                borderColor: 'var(--border-strong)',
+                color: serial.rcMode === 'RC_ESTOP' ? 'var(--color-aged-paper)' : 'var(--color-ink)',
+              }}
+            >
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                航模遥控器最高权限接管中 ({serial.rcMode}) · 已锁定电脑键盘与点动输入
+              </span>
+            </div>
+          )}
 
           {serial.isConnected && serial.isReadonlyObserver && (
             <div

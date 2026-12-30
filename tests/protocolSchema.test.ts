@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isRcOverrideMode,
+  normalizeRcMode,
   parseAckData,
   parseBlackboxData,
   parseFsmStateData,
@@ -253,7 +255,7 @@ describe('protocolSchema 协议解析与防崩溃校验', () => {
     expect(rc.failsafe).toBe(false);
     expect(rc.rxInv).toBe(true);
     expect(rc.frames).toBe(120);
-    expect(rc.mode).toBe('RC');
+    expect(rc.mode).toBe('RC_MANUAL');
     expect(rc.frame).toBe('field');
     expect(rc.speedPct).toBe(100);
     expect(rc.ch).toHaveLength(10);
@@ -281,5 +283,25 @@ describe('protocolSchema 协议解析与防崩溃校验', () => {
     expect(
       validateOutgoingFrame('MANUAL_VEL', { vx: NaN, vy: 0, wz: 0 }).ok
     ).toBe(false);
+  });
+
+  it('TELEMETRY 解析 rc_online / rc_mode 且向后兼容旧版缺省固件；normalizeRcMode 与 isRcOverrideMode 判定准确', () => {
+    const legacy = parseTelemetryData({ vol: 24.1, odom_x: 1, odom_y: 2, yaw: 90 });
+    expect(legacy.rcOnline).toBe(false);
+    expect(legacy.rcMode).toBe('AUTO');
+
+    const rcManual = parseTelemetryData({ vol: 24.1, rc_online: 1, rc_mode: 'RC_MANUAL' });
+    expect(rcManual.rcOnline).toBe(true);
+    expect(rcManual.rcMode).toBe('RC_MANUAL');
+    expect(isRcOverrideMode(rcManual.rcMode)).toBe(true);
+
+    const rcEstop = parseTelemetryData({ vol: 24.1, rc_online: 1, rc_mode: 'RC_ESTOP' });
+    expect(rcEstop.rcMode).toBe('RC_ESTOP');
+    expect(isRcOverrideMode(rcEstop.rcMode)).toBe(true);
+
+    expect(normalizeRcMode('RC')).toBe('RC_MANUAL');
+    expect(normalizeRcMode('HOST_MANUAL')).toBe('HOST_MANUAL');
+    expect(isRcOverrideMode('HOST_MANUAL')).toBe(false);
+    expect(normalizeRcMode('UNKNOWN_STR')).toBe('AUTO');
   });
 });

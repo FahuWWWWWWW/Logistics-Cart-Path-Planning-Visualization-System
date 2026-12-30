@@ -264,6 +264,17 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
 
   useEffect(() => clearLaunchTimers, [clearLaunchTimers]);
 
+  // 航模遥控器最高权限接管时：立即清零扫障倒计时、校准进度与非就绪相位，避免 7 寸屏残留卡死
+  useEffect(() => {
+    if (!serial.isRcOverride) return;
+    clearLaunchTimers();
+    setLidarCalibFrame(null);
+    if (launchPhase !== 'ready') {
+      setLaunchPhase('ready');
+      setLidarFrameCount(0);
+    }
+  }, [serial.isRcOverride, launchPhase, clearLaunchTimers]);
+
   // 动态路线快照：跟随 7 寸屏选中的 P1/P2 与实车雷达障碍即时重算 8 段路径与 SAT 碰撞报告
   const routeSnapshot = useMemo(() => {
     const base = initialStore.activeGroup;
@@ -541,6 +552,10 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
         pushToast('H7 串口未连接，无法执行雷达维护指令', 'warning');
         return;
       }
+      if (serial.isRcOverride && (action === 'extend' || action === 'calibrate')) {
+        pushToast(`航模遥控器接管中 (${serial.rcMode})，禁止执行伸出/校准`, 'warning');
+        return;
+      }
       const servoMs = initialStore.missionCfg.lidarServoExtendMs ?? 300;
       if (action === 'calibrate') {
         setLidarCalibFrame(0);
@@ -561,6 +576,15 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
   /** 7 寸屏按住 0.5s 确认发车入口（若此时控制权临时在 PC 端，先自动抢回赛场发车唯一主控再发车） */
   const handleLaunchConfirmed = useCallback(async () => {
     clearLaunchTimers();
+    if (serial.isRcOverride) {
+      pushToast(
+        serial.rcMode === 'RC_ESTOP'
+          ? '航模遥控器硬急停锁车中 (RC_ESTOP)，请先拨回 AUTO 再发车'
+          : '航模遥控器已接管 (RC_MANUAL)，请先拨回 AUTO 再发车',
+        serial.rcMode === 'RC_ESTOP' ? 'error' : 'warning'
+      );
+      return;
+    }
     if (serial.isConnected && serial.isReadonlyObserver) {
       await serial.claimControl('Pi 7寸屏');
     }
@@ -604,6 +628,8 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
     initialStore.missionCfg.lidarServoExtendMs,
     initialStore.missionCfg.lidarScanTimeoutMs,
     serial.isConnected,
+    serial.isRcOverride,
+    serial.rcMode,
     serial.isReadonlyObserver,
     serial.claimControl,
     serial.client,
@@ -808,6 +834,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
                   frameCount={lidarFrameCount}
                   calibInfo={lidarCalibInfo}
                   calibFrame={lidarCalibFrame}
+                  rcOverrideMode={serial.isRcOverride ? serial.rcMode : null}
                   onLidarCtrl={handlePiLidarCtrl}
                   onLaunchConfirmed={handleLaunchConfirmed}
                   onResetNewRun={handleResetNewRun}

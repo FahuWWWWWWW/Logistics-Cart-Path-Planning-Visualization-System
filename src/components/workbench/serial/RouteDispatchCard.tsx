@@ -86,6 +86,8 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
   const {
     isConnected,
     isReadonlyObserver,
+    isRcOverride,
+    rcMode,
     sharedRouteMeta,
     publishRouteStoreToBridge,
     fetchRouteStoreFromBridge,
@@ -102,6 +104,7 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
   } = serial;
 
   const writeLocked = !isConnected || isReadonlyObserver;
+  const motionLocked = writeLocked || isRcOverride;
 
   const handlePublishRoutesToCar = async () => {
     setRouteSyncBusy(true);
@@ -177,10 +180,28 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
           </span>
         </div>
 
+        {isRcOverride && (
+          <div
+            className="px-2 py-1.5 border text-[10.5px] font-bold flex items-center gap-1.5"
+            style={{
+              backgroundColor: rcMode === 'RC_ESTOP' ? 'var(--danger-soft)' : 'var(--warning-soft)',
+              borderColor: rcMode === 'RC_ESTOP' ? 'var(--danger)' : 'var(--warning)',
+              color: rcMode === 'RC_ESTOP' ? 'var(--danger)' : 'var(--color-ink)',
+            }}
+          >
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {rcMode === 'RC_ESTOP'
+                ? '航模遥控器硬急停锁车 (RC_ESTOP) · 运动/发车已锁定（仍可烧录 Flash、查黑匣子与急停）'
+                : '航模遥控器已接管 (RC_MANUAL) · 运动/发车已锁定（拨回 AUTO 恢复）'}
+            </span>
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-1.5">
           <button
             onClick={() => onStartSequentialRace(0)}
-            disabled={writeLocked || isRunnerActive}
+            disabled={motionLocked || isRunnerActive}
             className="wb-btn wb-btn-primary"
           >
             <Play className="w-3.5 h-3.5" />
@@ -188,7 +209,7 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
           </button>
           <button
             onClick={() => onSendSingleSegment(planner.segments[planner.selectedSegmentIndex])}
-            disabled={writeLocked || !planner.segments[planner.selectedSegmentIndex]}
+            disabled={motionLocked || !planner.segments[planner.selectedSegmentIndex]}
             className="wb-btn"
           >
             <Send className="w-3.5 h-3.5" />
@@ -233,7 +254,7 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
                     .sendStart(parkNum, startTarget.routeIdx)
                     .catch(() => {})
                 }
-                disabled={writeLocked}
+                disabled={motionLocked}
                 className={`wb-btn text-[11px] ${startTarget.isFlashSlot ? 'wb-btn-cyan' : ''}`}
                 title={
                   startTarget.isFlashSlot
@@ -576,7 +597,7 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
         </div>
         <button
           onClick={() => sendTargetPose(targetX, targetY, targetYaw)}
-          disabled={!isConnected}
+          disabled={motionLocked}
           className="wb-btn w-full"
         >
           <Crosshair className="w-3.5 h-3.5" />

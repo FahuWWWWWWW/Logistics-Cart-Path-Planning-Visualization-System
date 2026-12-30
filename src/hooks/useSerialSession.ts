@@ -13,6 +13,7 @@ import {
   MockFaultConfig,
   ParkingId,
   ProtocolFrame,
+  RcControlMode,
   RouteSegmentConfig,
   RouteStoreUpdateNotice,
   SerialConfig,
@@ -22,6 +23,7 @@ import {
 import { MOCK_H7_PORT_PATH } from '../../server/mockH7Device.mjs';
 import { H7SerialClient } from '../core/serialProtocol';
 import {
+  isRcOverrideMode,
   parseAckData,
   parseBlackboxData,
   parseFsmStateData,
@@ -34,7 +36,7 @@ import {
   parseTelemetryData,
 } from '../core/protocolSchema';
 import type { CyqmLidarScanPayload } from '../core/cyqmLidar';
-import { telemetryStore } from '../core/telemetryStore';
+import { telemetryStore, useRcAuthority } from '../core/telemetryStore';
 import { dist2d } from '../core/coords';
 import { downloadTextFile } from '../core/exporter';
 import { encodeSegmentTaskWord } from '../core/missionPlaybook';
@@ -176,6 +178,10 @@ export function useSerialSession(options: UseSerialSessionOptions) {
   const autoRecordRef = useRef<boolean>(true);
   autoRecordRef.current = autoRecord;
   const lastManualBlockedToastRef = useRef<number>(0);
+  const lastRcOverrideToastRef = useRef<number>(0);
+  const lastRcModeRef = useRef<RcControlMode>('AUTO');
+  const rcAuth = useRcAuthority();
+  const isRcOverride = isConnected && isRcOverrideMode(rcAuth.mode);
 
   const lidarListenersRef = useRef<
     Set<{
@@ -426,6 +432,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
         telemetryStore.patchTelemetry((prev) => ({ ...prev, connected: true }));
       } else {
         telemetryStore.resetOnDisconnect();
+        lastRcModeRef.current = 'AUTO';
         setMockFaults(DEFAULT_MOCK_FAULTS);
         stopSequentialRace('串口断开，已终止联调');
         if (recordBufRef.current.active) {
@@ -433,6 +440,28 @@ export function useSerialSession(options: UseSerialSessionOptions) {
         }
       }
     });
+
+    const handleRcModeTransition = (nextMode: RcControlMode) => {
+      const prevMode = lastRcModeRef.current;
+      lastRcModeRef.current = nextMode;
+      const wasOverride = isRcOverrideMode(prevMode);
+      const nowOverride = isRcOverrideMode(nextMode);
+      if (!wasOverride && nowOverride) {
+        if (runnerRef.current.active) {
+          stopSequentialRace(
+            nextMode === 'RC_ESTOP' ? '遥控器已触发硬急停锁车，已中止联调' : '航模遥控器已接管底盘，已中止联调'
+          );
+        }
+        onToast?.(
+          nextMode === 'RC_ESTOP'
+            ? '航模遥控器处于硬急停锁车态 (RC_ESTOP)，上位机运动指令已全部锁定'
+            : '航模遥控器已接管控制权 (RC_MANUAL)，上位机运动指令已全部锁定',
+          nextMode === 'RC_ESTOP' ? 'error' : 'warning'
+        );
+      } else if (wasOverride && !nowOverride) {
+        onToast?.('航模遥控器已拨回 AUTO，上位机控制权限已恢复', 'info');
+      }
+    };
 
     const unsubFrame = client.onFrame((frame: ProtocolFrame) => {
       const d = frame.data ?? {};
@@ -449,6 +478,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
 
           telemetryStore.setTelemetry(parsedTel);
           telemetryStore.appendTrailPoint(x, y);
+          handleRcModeTransition(parsedTel.rcMode);
 
           // 以 MCU 真实 10Hz TELEMETRY 的 picked/placed 同步基础抓放分（若有精确 PLACED 帧则自动保留环数加分）
           if (picked > 0 || placed > 0) {
@@ -549,7 +579,9 @@ export function useSerialSession(options: UseSerialSessionOptions) {
         }
 
         case 'RC_STATE': {
-          telemetryStore.setRcState(parseRcStateData(d));
+          const rcParsed = parseRcStateData(d);
+          telemetryStore.setRcState(rcParsed);
+          handleRcModeTransition(rcParsed.mode);
           break;
         }
 
@@ -602,6 +634,17 @@ export function useSerialSession(options: UseSerialSessionOptions) {
             if (now - lastManualBlockedToastRef.current >= 1500) {
               lastManualBlockedToastRef.current = now;
               onToast?.('手动遥控被 H7 拦截（自动跑图或硬件遥控器已接管）', 'warning');
+            }
+          } else if (!ok && (msg === 'rc_override_active' || msg === 'rc_estop_active')) {
+            const now = Date.now();
+            if (now - lastRcOverrideToastRef.current >= 1500) {
+              lastRcOverrideToastRef.current = now;
+              onToast?.(
+                msg === 'rc_estop_active'
+                  ? '指令被 H7 拦截：航模遥控器处于硬急停锁车态 (RC_ESTOP)'
+                  : '指令被 H7 拦截：航模遥控器当前拥有最高控制权',
+                msg === 'rc_estop_active' ? 'error' : 'warning'
+              );
             }
           }
 
@@ -1482,6 +1525,9 @@ function pickPreferredMcuPort(ports: BridgePortInfo[]): string {
     setSerialConfig,
     isConnected,
     isMockSession,
+    rcMode: rcAuth.mode,
+    rcOnline: rcAuth.online,
+    isRcOverride,
     mockFaults,
     updateMockFaults,
     resetMockDevice,

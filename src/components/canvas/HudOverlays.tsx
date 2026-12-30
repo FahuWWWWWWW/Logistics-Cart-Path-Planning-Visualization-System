@@ -33,6 +33,7 @@ import {
 } from '../icons/ConstructivismIcons';
 import { BlackboxReport, isElectronDesktop, MATCH_PHASE_LABELS, SerialTransportMode, TelemetryState, WorkbenchRole } from '../../types';
 import { FW_CFG } from '../../core/constants';
+import { isRcOverrideMode } from '../../core/protocolSchema';
 import { getVisionStreamUrl, VisionHealthResponse, VisionViewType } from '../../core/visionClient';
 import { PlaybackPose } from '../../hooks/usePlayback';
 import { Theme } from '../../hooks/useTheme';
@@ -579,6 +580,21 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
             </span>
           )}
         </span>
+
+        {isSerialConnected && isRcOverrideMode(telemetry.rcMode) && (
+          <span
+            className={`wb-badge text-[10px] sm:text-[11px] whitespace-nowrap shrink-0 ${
+              telemetry.rcMode === 'RC_ESTOP' ? 'wb-badge-danger' : 'wb-badge-warning'
+            }`}
+            title={
+              telemetry.rcMode === 'RC_ESTOP'
+                ? 'HT-10A 遥控器 SWA 处于硬急停锁车态，上位机发车/运动指令已锁定'
+                : 'HT-10A 遥控器已接管底盘控制权，上位机发车/运动指令已锁定'
+            }
+          >
+            {telemetry.rcMode === 'RC_ESTOP' ? '遥控急停' : '遥控接管'}
+          </span>
+        )}
 
         {showConnectInline && (
           <button

@@ -215,6 +215,8 @@ export interface TelemetryState {
   odomY: number;            // 世界 Y (m)
   yawDeg: number;           // 双 IMU 融合航向角 (°)
   hasPose: boolean;
+  rcOnline: boolean;        // HT-10A SBUS 接收机在线状态
+  rcMode: RcControlMode;    // 控制归属模式 (RC_ESTOP > RC_MANUAL > AUTO/HOST_MANUAL)
 }
 
 /** 草案：并联 SCARA 机械臂实时状态（Phase 3 对接） */
@@ -257,13 +259,16 @@ export interface HardwareDiagState {
 /** 底盘手动速度遥控坐标系：车体有头系 / 场地无头系 */
 export type ManualVelFrame = 'body' | 'field';
 
+/** 控制归属权模式（优先级：RC_ESTOP > RC_MANUAL > AUTO / HOST_MANUAL） */
+export type RcControlMode = 'AUTO' | 'RC_MANUAL' | 'RC_ESTOP' | 'HOST_MANUAL';
+
 /** HT-10A SBUS 10 通道实时监视快照（REQ_RC → RC_STATE） */
 export interface RcStateData {
   online: boolean;
   failsafe: boolean;
   rxInv: boolean;
   frames: number;
-  mode: string;
+  mode: RcControlMode;
   frame: ManualVelFrame;
   speedPct: number;
   ch: number[];
@@ -460,8 +465,10 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
       { field: 'odom_x', type: 'number', required: true, desc: '世界 X 坐标 (m)' },
       { field: 'odom_y', type: 'number', required: true, desc: '世界 Y 坐标 (m)' },
       { field: 'yaw', type: 'number', required: true, desc: '融合航向角 (°，CCW 为正)' },
+      { field: 'rc_online', type: '0|1', required: false, desc: 'HT-10A SBUS 接收机是否在线（兼容旧版缺省为 0）' },
+      { field: 'rc_mode', type: 'string', required: false, desc: 'AUTO | HOST_MANUAL | RC_MANUAL | RC_ESTOP' },
     ],
-    example: '{"ver":"1.0.0","type":"TELEMETRY","seq":0,"ts":12345,"data":{"vol":24.12,"match_phase":1,"picked":0,"placed":0,"odom_x":2.250,"odom_y":0.150,"yaw":180.000}}',
+    example: '{"ver":"1.0.0","type":"TELEMETRY","seq":0,"ts":12345,"data":{"vol":24.12,"match_phase":1,"picked":0,"placed":0,"odom_x":2.250,"odom_y":0.150,"yaw":180.000,"rc_online":0,"rc_mode":"AUTO"}}',
   },
   {
     type: 'STATUS',
@@ -635,7 +642,7 @@ export const STM32_PROTOCOL_DOCS: ProtocolDocItem[] = [
     description: '回报 SBUS-A 接收机在线状态、失控保护、反相标志、累计帧数、驾驶模式与 CH1~CH10 原始值 (172~1811)。',
     fields: [
       { field: 'online / failsafe / rx_inv', type: '0 | 1', required: true, desc: '在线 / 失控保护 / 信号反相' },
-      { field: 'mode / frame / speed_pct', type: 'string / string / number', required: true, desc: 'AUTO|RC 等模式、坐标系与速度挡位%' },
+      { field: 'mode / frame / speed_pct', type: 'string / string / number', required: true, desc: 'AUTO | HOST_MANUAL | RC_MANUAL | RC_ESTOP 模式、坐标系与速度挡位%' },
       { field: 'ch', type: 'number[10]', required: true, desc: 'CH1~CH10 原始 SBUS 通道值' },
     ],
     example: '{"ver":"1.0.0","type":"RC_STATE","seq":1,"ts":12345,"data":{"online":1,"failsafe":0,"rx_inv":0,"frames":120,"mode":"AUTO","frame":"body","speed_pct":45,"ch":[992,992,172,992,172,992,172,172,880,172]}}',

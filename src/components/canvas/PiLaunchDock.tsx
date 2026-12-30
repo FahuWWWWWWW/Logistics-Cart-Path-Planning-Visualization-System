@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Crosshair, Play, Radar, RefreshCw, RotateCcw } from 'lucide-react';
-import { LidarCalibData, LidarCtrlAction, ParkingId } from '../../types';
+import { LidarCalibData, LidarCtrlAction, ParkingId, RcControlMode } from '../../types';
 
 export type PiLaunchPhase =
   | 'ready'
@@ -22,6 +22,7 @@ interface PiLaunchPanelProps {
   frameCount: number;
   calibInfo?: LidarCalibData | null;
   calibFrame?: number | null;
+  rcOverrideMode?: RcControlMode | null;
   onLidarCtrl?: (action: LidarCtrlAction, zone?: 1 | 2) => void;
   onLaunchConfirmed: () => void;
   onResetNewRun: () => void;
@@ -62,6 +63,7 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
   frameCount,
   calibInfo = null,
   calibFrame = null,
+  rcOverrideMode = null,
   onLidarCtrl,
   onLaunchConfirmed,
   onResetNewRun,
@@ -76,6 +78,7 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
   const isScanning =
     phase === 'lidar_extending' || phase === 'lidar_scanning' || phase === 'replanning';
   const isCalibrating = calibFrame !== null;
+  const isRcLocked = rcOverrideMode === 'RC_MANUAL' || rcOverrideMode === 'RC_ESTOP';
 
   useEffect(() => {
     if (isScanning) setCalibDrawerOpen(false);
@@ -105,7 +108,7 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
   );
 
   const handleHoldStart = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (isScanning) return;
+    if (isScanning || isRcLocked) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     firedRef.current = false;
     holdStartRef.current = performance.now();
@@ -249,7 +252,7 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
         <div className="grid grid-cols-2 gap-1.5 flex-1 min-h-0">
           <button
             type="button"
-            disabled={!isSerialConnected || isCalibrating}
+            disabled={!isSerialConnected || isCalibrating || isRcLocked}
             onClick={() => onLidarCtrl?.('extend')}
             className="border-2 px-1 py-1.5 flex flex-col items-center justify-center leading-tight cursor-pointer disabled:opacity-45"
             style={{
@@ -259,7 +262,7 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
             }}
           >
             <span className="text-xs font-black">伸出调平</span>
-            <span className="text-[9px] opacity-75">查气泡&lt;1°</span>
+            <span className="text-[9px] opacity-75">{isRcLocked ? '遥控锁定' : '查气泡<1°'}</span>
           </button>
 
           <button
@@ -279,7 +282,7 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
 
           <button
             type="button"
-            disabled={!isSerialConnected || isCalibrating}
+            disabled={!isSerialConnected || isCalibrating || isRcLocked}
             onClick={() => onLidarCtrl?.('calibrate', 1)}
             className="border-2 px-1 py-1.5 flex flex-col items-center justify-center leading-tight cursor-pointer disabled:opacity-45"
             style={{
@@ -290,13 +293,13 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
           >
             <span className="text-xs font-black">校准 P1</span>
             <span className="text-[9px] opacity-85">
-              {calibInfo ? (calibInfo.z1.valid ? '✓ 已存' : '✗ 未校') : '免拔线14圈'}
+              {isRcLocked ? '遥控锁定' : calibInfo ? (calibInfo.z1.valid ? '✓ 已存' : '✗ 未校') : '免拔线14圈'}
             </span>
           </button>
 
           <button
             type="button"
-            disabled={!isSerialConnected || isCalibrating}
+            disabled={!isSerialConnected || isCalibrating || isRcLocked}
             onClick={() => onLidarCtrl?.('calibrate', 2)}
             className="border-2 px-1 py-1.5 flex flex-col items-center justify-center leading-tight cursor-pointer disabled:opacity-45"
             style={{
@@ -307,7 +310,7 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
           >
             <span className="text-xs font-black">校准 P2</span>
             <span className="text-[9px] opacity-85">
-              {calibInfo ? (calibInfo.z2.valid ? '✓ 已存' : '✗ 未校') : '免拔线14圈'}
+              {isRcLocked ? '遥控锁定' : calibInfo ? (calibInfo.z2.valid ? '✓ 已存' : '✗ 未校') : '免拔线14圈'}
             </span>
           </button>
         </div>
@@ -443,49 +446,75 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
         )}
       </div>
 
-      {/* 3. 超级巨型防误触发车按钮（占满剩余黄金高度，7 寸屏大拇指盲拍！） */}
-      <button
-        type="button"
-        onContextMenu={(e) => e.preventDefault()}
-        onPointerDown={handleHoldStart}
-        onPointerUp={() => cancelHold(true)}
-        onPointerLeave={() => cancelHold(false)}
-        onPointerCancel={() => cancelHold(false)}
-        className="relative flex-1 min-h-[54px] w-full overflow-hidden border-[3px] flex flex-col items-center justify-center gap-0.5 cursor-pointer select-none"
-        style={{
-          backgroundColor: 'var(--color-poster-red)',
-          borderColor: 'var(--border-strong)',
-          color: 'var(--color-aged-paper)',
-          boxShadow: '4px 4px 0 var(--border-strong)',
-          touchAction: 'none',
-        }}
-        title="防搬车误触：按住 0.5 秒蓄满进度条即刻触发发车"
-      >
-        {holdProgress > 0 && (
+      {/* 3. 超级巨型防误触发车按钮（占满剩余黄金高度，7 寸屏大拇指盲拍！遥控接管时切为高对比锁定态） */}
+      {isRcLocked ? (
+        <div
+          className="relative flex-1 min-h-[54px] w-full overflow-hidden border-[3px] flex flex-col items-center justify-center gap-1 select-none text-center px-2"
+          style={{
+            backgroundColor: rcOverrideMode === 'RC_ESTOP' ? 'var(--color-poster-red)' : 'var(--color-ink)',
+            borderColor: 'var(--border-strong)',
+            color: 'var(--color-aged-paper)',
+            boxShadow: '4px 4px 0 var(--border-strong)',
+          }}
+          data-testid="pi-launch-rc-locked"
+        >
+          <span className="font-display text-base font-black tracking-wider">
+            {rcOverrideMode === 'RC_ESTOP' ? '遥控急停锁车' : '遥控器接管中'}
+          </span>
           <span
-            className="pointer-events-none absolute inset-y-0 left-0"
+            className="px-2 py-0.5 text-[10px] font-black tracking-wide"
             style={{
-              width: `${Math.round(holdProgress * 100)}%`,
-              backgroundColor: 'rgba(212, 168, 67, 0.62)',
+              backgroundColor: 'var(--color-gold)',
+              color: 'var(--color-ink)',
             }}
-          />
-        )}
-        <div className="relative z-10 flex items-center gap-2">
-          <Play className="w-5 h-5 fill-current shrink-0" />
-          <span className="font-display text-lg font-black tracking-wider">
-            {holdProgress > 0 ? `${Math.round(holdProgress * 100)}%` : 'START 发车'}
+          >
+            拨回 AUTO 解锁发车
           </span>
         </div>
-        <span
-          className="relative z-10 px-2 py-0.5 text-[10px] font-black tracking-wide"
+      ) : (
+        <button
+          type="button"
+          onContextMenu={(e) => e.preventDefault()}
+          onPointerDown={handleHoldStart}
+          onPointerUp={() => cancelHold(true)}
+          onPointerLeave={() => cancelHold(false)}
+          onPointerCancel={() => cancelHold(false)}
+          className="relative flex-1 min-h-[54px] w-full overflow-hidden border-[3px] flex flex-col items-center justify-center gap-0.5 cursor-pointer select-none"
           style={{
-            backgroundColor: 'rgba(26, 26, 26, 0.82)',
-            color: 'var(--color-gold)',
+            backgroundColor: 'var(--color-poster-red)',
+            borderColor: 'var(--border-strong)',
+            color: 'var(--color-aged-paper)',
+            boxShadow: '4px 4px 0 var(--border-strong)',
+            touchAction: 'none',
           }}
+          title="防搬车误触：按住 0.5 秒蓄满进度条即刻触发发车"
         >
-          {holdProgress > 0 ? '保持按住即将起跑…' : '按住 0.5s 启动 · 防误触'}
-        </span>
-      </button>
+          {holdProgress > 0 && (
+            <span
+              className="pointer-events-none absolute inset-y-0 left-0"
+              style={{
+                width: `${Math.round(holdProgress * 100)}%`,
+                backgroundColor: 'rgba(212, 168, 67, 0.62)',
+              }}
+            />
+          )}
+          <div className="relative z-10 flex items-center gap-2">
+            <Play className="w-5 h-5 fill-current shrink-0" />
+            <span className="font-display text-lg font-black tracking-wider">
+              {holdProgress > 0 ? `${Math.round(holdProgress * 100)}%` : 'START 发车'}
+            </span>
+          </div>
+          <span
+            className="relative z-10 px-2 py-0.5 text-[10px] font-black tracking-wide"
+            style={{
+              backgroundColor: 'rgba(26, 26, 26, 0.82)',
+              color: 'var(--color-gold)',
+            }}
+          >
+            {holdProgress > 0 ? '保持按住即将起跑…' : '按住 0.5s 启动 · 防误触'}
+          </span>
+        </button>
+      )}
 
       {/* 4. 底部极简链路状态条 */}
       <div className="grid grid-cols-2 gap-1.5 shrink-0 font-mono-num text-[10px] font-black">

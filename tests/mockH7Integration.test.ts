@@ -339,4 +339,62 @@ describe('SerialBridge + MOCK://STM32H7 + QrSerialBridge 全链路协议集成�
     expect(blockedAck).toBeDefined();
     expect(blockedAck!.data.status).toBe(1);
   });
+
+  it('航模遥控器最高控制权：RC_MANUAL / RC_ESTOP 拦截发车/路径/伸出雷达/MANUAL_VEL，放行收回与查询；RC_ESTOP 在线拒 RESET、离线允许解锁', async () => {
+    const bridge = await createFastMockBridge();
+    const frames: Array<{ type: string; data: Record<string, any> }> = [];
+    bridge.onRxLine((line: string) => {
+      const p = parseIncomingProtocolLine(line);
+      if (p.ok && p.frame) frames.push(p.frame);
+    });
+
+    // 进入 RC_MANUAL 在线接管态
+    bridge.mockDevice.rcState.online = 1;
+    bridge.mockDevice.rcState.mode = 'RC_MANUAL';
+    bridge.mockDevice.emitTelemetry();
+    const lastTel = [...frames].reverse().find((f) => f.type === 'TELEMETRY');
+    expect(lastTel?.data.rc_online).toBe(1);
+    expect(lastTel?.data.rc_mode).toBe('RC_MANUAL');
+
+    // 拦截 START / SET_PATH / SET_TARGET / LIDAR_CTRL(extend/calibrate) / MANUAL_VEL
+    await bridge.sendJsonFrame('START', { parking: 1, route_idx: 0 });
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.msg).toBe('rc_override_active');
+
+    await bridge.sendJsonFrame('SET_PATH', { waypoints: [{ x: 1.2, y: 0.25 }] });
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.msg).toBe('rc_override_active');
+
+    await bridge.sendJsonFrame('SET_TARGET', { x: 1.2, y: 0.25 });
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.msg).toBe('rc_override_active');
+
+    await bridge.sendJsonFrame('LIDAR_CTRL', { action: 'extend' });
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.msg).toBe('rc_override_active');
+
+    await bridge.sendJsonFrame('LIDAR_CTRL', { action: 'calibrate', zone: 1 });
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.msg).toBe('rc_override_active');
+
+    await bridge.sendJsonFrame('MANUAL_VEL', { vx: 0.35, vy: 0, wz: 0, frame: 'body' });
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.msg).toBe('manual_vel_blocked');
+
+    // 放行安全收回、REQ_RC 与 Flash 固化
+    await bridge.sendJsonFrame('LIDAR_CTRL', { action: 'retract' });
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.status).toBe(0);
+
+    await bridge.sendJsonFrame('REQ_RC', {});
+    expect([...frames].reverse().find((f) => f.type === 'RC_STATE')?.data.mode).toBe('RC_MANUAL');
+
+    await bridge.sendJsonFrame('ROUTE_BEGIN', { name: 'Flash During RC', parking: 1, persist: 1, seg_count: 1 });
+    await bridge.sendJsonFrame('ROUTE_SEG', { idx: 0, waypoints: [{ x: 1.2, y: 0.25 }] });
+    await bridge.sendJsonFrame('ROUTE_COMMIT', { persist: 1 });
+    expect(bridge.getMockState().hasFlashRoute).toBe(true);
+
+    // 切为 RC_ESTOP：在线时拒绝 RESET，离线时允许 RESET 解锁回 AUTO
+    bridge.mockDevice.rcState.mode = 'RC_ESTOP';
+    await bridge.sendJsonFrame('RESET', {});
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.msg).toBe('rc_estop_active');
+
+    bridge.mockDevice.rcState.online = 0;
+    await bridge.sendJsonFrame('RESET', {});
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.status).toBe(0);
+    expect(bridge.mockDevice.rcState.mode).toBe('AUTO');
+  });
 });

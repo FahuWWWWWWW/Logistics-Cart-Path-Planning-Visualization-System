@@ -10,6 +10,7 @@ import {
   ManualVelFrame,
   PROTOCOL_VERSION,
   ProtocolFrame,
+  RcControlMode,
   RcStateData,
   ScaraState,
   TelemetryState,
@@ -108,6 +109,20 @@ export function parseIncomingProtocolLine(line: string, nowMs = Date.now()): Par
   return { ok: true, frame, warnings, raw };
 }
 
+/** 归一化遥控器控制归属模式（兼容旧版 "RC" -> "RC_MANUAL"） */
+export function normalizeRcMode(raw: unknown): RcControlMode {
+  const s = safeString(raw, 'AUTO').trim().toUpperCase();
+  if (s === 'RC_ESTOP' || s === 'ESTOP') return 'RC_ESTOP';
+  if (s === 'RC_MANUAL' || s === 'RC') return 'RC_MANUAL';
+  if (s === 'HOST_MANUAL' || s === 'MANUAL') return 'HOST_MANUAL';
+  return 'AUTO';
+}
+
+/** 航模遥控器当前是否处于最高优先级接管态（RC_MANUAL / RC_ESTOP） */
+export function isRcOverrideMode(mode: RcControlMode | undefined): boolean {
+  return mode === 'RC_MANUAL' || mode === 'RC_ESTOP';
+}
+
 /** 安全提取 10Hz TELEMETRY 帧字段，防止 NaN/缺失污染画布与 HUD */
 export function parseTelemetryData(
   data: Record<string, unknown> | null | undefined,
@@ -125,6 +140,8 @@ export function parseTelemetryData(
     odomY: finiteNumber(d.odom_y ?? d.y, 0),
     yawDeg: finiteNumber(d.yaw, 0),
     hasPose: true,
+    rcOnline: safeBool(d.rc_online, false),
+    rcMode: normalizeRcMode(d.rc_mode),
   };
 }
 
@@ -398,7 +415,7 @@ export function parseRcStateData(
     failsafe: safeBool(d.failsafe, false),
     rxInv: safeBool(d.rx_inv, false),
     frames: Math.max(0, Math.trunc(finiteNumber(d.frames, 0))),
-    mode: safeString(d.mode, 'AUTO').trim().toUpperCase() || 'AUTO',
+    mode: normalizeRcMode(d.mode),
     frame,
     speedPct: Math.max(0, Math.min(100, Math.round(finiteNumber(d.speed_pct, 0)))),
     ch,

@@ -238,6 +238,10 @@ export class MockH7Device {
     );
   }
 
+  isRcOverride() {
+    return this.rcState.mode === 'RC_MANUAL' || this.rcState.mode === 'RC_ESTOP';
+  }
+
   emitTelemetry() {
     const vol = this.faults.lowBattery ? 20.8 : this.busVoltage;
     this.emitFrame('TELEMETRY', {
@@ -248,6 +252,8 @@ export class MockH7Device {
       odom_x: Number(this.pose.x.toFixed(4)),
       odom_y: Number(this.pose.y.toFixed(4)),
       yaw: Number(this.pose.yawDeg.toFixed(2)),
+      rc_online: this.rcState.online ? 1 : 0,
+      rc_mode: this.rcState.mode,
     });
   }
 
@@ -405,6 +411,13 @@ export class MockH7Device {
         break;
 
       case 'RESET':
+        if (this.rcState.mode === 'RC_ESTOP' && this.rcState.online) {
+          this.emitAck(seq, false, 'rc_estop_active', { cmd: 'RESET' });
+          break;
+        }
+        if (this.rcState.mode === 'RC_ESTOP' && !this.rcState.online) {
+          this.rcState.mode = 'AUTO';
+        }
         this.activeMotion = null;
         this.matchPhase = 1;
         this.fsm = {
@@ -420,6 +433,10 @@ export class MockH7Device {
         break;
 
       case 'START': {
+        if (this.isRcOverride()) {
+          this.emitAck(seq, false, 'rc_override_active', { cmd: 'START' });
+          break;
+        }
         const parking = Number(d.parking) === 2 ? 2 : 1;
         const useLidar = Number(d.lidar) === 1;
         if (Number.isFinite(Number(d.route_idx))) {
@@ -498,6 +515,10 @@ export class MockH7Device {
         break;
 
       case 'SET_TARGET': {
+        if (this.isRcOverride()) {
+          this.emitAck(seq, false, 'rc_override_active', { cmd: 'SET_TARGET' });
+          break;
+        }
         const tx = Number(d.x);
         const ty = Number(d.y);
         if (!Number.isFinite(tx) || !Number.isFinite(ty)) {
@@ -522,6 +543,10 @@ export class MockH7Device {
       }
 
       case 'SET_PATH': {
+        if (this.isRcOverride()) {
+          this.emitAck(seq, false, 'rc_override_active', { cmd: 'SET_PATH' });
+          break;
+        }
         const rawWps = Array.isArray(d.waypoints) ? d.waypoints : [];
         if (rawWps.length === 0 || rawWps.length > 63) {
           this.emitAck(seq, false, 'path busy or invalid', { cmd: 'SET_PATH' });
@@ -614,6 +639,11 @@ export class MockH7Device {
         }
         const isRamOnly = this.flashTx.persist === 0 || d.persist === 0 || d.persist === false;
         const autoRun = Number(d.auto_run) === 1 || d.auto_run === true;
+        if (autoRun && this.isRcOverride()) {
+          this.flashTx = null;
+          this.emitAck(seq, false, 'rc_override_active', { cmd: 'ROUTE_COMMIT' });
+          break;
+        }
         if (isRamOnly) {
           this.ramRoute = this.flashTx;
           this.flashTx = null;
@@ -709,6 +739,10 @@ export class MockH7Device {
         };
 
         if (action === 'extend') {
+          if (this.isRcOverride()) {
+            this.emitAck(seq, false, 'rc_override_active', { cmd: 'LIDAR_CTRL', action });
+            break;
+          }
           this.lidarState.servoExt = true;
           this.emitAck(seq, true, 'lidar rack extended', { cmd: 'LIDAR_CTRL', action });
           emitCalibSnapshot(true, 0, 0, 0, 'rack_extended');
@@ -720,6 +754,10 @@ export class MockH7Device {
           this.emitAck(seq, true, 'lidar status ok', { cmd: 'LIDAR_CTRL', action });
           emitCalibSnapshot(true, 0, 0, 0, 'status_ok');
         } else if (action === 'calibrate') {
+          if (this.isRcOverride()) {
+            this.emitAck(seq, false, 'rc_override_active', { cmd: 'LIDAR_CTRL', action });
+            break;
+          }
           const zone = Number(d.zone) === 2 ? 2 : 1;
           this.lidarState.curZone = zone;
           this.emitAck(seq, true, `lidar calibrate z${zone} started`, { cmd: 'LIDAR_CTRL', action, zone });
@@ -806,7 +844,7 @@ export class MockH7Device {
       }
 
       case 'MANUAL_VEL': {
-        if (this.activeMotion || this.matchPhase === 2 || this.rcState.mode === 'RC') {
+        if (this.activeMotion || this.matchPhase === 2 || this.isRcOverride()) {
           this.emitAck(seq, false, 'manual_vel_blocked', { cmd: 'MANUAL_VEL' });
           break;
         }

@@ -34,6 +34,7 @@ import {
 } from '../icons/ConstructivismIcons';
 import { DesktopAppMeta, isElectronDesktop, ParkingId, SerialTransportMode, TelemetryState, WorkbenchRole } from '../../types';
 import { FW_CFG } from '../../core/constants';
+import { isRcOverrideMode } from '../../core/protocolSchema';
 import { Theme } from '../../hooks/useTheme';
 import OtaUpdateBadge from './OtaUpdateBadge';
 
@@ -381,6 +382,21 @@ const TopBar: React.FC<TopBarProps> = ({
 
       {/* 右侧：连接状态 + 组合工具条 + 导出 .H + 常驻 E-STOP（拉足呼吸间距，彻底杜绝黑影互踩） */}
       <div ref={rightRef} className="flex items-center gap-2 shrink-0">
+        {isSerialConnected && isRcOverrideMode(telemetry.rcMode) && (
+          <span
+            className={`wb-badge font-mono-num whitespace-nowrap shrink-0 ${
+              telemetry.rcMode === 'RC_ESTOP' ? 'wb-badge-danger' : 'wb-badge-warning'
+            }`}
+            title={
+              telemetry.rcMode === 'RC_ESTOP'
+                ? 'HT-10A 遥控器 SWA 处于硬急停锁车态，上位机运动指令已锁定'
+                : 'HT-10A 遥控器已接管底盘控制权，上位机运动指令已锁定'
+            }
+          >
+            {telemetry.rcMode === 'RC_ESTOP' ? '遥控急停' : '遥控接管'}
+          </span>
+        )}
+
         {isSerialConnected && (
           <span
             className={`wb-badge font-mono-num tabular-nums w-[78px] justify-center whitespace-nowrap shrink-0 ${isLowBatt ? 'wb-badge-danger' : 'wb-badge-success'}`}

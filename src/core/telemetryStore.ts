@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import {
   FsmState,
   HardwareDiagState,
+  RcControlMode,
   RcStateData,
   ScaraState,
   TelemetryState,
@@ -9,6 +10,16 @@ import {
 } from '../types';
 import { dist2d } from './coords';
 import { appendDiagSample, DiagSamplePoint } from './hardwareDiagnostics';
+
+export interface RcAuthoritySnapshot {
+  online: boolean;
+  mode: RcControlMode;
+}
+
+const INITIAL_RC_AUTHORITY: RcAuthoritySnapshot = {
+  online: false,
+  mode: 'AUTO',
+};
 
 export const INITIAL_TELEMETRY: TelemetryState = {
   connected: false,
@@ -21,6 +32,8 @@ export const INITIAL_TELEMETRY: TelemetryState = {
   odomY: 0,
   yawDeg: 0,
   hasPose: false,
+  rcOnline: false,
+  rcMode: 'AUTO',
 };
 
 type Listener = () => void;
@@ -68,9 +81,18 @@ class TelemetryStore {
   readonly hwDiagCell = new SubscribableCell<HardwareDiagState | null>(null);
   readonly diagHistoryCell = new SubscribableCell<DiagSamplePoint[]>([]);
   readonly rcStateCell = new SubscribableCell<RcStateData | null>(null);
+  /** 仅在遥控器在线/接管模式真正变化时通知订阅者，彻底隔离 10Hz 遥测重渲染 */
+  readonly rcAuthorityCell = new SubscribableCell<RcAuthoritySnapshot>(INITIAL_RC_AUTHORITY);
+
+  private syncRcAuthority(online: boolean, mode: RcControlMode): void {
+    const prev = this.rcAuthorityCell.get();
+    if (prev.online === online && prev.mode === mode) return;
+    this.rcAuthorityCell.set({ online, mode });
+  }
 
   setTelemetry(next: TelemetryState): void {
     this.telemetryCell.set(next);
+    this.syncRcAuthority(next.rcOnline, next.rcMode);
   }
 
   patchTelemetry(fn: (prev: TelemetryState) => TelemetryState): void {
@@ -119,6 +141,9 @@ class TelemetryStore {
 
   setRcState(next: RcStateData | null): void {
     this.rcStateCell.set(next);
+    if (next) {
+      this.syncRcAuthority(next.online, next.mode);
+    }
   }
 
   resetOnDisconnect(): void {
@@ -128,6 +153,7 @@ class TelemetryStore {
     this.hwDiagCell.set(null);
     this.diagHistoryCell.set([]);
     this.rcStateCell.set(null);
+    this.rcAuthorityCell.set(INITIAL_RC_AUTHORITY);
   }
 }
 
@@ -186,5 +212,13 @@ export function useRcState(): RcStateData | null {
     telemetryStore.rcStateCell.subscribe,
     telemetryStore.rcStateCell.get,
     telemetryStore.rcStateCell.get
+  );
+}
+
+export function useRcAuthority(): RcAuthoritySnapshot {
+  return useSyncExternalStore(
+    telemetryStore.rcAuthorityCell.subscribe,
+    telemetryStore.rcAuthorityCell.get,
+    telemetryStore.rcAuthorityCell.get
   );
 }

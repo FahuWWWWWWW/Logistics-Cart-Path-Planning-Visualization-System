@@ -312,11 +312,13 @@ export const LidarScanCard: React.FC<LidarScanCardProps> = ({ lidar }) => {
           {lidar.stage === 'wait_confirm' && (
             <button
               type="button"
+              disabled={serial.isRcOverride}
               onClick={lidar.confirmDispatch}
               className="wb-btn wb-btn-primary w-full justify-center !py-1.5 text-[11px]"
+              title={serial.isRcOverride ? '航模遥控器接管中，禁止放行 RAM 避障路线' : undefined}
             >
               <Send className="w-3.5 h-3.5" />
-              <span>确认下发 RAM 避障路线并放行</span>
+              <span>{serial.isRcOverride ? '遥控接管中 · 禁止放行' : '确认下发 RAM 避障路线并放行'}</span>
             </button>
           )}
 
@@ -366,10 +368,10 @@ export const LidarScanCard: React.FC<LidarScanCardProps> = ({ lidar }) => {
             <div className="grid grid-cols-5 gap-1">
               <button
                 type="button"
-                disabled={!serial.isConnected || serial.isReadonlyObserver || lidar.stage === 'calibrating'}
+                disabled={!serial.isConnected || serial.isReadonlyObserver || serial.isRcOverride || lidar.stage === 'calibrating'}
                 onClick={() => void serial.sendLidarCtrl('extend', { servoMs })}
                 className="wb-btn !py-1 !px-1 justify-center text-[9.5px] whitespace-nowrap"
-                title="齿条伸出至比赛位并锁止，检查雷达顶部气泡水平仪 <1° 居中"
+                title={serial.isRcOverride ? '航模遥控器接管中，禁止伸出齿条' : '齿条伸出至比赛位并锁止，检查雷达顶部气泡水平仪 <1° 居中'}
               >
                 伸出调平
               </button>
@@ -384,19 +386,19 @@ export const LidarScanCard: React.FC<LidarScanCardProps> = ({ lidar }) => {
               </button>
               <button
                 type="button"
-                disabled={!serial.isConnected || serial.isReadonlyObserver || lidar.stage === 'calibrating'}
+                disabled={!serial.isConnected || serial.isReadonlyObserver || serial.isRcOverride || lidar.stage === 'calibrating'}
                 onClick={() => void serial.sendLidarCtrl('calibrate', { zone: 1, servoMs })}
                 className="wb-btn wb-btn-cyan !py-1 !px-1 justify-center text-[9.5px] whitespace-nowrap"
-                title="免拔杜邦线一键两点校准启停区 P1（自动切区→伸齿条→14圈校准→保存→收回）"
+                title={serial.isRcOverride ? '航模遥控器接管中，禁止启动校准' : '免拔杜邦线一键两点校准启停区 P1（自动切区→伸齿条→14圈校准→保存→收回）'}
               >
                 校准 P1
               </button>
               <button
                 type="button"
-                disabled={!serial.isConnected || serial.isReadonlyObserver || lidar.stage === 'calibrating'}
+                disabled={!serial.isConnected || serial.isReadonlyObserver || serial.isRcOverride || lidar.stage === 'calibrating'}
                 onClick={() => void serial.sendLidarCtrl('calibrate', { zone: 2, servoMs })}
                 className="wb-btn wb-btn-cyan !py-1 !px-1 justify-center text-[9.5px] whitespace-nowrap"
-                title="免拔杜邦线一键两点校准启停区 P2（自动切区→伸齿条→14圈校准→保存→收回）"
+                title={serial.isRcOverride ? '航模遥控器接管中，禁止启动校准' : '免拔杜邦线一键两点校准启停区 P2（自动切区→伸齿条→14圈校准→保存→收回）'}
               >
                 校准 P2
               </button>
