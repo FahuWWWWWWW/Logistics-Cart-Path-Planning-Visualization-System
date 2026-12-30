@@ -153,7 +153,6 @@ CHROME_FLAGS=(
   --start-fullscreen
   --window-size=1024,600
   --touch-events=enabled
-  --disable-gpu-rasterization
   --disable-smooth-scrolling
   --disable-background-networking
   --disable-component-update
