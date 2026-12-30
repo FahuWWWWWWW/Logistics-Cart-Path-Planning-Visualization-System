@@ -198,8 +198,8 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
     if (!el) return;
     const update = () => {
       const rect = el.getBoundingClientRect();
-      const padH = monitorMode ? (compactMonitor ? 14 : 28) : 56;
-      const padW = monitorMode ? (compactMonitor ? 14 : 28) : 116;
+      const padH = monitorMode ? (compactMonitor ? 8 : 28) : 56;
+      const padW = monitorMode ? (compactMonitor ? 8 : 28) : 116;
       const maxCap = monitorMode ? 760 : 960;
       const side = Math.max(180, Math.min(maxCap, Math.floor(Math.min(rect.width - padW, rect.height - padH))));
       setSize(side);
@@ -598,35 +598,39 @@ const FieldCanvas: React.FC<FieldCanvasProps> = (props) => {
         />
       )}
 
-      {/* 区域 2：2.40×2.40m 主画布与构成主义斜切色块 / Number Stamp 背景张力 */}
+      {/* 区域 2：2.40×2.40m 主画布与构成主义斜切色块 / Number Stamp 背景张力（紧凑 Pi 小地图隐藏背景装饰，释放最大居中面积） */}
       <div
         ref={wrapperRef}
-        className="lucian-stage-bg relative flex-1 min-h-0 w-full flex flex-col items-center justify-center overflow-hidden px-3 py-2"
+        className={`lucian-stage-bg relative flex-1 min-h-0 w-full flex flex-col items-center justify-center overflow-hidden ${compactMonitor ? 'p-1' : 'px-3 py-2'}`}
       >
-        {/* 构成主义斜切色块（Diagonal Plane）：红/黑切入纸面溢出边缘，绝不拦截画布交互 */}
-        <div
-          aria-hidden="true"
-          className="con-diagonal-plane con-diagonal-plane-red -left-24 -top-16 w-[320px] h-[110px]"
-        />
-        <div
-          aria-hidden="true"
-          className="con-diagonal-plane con-diagonal-plane-ink -right-24 -bottom-16 w-[300px] h-[96px]"
-        />
-        {/* 大号编号印章（Number Stamp）：严格每屏最多两处，900字重半透明压纸 */}
-        <div
-          aria-hidden="true"
-          className="con-number-stamp right-4 top-2 text-[128px] con-angle-pos3"
-          style={{ color: 'var(--color-poster-red)' }}
-        >
-          27
-        </div>
-        <div
-          aria-hidden="true"
-          className="con-number-stamp left-14 bottom-2 text-[112px] con-angle-neg6"
-          style={{ color: 'var(--text-primary)' }}
-        >
-          01
-        </div>
+        {!compactMonitor && (
+          <>
+            {/* 构成主义斜切色块（Diagonal Plane）：红/黑切入纸面溢出边缘，绝不拦截画布交互 */}
+            <div
+              aria-hidden="true"
+              className="con-diagonal-plane con-diagonal-plane-red -left-24 -top-16 w-[320px] h-[110px]"
+            />
+            <div
+              aria-hidden="true"
+              className="con-diagonal-plane con-diagonal-plane-ink -right-24 -bottom-16 w-[300px] h-[96px]"
+            />
+            {/* 大号编号印章（Number Stamp）：严格每屏最多两处，900字重半透明压纸 */}
+            <div
+              aria-hidden="true"
+              className="con-number-stamp right-4 top-2 text-[128px] con-angle-pos3"
+              style={{ color: 'var(--color-poster-red)' }}
+            >
+              27
+            </div>
+            <div
+              aria-hidden="true"
+              className="con-number-stamp left-14 bottom-2 text-[112px] con-angle-neg6"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              01
+            </div>
+          </>
+        )}
 
         {!monitorMode && (
           <LeftToolDock

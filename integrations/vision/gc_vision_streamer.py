@@ -405,6 +405,7 @@ class VisionStreamer:
                 streamer._inc_stream(1)
                 interval = 1.0 / fps
                 last_seq = -1
+                last_send_ts = 0.0
                 try:
                     while True:
                         t0 = time.monotonic()
@@ -412,10 +413,12 @@ class VisionStreamer:
                         if img is None:
                             time.sleep(0.08)
                             continue
-                        if seq == last_seq:
+                        # 停帧时每 1.5s 主动发 1 帧保活探测，及时识别已断开客户端并释放 active_streams 防止僵尸线程泄漏
+                        if seq == last_seq and (t0 - last_send_ts) < 1.5:
                             time.sleep(min(0.03, interval * 0.5))
                             continue
                         last_seq = seq
+                        last_send_ts = t0
                         ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
                         if not ok:
                             time.sleep(0.05)

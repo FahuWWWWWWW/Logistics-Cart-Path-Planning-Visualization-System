@@ -385,21 +385,36 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
   const ThemeIcon = theme === 'dark' ? ConThemeMoonIcon : theme === 'light' ? ConThemeSunIcon : ConThemeAutoIcon;
 
   const [isMaximized, setIsMaximized] = useState(false);
-  const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
+  const [isDomFullscreen, setIsDomFullscreen] = useState(false);
+  const [isWindowFullscreen, setIsWindowFullscreen] = useState(false);
   const [collapseLevel, setCollapseLevel] = useState<0 | 1 | 2 | 3 | 4>(0);
   const [measureTick, setMeasureTick] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
 
   useEffect(() => {
-    const syncFs = () => setIsBrowserFullscreen(Boolean(document.fullscreenElement));
+    const syncFs = () => {
+      setIsDomFullscreen(Boolean(document.fullscreenElement));
+      const winFs =
+        typeof window !== 'undefined' &&
+        window.innerHeight >= window.screen.height - 4 &&
+        window.innerWidth >= window.screen.width - 4;
+      setIsWindowFullscreen(winFs);
+    };
     syncFs();
     document.addEventListener('fullscreenchange', syncFs);
-    return () => document.removeEventListener('fullscreenchange', syncFs);
+    window.addEventListener('resize', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      window.removeEventListener('resize', syncFs);
+    };
   }, []);
 
   const toggleBrowserFullscreen = () => {
     if (document.fullscreenElement) {
       void document.exitFullscreen?.().catch(() => {});
+    } else if (isWindowFullscreen) {
+      // Chromium --start-fullscreen 属窗口管理器级全屏，JS 无法直接退出，引导按 F11 或Alt+F11
+      void document.documentElement.requestFullscreen?.().catch(() => {});
     } else {
       void document.documentElement.requestFullscreen?.().catch(() => {});
     }
@@ -664,48 +679,37 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
         {!foldActions ? (
           <>
             {isPiMode ? (
-              <>
-                {onSendStart && (
-                  <button
-                    onClick={onSendStart}
-                    disabled={!isSerialConnected}
-                    className="wb-btn wb-btn-primary text-[11px] !py-1 !px-2.5 whitespace-nowrap"
-                    title="下发 START 指令发车"
-                  >
-                    <Play className="w-3 h-3" />
-                    <span>发车</span>
-                  </button>
-                )}
-                {onRequestBlackbox && (
-                  <button
-                    onClick={onRequestBlackbox}
-                    disabled={!isSerialConnected || blackboxLoading}
-                    className="wb-btn text-[11px] !py-1 !px-2 whitespace-nowrap"
-                    title="拉取最近一圈 MCU 黑匣子数据"
-                  >
-                    <Database className="w-3 h-3" />
-                    <span>{blackboxLoading ? '拉取中' : '黑匣子'}</span>
-                  </button>
-                )}
-              </>
+              onRequestBlackbox && (
+                <button
+                  onClick={onRequestBlackbox}
+                  disabled={!isSerialConnected || blackboxLoading}
+                  className="wb-btn text-[11px] !py-1 !px-2 whitespace-nowrap"
+                  title="拉取最近一圈 MCU 黑匣子数据"
+                >
+                  <Database className="w-3 h-3" />
+                  <span>{blackboxLoading ? '拉取中' : '黑匣子'}</span>
+                </button>
+              )
             ) : (
-              <button
-                onClick={onToggleVisionDock}
-                className={`wb-btn text-[11px] !py-1 !px-2.5 whitespace-nowrap ${showVisionDock ? 'wb-btn-active' : ''}`}
-                title="展开/收起左侧并联 SCARA 视觉流独立栏"
-              >
-                <Video className="w-3.5 h-3.5" />
-                <span>{showVisionDock ? '收起视觉' : '视觉流'}</span>
-              </button>
+              <>
+                <button
+                  onClick={onToggleVisionDock}
+                  className={`wb-btn text-[11px] !py-1 !px-2.5 whitespace-nowrap ${showVisionDock ? 'wb-btn-active' : ''}`}
+                  title="展开/收起左侧并联 SCARA 视觉流独立栏"
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  <span>{showVisionDock ? '收起视觉' : '视觉流'}</span>
+                </button>
+                <button
+                  onClick={onExitMonitor}
+                  className="wb-btn text-[11px] !py-1 !px-2.5 whitespace-nowrap"
+                  title="退出赛场监控模式 (F / Esc)"
+                >
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span>退出</span>
+                </button>
+              </>
             )}
-            <button
-              onClick={onExitMonitor}
-              className="wb-btn text-[11px] !py-1 !px-2.5 whitespace-nowrap"
-              title="退出赛场监控模式 (F / Esc)"
-            >
-              <Minimize2 className="w-3.5 h-3.5" />
-              <span>退出</span>
-            </button>
           </>
         ) : (
           <div ref={moreMenuRef} className="relative">
@@ -880,10 +884,22 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
             type="button"
             onClick={toggleBrowserFullscreen}
             className="wb-btn !py-1 !px-2 text-[10.5px] whitespace-nowrap shrink-0"
-            title={isBrowserFullscreen ? '退出全屏 (F11 / Esc)' : '进入真全屏吃满 1024×600 屏'}
+            title={
+              isDomFullscreen
+                ? '退出全屏 (F11 / Esc)'
+                : isWindowFullscreen
+                  ? '当前已是窗口管理器全屏（外接键盘按 F11 退出）'
+                  : '进入真全屏吃满 1024×600 屏'
+            }
           >
-            {isBrowserFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-            <span>{isBrowserFullscreen ? '退全屏' : '全屏'}</span>
+            {isDomFullscreen || isWindowFullscreen ? (
+              <Minimize2 className="w-3.5 h-3.5" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {isDomFullscreen ? '退全屏' : isWindowFullscreen ? 'F11 退全屏' : '全屏'}
+            </span>
           </button>
         )}
 

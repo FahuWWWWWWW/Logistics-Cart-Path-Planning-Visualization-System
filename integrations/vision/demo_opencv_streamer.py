@@ -12,9 +12,11 @@ GC-2027 并联 SCARA 视觉推流 + 算法工具箱 + H7 单线共享串口演�
 from __future__ import annotations
 
 import argparse
+import glob
 import math
+import os
 import time
-from typing import Dict, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -78,9 +80,63 @@ def make_mock_ring_frame(t: float, width: int = 640, height: int = 480) -> np.nd
     return img
 
 
+def resolve_camera_candidates(cam_arg: str) -> List[object]:
+    """按优先级解析真实 USB 摄像头候选列表，避免欠压/插拔后 /dev/video0 漂移成 /dev/video1 导致永久黑屏。"""
+    candidates: List[object] = []
+
+    def _add(item: object) -> None:
+        if item not in candidates:
+            candidates.append(item)
+
+    raw = str(cam_arg or "auto").strip()
+    if raw and raw.lower() != "auto":
+        if raw.isdigit():
+            _add(int(raw))
+        elif os.path.exists(raw):
+            _add(raw)
+
+    if os.path.exists("/dev/gc_cam"):
+        _add("/dev/gc_cam")
+
+    for p in sorted(glob.glob("/dev/v4l/by-id/*-video-index0")):
+        _add(os.path.realpath(p) if os.path.islink(p) else p)
+
+    for idx in range(10):
+        dev = f"/dev/video{idx}"
+        if os.path.exists(dev):
+            _add(dev)
+
+    return candidates
+
+
+def open_best_camera(
+    cam_arg: str,
+    width: int,
+    height: int,
+    isp_dict: Optional[dict] = None,
+) -> Tuple[Optional[UvcCameraController], Optional[object]]:
+    """依次探测候选设备并实测能否读出有效图像帧，同时自动恢复 ISP 参数。"""
+    for dev in resolve_camera_candidates(cam_arg):
+        cand = UvcCameraController(device=dev, width=width, height=height, fps=30, pixel_format="YUYV")
+        if not cand.open():
+            cand.close()
+            continue
+        if isp_dict:
+            try:
+                cand.apply_isp(CameraIspConfig().update(isp_dict))
+            except Exception:
+                pass
+        ok, frame = cand.read()
+        if ok and frame is not None and getattr(frame, "size", 0) > 0:
+            print(f"[GC-Vision] 摄像头已锁定: {dev} ({frame.shape[1]}x{frame.shape[0]})", flush=True)
+            return cand, dev
+        cand.close()
+    return None, None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="GC-2027 并联 SCARA 视觉串流与工具箱示例")
-    parser.add_argument("--cam", default="/dev/gc_cam", help="摄像头设备路径或索引（默认 /dev/gc_cam，回退 0）")
+    parser.add_argument("--cam", default="auto", help="摄像头设备路径、索引或 auto（自动探测 /dev/gc_cam 与 USB 相机）")
     parser.add_argument("--width", type=int, default=640, help="采集宽度（默认 640）")
     parser.add_argument("--height", type=int, default=480, help="采集高度（默认 480）")
     parser.add_argument("--port", type=int, default=8080, help="HTTP 串流端口（默认 8080）")
@@ -88,20 +144,22 @@ def main() -> None:
     parser.add_argument("--mock", action="store_true", help="无摄像头合成转盘/三环模拟模式")
     args = parser.parse_args()
 
-    cam_arg: object = int(args.cam) if str(args.cam).isdigit() else args.cam
-    cam: UvcCameraController | None = None
+    latest_isp: dict = {}
+    cam: Optional[UvcCameraController] = None
+    active_cam_dev: Optional[object] = None
     if not args.mock:
-        cam = UvcCameraController(device=cam_arg, width=args.width, height=args.height, fps=30, pixel_format="YUYV")
-        if not cam.open():
-            raise SystemExit(f"无法打开摄像头 {args.cam}（可加 --mock 进行无硬件模拟测试）")
+        cam, active_cam_dev = open_best_camera(args.cam, args.width, args.height, latest_isp)
+        if cam is None:
+            print(f"[GC-Vision] 暂未检测到可用摄像头 (req={args.cam})，将持续后台重试热插拔…", flush=True)
 
     mapper = DualHeightMapper()
     tracker = TurntableTracker()
     aligner = ThreeRingAligner(pitch_mm=150.0)
 
     def on_isp_change(isp_dict: dict) -> None:
+        latest_isp.update(isp_dict)
         if cam is not None:
-            cam.apply_isp(CameraIspConfig().update(isp_dict))
+            cam.apply_isp(CameraIspConfig().update(latest_isp))
 
     def on_sim_task(req: dict) -> dict:
         if req.get("task") == "turntable_grab":
@@ -121,6 +179,8 @@ def main() -> None:
 
     t_start = time.monotonic()
     last_rx_poll = 0.0
+    read_fail_count = 0
+    last_reopen_ts = 0.0
     try:
         while True:
             now = time.monotonic()
@@ -135,11 +195,27 @@ def main() -> None:
                 )
                 time.sleep(0.03)
             else:
-                assert cam is not None
+                if cam is None:
+                    if now - last_reopen_ts >= 1.0:
+                        last_reopen_ts = now
+                        cam, active_cam_dev = open_best_camera(args.cam, args.width, args.height, latest_isp)
+                        read_fail_count = 0
+                    time.sleep(0.1)
+                    continue
                 ok, frame = cam.read()
                 if not ok or frame is None:
-                    time.sleep(0.01)
+                    read_fail_count += 1
+                    if read_fail_count >= 15:
+                        print(f"[GC-Vision] 摄像头 {active_cam_dev} 连续读帧失败 {read_fail_count} 次，自动重开热插拔探测…", flush=True)
+                        cam.close()
+                        cam = None
+                        active_cam_dev = None
+                        last_reopen_ts = now
+                        time.sleep(0.5)
+                    else:
+                        time.sleep(0.02)
                     continue
+                read_fail_count = 0
 
             h, w = frame.shape[:2]
             annotated = frame.copy()
