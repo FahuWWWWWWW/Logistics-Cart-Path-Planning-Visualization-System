@@ -3,6 +3,7 @@ import {
   Activity,
   Compass,
   Database,
+  Maximize2,
   Minimize2,
   MoreHorizontal,
   Play,
@@ -384,9 +385,25 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
   const ThemeIcon = theme === 'dark' ? ConThemeMoonIcon : theme === 'light' ? ConThemeSunIcon : ConThemeAutoIcon;
 
   const [isMaximized, setIsMaximized] = useState(false);
+  const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
   const [collapseLevel, setCollapseLevel] = useState<0 | 1 | 2 | 3 | 4>(0);
   const [measureTick, setMeasureTick] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
+
+  useEffect(() => {
+    const syncFs = () => setIsBrowserFullscreen(Boolean(document.fullscreenElement));
+    syncFs();
+    document.addEventListener('fullscreenchange', syncFs);
+    return () => document.removeEventListener('fullscreenchange', syncFs);
+  }, []);
+
+  const toggleBrowserFullscreen = () => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    } else {
+      void document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+  };
 
   useEffect(() => {
     if (!isDesktop || !window.gcDesktop) return;
@@ -856,6 +873,18 @@ export const MonitorTopBar: React.FC<MonitorTopBarProps> = ({
               </button>
             )}
           </div>
+        )}
+
+        {isPiMode && !isDesktop && (
+          <button
+            type="button"
+            onClick={toggleBrowserFullscreen}
+            className="wb-btn !py-1 !px-2 text-[10.5px] whitespace-nowrap shrink-0"
+            title={isBrowserFullscreen ? '退出全屏 (F11 / Esc)' : '进入真全屏吃满 1024×600 屏'}
+          >
+            {isBrowserFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            <span>{isBrowserFullscreen ? '退全屏' : '全屏'}</span>
+          </button>
         )}
 
         <button

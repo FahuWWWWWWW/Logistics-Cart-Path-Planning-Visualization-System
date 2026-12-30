@@ -4,6 +4,9 @@ import {
   CheckCircle2,
   Compass,
   Crosshair,
+  Pause,
+  Play,
+  Power,
   QrCode,
   Radio,
   RefreshCw,
@@ -442,24 +445,44 @@ export const VisionRealtimeStatsBlock: React.FC<{
 };
 
 /**
- * Pi 端侧右上 60% 实时视觉流面板：
- * - 顶部 24px 极简单行切换条（标注/原图/掩膜 + 重连）
- * - 中间最大化视频画面（零侧边卡片挤压）
- * - 底部 26px 单行极窄视觉结果信息条（目标 / 物理偏差 mm / 转盘或对环 / 标定态）
+ * Pi 端侧右上 46% 实时视觉流面板（智能省电模式）：
+ * - 赛前待命态：自动以 8fps / 55% 低功耗拉流预览，右上支持手动暂停/开流
+ * - 发车跑圈态：自动挂起 MJPEG 视频流省电与降 CPU 占用（保留 2Hz 文字识别与偏差遥测），支持一键临时恢复
+ * - 离线态：一键调用 /api/vision/service 拉起或重启 gc-vision.service，免掏手机连 SSH
  */
 export const PiVisionLivePane: React.FC<{
   visionUrl: string;
   health: VisionHealthResponse | null;
   online: boolean;
-}> = ({ visionUrl, health, online }) => {
+  autoPauseForRace?: boolean;
+  onControlVisionService?: (action: 'start' | 'restart') => Promise<void>;
+  serviceBusy?: boolean;
+}> = ({
+  visionUrl,
+  health,
+  online,
+  autoPauseForRace = false,
+  onControlVisionService,
+  serviceBusy = false,
+}) => {
   const [viewType, setViewType] = useState<VisionViewType>('annotated');
   const [imgError, setImgError] = useState(false);
   const [nonce, setNonce] = useState(0);
+  const [manualPaused, setManualPaused] = useState(false);
+  const [forceLiveInRace, setForceLiveInRace] = useState(false);
+
+  // 新一轮回到待命态时清除发车临时强开标记
+  useEffect(() => {
+    if (!autoPauseForRace) setForceLiveInRace(false);
+  }, [autoPauseForRace]);
 
   useEffect(() => {
     setImgError(false);
     setNonce((n) => n + 1);
   }, [visionUrl, viewType]);
+
+  const pausedByRace = autoPauseForRace && !forceLiveInRace && !manualPaused;
+  const streamActive = online && !manualPaused && !pausedByRace && !imgError;
 
   const target = health?.target;
   const found = Boolean(online && target?.found);
@@ -494,7 +517,7 @@ export const PiVisionLivePane: React.FC<{
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           <div className="wb-segmented !border-2 !shadow-none">
             {(
               [
@@ -515,6 +538,28 @@ export const PiVisionLivePane: React.FC<{
           <button
             type="button"
             onClick={() => {
+              if (pausedByRace) {
+                setForceLiveInRace(true);
+                setManualPaused(false);
+              } else {
+                setManualPaused((v) => !v);
+              }
+              setImgError(false);
+            }}
+            className="px-1.5 py-0.5 border text-[9.5px] font-black inline-flex items-center gap-0.5 cursor-pointer"
+            style={{
+              backgroundColor: streamActive ? 'var(--color-gold)' : 'transparent',
+              borderColor: 'var(--color-gold)',
+              color: streamActive ? 'var(--color-ink)' : 'var(--color-gold)',
+            }}
+            title={streamActive ? '暂停视频流以省电降低 CPU 负载' : '开启 8fps 低功耗实时画面'}
+          >
+            {streamActive ? <Pause className="w-2.5 h-2.5" /> : <Play className="w-2.5 h-2.5" />}
+            <span>{streamActive ? '暂停' : '开流'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setImgError(false);
               setNonce((n) => n + 1);
             }}
@@ -527,50 +572,115 @@ export const PiVisionLivePane: React.FC<{
         </div>
       </div>
 
-      {/* 中间最大化纯视频画面 */}
+      {/* 中间最大化纯视频画面 / 省电挂起卡 / 离线一键拉起卡 */}
       <div className="flex-1 min-h-0 p-1.5 flex overflow-hidden">
         <div
           className="flex-1 min-h-0 min-w-0 overflow-hidden border-2 bg-[#141414] flex items-center justify-center relative"
           style={{ borderColor: 'var(--border-strong)' }}
         >
-          {imgError ? (
-            <div className="space-y-1.5 text-center px-3 py-2 text-[11px]" style={{ color: 'var(--color-gold)' }}>
-              <div className="font-black tracking-wide" style={{ color: 'var(--color-aged-paper)' }}>
-                视觉流等待连接
+          {pausedByRace ? (
+            <div className="space-y-2 text-center px-3 py-2 text-[11px] font-mono-num" style={{ color: 'var(--color-gold)' }}>
+              <div className="inline-flex items-center gap-1.5 px-2 py-0.5 border font-sans font-black text-[10px]" style={{ borderColor: 'var(--color-gold)', backgroundColor: 'rgba(212,168,67,0.14)' }}>
+                <Pause className="w-3 h-3" />
+                <span>赛中省电挂起 · 视觉识别后台运行中</span>
               </div>
-              <div className="font-mono-num text-[10px] break-all opacity-85">{visionUrl}</div>
+              <div className="text-[10px] opacity-90">
+                {online && health ? `${health.fps.toFixed(1)} FPS · 目标 ${found ? target?.label || 'LOCKED' : 'SEARCH'}` : '等待视觉状态…'}
+              </div>
               <button
                 type="button"
                 onClick={() => {
+                  setForceLiveInRace(true);
+                  setManualPaused(false);
                   setImgError(false);
-                  setNonce((n) => n + 1);
                 }}
                 className="wb-btn text-[10px] !py-0.5 !px-2.5"
               >
-                <RefreshCw className="w-3 h-3" />
-                <span>重连</span>
+                <Play className="w-3 h-3" />
+                <span>临时恢复画面</span>
               </button>
+            </div>
+          ) : manualPaused ? (
+            <div className="space-y-2 text-center px-3 py-2 text-[11px]" style={{ color: 'var(--color-gold)' }}>
+              <div className="font-black" style={{ color: 'var(--color-aged-paper)' }}>
+                画面已手动暂停（省电模式）
+              </div>
+              <div className="font-mono-num text-[10px] opacity-85">
+                {online && health ? `后台识别 ${health.fps.toFixed(1)} FPS · 点击下方恢复预览` : '文字遥测仍持续轮询'}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setManualPaused(false);
+                  setImgError(false);
+                  setNonce((n) => n + 1);
+                }}
+                className="wb-btn wb-btn-cyan text-[10px] !py-0.5 !px-3"
+              >
+                <Play className="w-3 h-3" />
+                <span>开启 8fps 预览</span>
+              </button>
+            </div>
+          ) : !online || imgError ? (
+            <div className="space-y-2 text-center px-3 py-2 text-[11px]" style={{ color: 'var(--color-gold)' }}>
+              <div className="font-black tracking-wide" style={{ color: 'var(--color-aged-paper)' }}>
+                {online ? '视频流中断，点击重连' : '视觉服务未在线 (:8080)'}
+              </div>
+              <div className="font-mono-num text-[9.5px] break-all opacity-80">{visionUrl}</div>
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {onControlVisionService && (
+                  <button
+                    type="button"
+                    disabled={serviceBusy}
+                    onClick={() => {
+                      void onControlVisionService('restart').then(() => {
+                        setImgError(false);
+                        setNonce((n) => n + 1);
+                      });
+                    }}
+                    className="wb-btn wb-btn-primary text-[10px] !py-1 !px-2.5"
+                  >
+                    <Power className={`w-3 h-3 ${serviceBusy ? 'animate-spin' : ''}`} />
+                    <span>{serviceBusy ? '启动中…' : '一键启动/重启视觉服务'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImgError(false);
+                    setNonce((n) => n + 1);
+                  }}
+                  className="wb-btn text-[10px] !py-1 !px-2.5"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>重连</span>
+                </button>
+              </div>
             </div>
           ) : (
             <img
               key={`${visionUrl}-${viewType}-${nonce}`}
-              src={getVisionStreamUrl(visionUrl, viewType, 12, 72)}
+              src={getVisionStreamUrl(visionUrl, viewType, 8, 55)}
               alt="并联 SCARA 视觉实时画面"
               onError={() => setImgError(true)}
               className="w-full h-full object-contain"
             />
           )}
 
-          {/* 画面左上角轻量 FPS 角标 */}
+          {/* 画面左上角构成主义硬直角 FPS 角标 */}
           <div
-            className="pointer-events-none absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono-num flex items-center gap-1"
-            style={{ backgroundColor: 'rgba(8, 10, 15, 0.78)', color: online ? '#4ade80' : '#f59e0b' }}
+            className="pointer-events-none absolute top-1.5 left-1.5 px-1.5 py-0.5 border text-[9.5px] font-mono-num font-black flex items-center gap-1"
+            style={{
+              backgroundColor: 'rgba(20, 20, 20, 0.88)',
+              borderColor: online ? '#4ade80' : '#d4a843',
+              color: online ? '#4ade80' : '#d4a843',
+            }}
           >
             <span
-              className="w-1.5 h-1.5 rounded-full"
-              style={{ backgroundColor: online ? '#4ade80' : '#f59e0b' }}
+              className="w-1.5 h-1.5 inline-block"
+              style={{ backgroundColor: online ? '#4ade80' : '#d4a843' }}
             />
-            <span>{online && health ? `${health.fps.toFixed(1)} FPS` : 'OFFLINE'}</span>
+            <span>{online && health ? `${health.fps.toFixed(1)} FPS${streamActive ? ' · 8HZ' : ' · ECO'}` : 'OFFLINE'}</span>
           </div>
         </div>
       </div>

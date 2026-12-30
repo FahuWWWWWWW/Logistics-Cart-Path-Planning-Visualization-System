@@ -355,7 +355,7 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
   // 赛前待命态：7 寸电容屏大拇指盲拍级超大触控面板
   return (
     <aside
-      className="flex-1 min-w-0 h-full border-l-[3px] p-2 flex flex-col gap-2 overflow-hidden select-none"
+      className="flex-1 min-w-0 h-full border-l-[3px] p-1.5 flex flex-col gap-1.5 overflow-hidden select-none"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-strong)',
@@ -367,7 +367,7 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
         <button
           type="button"
           onClick={() => onSelectParking('parking1')}
-          className="py-2.5 px-1 border-[3px] flex flex-col items-center justify-center leading-tight cursor-pointer active:translate-y-[1px]"
+          className="py-2 px-1 border-[3px] flex flex-col items-center justify-center leading-tight cursor-pointer active:translate-y-[1px]"
           style={{
             backgroundColor: parking === 'parking1' ? 'var(--color-poster-red)' : 'var(--bg-elevated)',
             borderColor: 'var(--border-strong)',
@@ -382,7 +382,7 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
         <button
           type="button"
           onClick={() => onSelectParking('parking2')}
-          className="py-2.5 px-1 border-[3px] flex flex-col items-center justify-center leading-tight cursor-pointer active:translate-y-[1px]"
+          className="py-2 px-1 border-[3px] flex flex-col items-center justify-center leading-tight cursor-pointer active:translate-y-[1px]"
           style={{
             backgroundColor: parking === 'parking2' ? 'var(--color-poster-red)' : 'var(--bg-elevated)',
             borderColor: 'var(--border-strong)',
@@ -451,7 +451,7 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
         onPointerUp={() => cancelHold(true)}
         onPointerLeave={() => cancelHold(false)}
         onPointerCancel={() => cancelHold(false)}
-        className="relative flex-1 min-h-[76px] w-full overflow-hidden border-[3px] flex flex-col items-center justify-center gap-1 cursor-pointer select-none"
+        className="relative flex-1 min-h-[64px] w-full overflow-hidden border-[3px] flex flex-col items-center justify-center gap-0.5 cursor-pointer select-none"
         style={{
           backgroundColor: 'var(--color-poster-red)',
           borderColor: 'var(--border-strong)',

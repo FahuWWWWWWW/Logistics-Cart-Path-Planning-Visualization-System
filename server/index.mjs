@@ -4,8 +4,27 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { execSync, spawn } from 'node:child_process';
+import { execFile, execSync, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { SerialBridge } from './serialBridge.mjs';
+
+const execFileAsync = promisify(execFile);
+const VISION_SERVICE_UNIT = 'gc-vision.service';
+const ALLOWED_VISION_ACTIONS = new Set(['start', 'restart', 'stop']);
+
+async function queryVisionServiceState() {
+  if (process.platform !== 'linux') {
+    return { ok: false, supported: false, service: VISION_SERVICE_UNIT, active: false, state: 'unsupported', error: '仅树莓派/Linux 端支持视觉服务托管' };
+  }
+  try {
+    const { stdout } = await execFileAsync('systemctl', ['--user', 'is-active', VISION_SERVICE_UNIT], { timeout: 5000 });
+    const state = String(stdout || '').trim() || 'unknown';
+    return { ok: true, supported: true, service: VISION_SERVICE_UNIT, active: state === 'active', state };
+  } catch (err) {
+    const state = String(err?.stdout || '').trim() || 'inactive';
+    return { ok: true, supported: true, service: VISION_SERVICE_UNIT, active: false, state };
+  }
+}
 import { QrSerialBridge } from './qrBridge.mjs';
 import { loadPortPrefs, savePortPrefs } from './portPrefs.mjs';
 import { getRouteStorePath, loadSharedRouteStore, saveSharedRouteStore } from './routeStore.mjs';
@@ -498,6 +517,42 @@ export async function startWorkbenchServer(options = {}) {
         })
       );
       return;
+    }
+
+    if (pathname === '/api/vision/service') {
+      if (req.method === 'GET') {
+        const st = await queryVisionServiceState();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(st));
+        return;
+      }
+      if (req.method === 'POST') {
+        if (process.platform !== 'linux') {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ok: false, supported: false, error: '仅树莓派/Linux 端支持视觉服务托管' }));
+          return;
+        }
+        try {
+          const body = await readJsonBody(req);
+          const action = String(body?.action || 'restart').trim();
+          if (!ALLOWED_VISION_ACTIONS.has(action)) {
+            res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.end(JSON.stringify({ ok: false, error: `不支持的操作: ${action}` }));
+            return;
+          }
+          if (action === 'start' || action === 'restart') {
+            await execFileAsync('systemctl', ['--user', 'reset-failed', VISION_SERVICE_UNIT], { timeout: 5000 }).catch(() => {});
+          }
+          await execFileAsync('systemctl', ['--user', action, VISION_SERVICE_UNIT], { timeout: 12000 });
+          const st = await queryVisionServiceState();
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ...st, action }));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ok: false, supported: true, error: err instanceof Error ? err.message : String(err) }));
+        }
+        return;
+      }
     }
 
     if (pathname === '/api/vision/discover' && req.method === 'GET') {

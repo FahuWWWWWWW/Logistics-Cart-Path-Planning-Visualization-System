@@ -156,6 +156,34 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
   const [lidarFrameCount, setLidarFrameCount] = useState(0);
   const [lidarCalibInfo, setLidarCalibInfo] = useState<LidarCalibData | null>(null);
   const [lidarCalibFrame, setLidarCalibFrame] = useState<number | null>(null);
+  const [visionSvcBusy, setVisionSvcBusy] = useState(false);
+
+  const handleControlVisionService = useCallback(
+    async (action: 'start' | 'restart') => {
+      setVisionSvcBusy(true);
+      try {
+        const res = await fetch('/api/vision/service', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.ok) {
+          pushToast(
+            data.active ? 'gc-vision 视觉服务已启动就绪' : `gc-vision 状态: ${data.state}`,
+            data.active ? 'success' : 'warning'
+          );
+        } else {
+          pushToast(data?.error || '启动视觉服务失败', 'error');
+        }
+      } catch (err: any) {
+        pushToast(`请求视觉服务失败: ${err?.message ?? err}`, 'error');
+      } finally {
+        setVisionSvcBusy(false);
+      }
+    },
+    [pushToast]
+  );
 
   // 串口断开时自动清除校准中进度锁，避免重连后 7 寸屏维护按钮锁死
   useEffect(() => {
@@ -630,18 +658,21 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
           className="w-[40%] min-w-[280px] h-full border-l-4 flex flex-col overflow-hidden"
           style={{ borderColor: 'var(--border-strong)' }}
         >
-          {/* 右上 52%：实时视觉流（留足 48% 高度给右下正方形地图与地图右侧大号发车/看板区） */}
-          <div className="h-[52%] min-h-0 flex flex-col overflow-hidden">
+          {/* 右上 46%：实时视觉流（待命 8fps 低功耗预览，发车自动挂起省电，留足 54% 给右下地图与巨型发车/校准区） */}
+          <div className="h-[46%] min-h-0 flex flex-col overflow-hidden">
             <SectionErrorBoundary name="SCARA 实时视觉画面">
               <PiVisionLivePane
                 visionUrl={visionUrl}
                 health={visionPoll.health}
                 online={visionPoll.online}
+                autoPauseForRace={launchPhase !== 'ready'}
+                onControlVisionService={handleControlVisionService}
+                serviceBusy={visionSvcBusy}
               />
             </SectionErrorBoundary>
           </div>
 
-          {/* 右下 48%：左严格 1:1 正方形地图 + 右「赛前大按钮发车区 ↔ 赛中实时数据看板」自动切换 */}
+          {/* 右下 54%：左严格 1:1 正方形地图 + 右「赛前大按钮发车区 ↔ 赛中实时数据看板」自动切换 */}
           <div
             className="flex-1 min-h-0 border-t-4 flex overflow-hidden"
             style={{ borderColor: 'var(--border-strong)' }}

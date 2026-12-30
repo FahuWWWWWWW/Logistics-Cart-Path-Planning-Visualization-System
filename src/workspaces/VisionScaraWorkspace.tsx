@@ -95,6 +95,10 @@ const VisionScaraWorkspace: React.FC = () => {
   const [capturing, setCapturing] = useState(false);
   const [liveScaraFrame, setLiveScaraFrame] = useState<ScaraLiveFrame | null>(null);
   const [acceptancePreviewTarget, setAcceptancePreviewTarget] = useState<ScaraExternalTarget | null>(null);
+  // 矮屏自适应（如树莓派 7 寸 1024×600）：默认全高显示视觉流，绝不压成 60px 黑细缝；常规屏保持上下分屏
+  const [leftPaneMode, setLeftPaneMode] = useState<'split' | 'vision' | 'scara'>(() =>
+    typeof window !== 'undefined' && window.innerHeight <= 700 ? 'vision' : 'split'
+  );
 
   const handlePreviewScaraTarget = useCallback(
     (
@@ -416,58 +420,96 @@ const VisionScaraWorkspace: React.FC = () => {
       className="flex-1 min-w-0 min-h-0 flex flex-col lg:flex-row overflow-hidden"
       style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' }}
     >
-      {/* 左侧主舞台：上 54% 高清视觉流（含构成主义战术待机态）+ 下 46% 2.1 SCARA 4DOF 双视图与动作组演练台 */}
+      {/* 左侧主舞台：常规屏上下分屏；矮屏 (<=700px) 默认全高视觉并支持一键切换 4DOF 演练/分屏 */}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-        <div className="basis-[54%] min-h-[260px] flex flex-col overflow-hidden">
-          <SectionErrorBoundary name="视觉主视口">
-            <VisionStreamStage
-              sourceMode={sourceMode}
-              onSourceModeChange={setSourceMode}
-              visionUrl={visionUrl}
-              onVisionUrlChange={setVisionUrl}
-              connected={connected}
-              connecting={connecting}
-              discovering={discovering}
-              remoteError={remoteError}
-              streamNonce={streamNonce}
-              viewType={viewType}
-              onViewTypeChange={setViewType}
-              previewMode={previewMode}
-              onPreviewModeChange={(m) => handleImmediatePatch({ preview_mode: m })}
-              showCrosshair={showCrosshair}
-              onToggleCrosshair={() => handleImmediatePatch({ show_crosshair: !showCrosshair })}
-              health={health}
-              capturing={capturing}
-              onConnectRemote={() => connectRemote()}
-              onDiscoverRemote={handleDiscoverRemote}
-              discoveredDevices={discoveredDevices}
-              currentBridgeUrl={serial.bridgeUrl}
-              onSelectDeviceVision={handleSelectDeviceVision}
-              onApplyDeviceBridge={handleApplyDeviceBridge}
-              onDismissDiscovered={() => setDiscoveredDevices([])}
-              onImageClick={handleImageClick}
-              onCaptureToPi={handleCaptureToPi}
-              onDownloadSnapshot={handleDownloadSnapshot}
-            />
-          </SectionErrorBoundary>
+        <div
+          className="h-7 px-2.5 border-b-2 flex items-center justify-between gap-2 shrink-0 select-none"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-strong)',
+          }}
+        >
+          <span className="text-[10px] font-black font-mono-num uppercase tracking-wider truncate" style={{ color: 'var(--text-muted)' }}>
+            STAGE VIEW · {leftPaneMode === 'vision' ? '视觉全高' : leftPaneMode === 'scara' ? '4DOF 演练全高' : '双视分屏'}
+          </span>
+          <div className="wb-segmented !border-2 !shadow-none shrink-0">
+            {(
+              [
+                { id: 'vision', label: '视觉流' },
+                { id: 'scara', label: '4DOF演练' },
+                { id: 'split', label: '上下分屏' },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setLeftPaneMode(item.id)}
+                className={`wb-seg-btn !py-0 !px-2 !text-[10px] ${leftPaneMode === item.id ? 'active' : ''}`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div
-          className="basis-[46%] min-h-[235px] border-t-4 flex flex-col overflow-hidden"
-          style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}
-        >
-          <SectionErrorBoundary name="2.1 SCARA 4DOF 双视图与动作组演练台" compact>
-            <Scara4DofStageDeck
-              externalTarget={acceptancePreviewTarget}
-              onLiveFrame={setLiveScaraFrame}
-            />
-          </SectionErrorBoundary>
-        </div>
+        {leftPaneMode !== 'scara' && (
+          <div className={leftPaneMode === 'vision' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'basis-[54%] min-h-[260px] flex flex-col overflow-hidden'}>
+            <SectionErrorBoundary name="视觉主视口">
+              <VisionStreamStage
+                sourceMode={sourceMode}
+                onSourceModeChange={setSourceMode}
+                visionUrl={visionUrl}
+                onVisionUrlChange={setVisionUrl}
+                connected={connected}
+                connecting={connecting}
+                discovering={discovering}
+                remoteError={remoteError}
+                streamNonce={streamNonce}
+                viewType={viewType}
+                onViewTypeChange={setViewType}
+                previewMode={previewMode}
+                onPreviewModeChange={(m) => handleImmediatePatch({ preview_mode: m })}
+                showCrosshair={showCrosshair}
+                onToggleCrosshair={() => handleImmediatePatch({ show_crosshair: !showCrosshair })}
+                health={health}
+                capturing={capturing}
+                onConnectRemote={() => connectRemote()}
+                onDiscoverRemote={handleDiscoverRemote}
+                discoveredDevices={discoveredDevices}
+                currentBridgeUrl={serial.bridgeUrl}
+                onSelectDeviceVision={handleSelectDeviceVision}
+                onApplyDeviceBridge={handleApplyDeviceBridge}
+                onDismissDiscovered={() => setDiscoveredDevices([])}
+                onImageClick={handleImageClick}
+                onCaptureToPi={handleCaptureToPi}
+                onDownloadSnapshot={handleDownloadSnapshot}
+              />
+            </SectionErrorBoundary>
+          </div>
+        )}
+
+        {leftPaneMode !== 'vision' && (
+          <div
+            className={
+              leftPaneMode === 'scara'
+                ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
+                : 'basis-[46%] min-h-[235px] border-t-4 flex flex-col overflow-hidden'
+            }
+            style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}
+          >
+            <SectionErrorBoundary name="2.1 SCARA 4DOF 双视图与动作组演练台" compact>
+              <Scara4DofStageDeck
+                externalTarget={acceptancePreviewTarget}
+                onLiveFrame={setLiveScaraFrame}
+              />
+            </SectionErrorBoundary>
+          </div>
+        )}
       </div>
 
-      {/* 右侧 348px 构成主义 4 分页调参 & 2.1 SCARA 验收栏（去除重复 WS-02 标题） */}
+      {/* 右侧调参栏（1024px 小屏自动收窄为 304px，宽屏保留 348px） */}
       <aside
-        className="w-full lg:w-[348px] shrink-0 border-t-4 lg:border-t-0 lg:border-l-4 p-3 flex flex-col gap-2.5 overflow-hidden text-xs"
+        className="w-full lg:w-[304px] xl:w-[348px] shrink-0 border-t-4 lg:border-t-0 lg:border-l-4 p-2.5 xl:p-3 flex flex-col gap-2 overflow-hidden text-xs"
         style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}
       >
         <div
