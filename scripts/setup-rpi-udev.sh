@@ -66,11 +66,11 @@ build_serial_udev_rule() {
   kpath="$(udevadm info -a -n "$dev" | awk -F'"' '/KERNELS=="[0-9]+-[0-9.]+"/{print $2; exit}')"
 
   if [ -n "$ser" ] && [ -n "$vid" ] && [ -n "$pid" ]; then
-    echo "SUBSYSTEM==\"tty\", ATTRS{idVendor}==\"$vid\", ATTRS{idProduct}==\"$pid\", ATTRS{serial}==\"$ser\", MODE=\"0666\", GROUP=\"dialout\", SYMLINK+=\"$symlink\""
+    echo "SUBSYSTEM==\"tty\", ATTRS{idVendor}==\"$vid\", ATTRS{idProduct}==\"$pid\", ATTRS{serial}==\"$ser\", MODE=\"0666\", GROUP=\"dialout\", ENV{ID_MM_DEVICE_IGNORE}=\"1\", SYMLINK+=\"$symlink\""
   elif [ -n "$kpath" ] && [ -n "$vid" ] && [ -n "$pid" ]; then
-    echo "SUBSYSTEM==\"tty\", ATTRS{idVendor}==\"$vid\", ATTRS{idProduct}==\"$pid\", KERNELS==\"$kpath\", MODE=\"0666\", GROUP=\"dialout\", SYMLINK+=\"$symlink\""
+    echo "SUBSYSTEM==\"tty\", ATTRS{idVendor}==\"$vid\", ATTRS{idProduct}==\"$pid\", KERNELS==\"$kpath\", MODE=\"0666\", GROUP=\"dialout\", ENV{ID_MM_DEVICE_IGNORE}=\"1\", SYMLINK+=\"$symlink\""
   else
-    echo "SUBSYSTEM==\"tty\", ATTRS{idVendor}==\"$vid\", ATTRS{idProduct}==\"$pid\", MODE=\"0666\", GROUP=\"dialout\", SYMLINK+=\"$symlink\""
+    echo "SUBSYSTEM==\"tty\", ATTRS{idVendor}==\"$vid\", ATTRS{idProduct}==\"$pid\", MODE=\"0666\", GROUP=\"dialout\", ENV{ID_MM_DEVICE_IGNORE}=\"1\", SYMLINK+=\"$symlink\""
   fi
 }
 
