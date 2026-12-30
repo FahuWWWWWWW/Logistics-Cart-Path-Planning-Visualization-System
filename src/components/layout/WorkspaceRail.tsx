@@ -3,10 +3,11 @@ import {
   ConCameraIcon,
   ConDiagIcon,
   ConPiScreenIcon,
+  ConRcIcon,
   ConRouteIcon,
 } from '../icons/ConstructivismIcons';
 
-export type PcWorkspaceId = 'planner' | 'vision_scara' | 'fsm_diag';
+export type PcWorkspaceId = 'planner' | 'vision_scara' | 'fsm_diag' | 'manual_rc';
 
 interface WorkspaceRailProps {
   activeWorkspace: PcWorkspaceId;
@@ -69,6 +70,14 @@ const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
       icon: ConDiagIcon,
       dotColor: isSerialConnected ? 'var(--cyan)' : undefined,
       title: '03 · 整车赛场状态机联锁监控 (FSM_STATE) 与硬件传感器诊断 (HW_DIAG)（Phase 4 插槽）',
+    },
+    {
+      id: 'manual_rc',
+      label: '手动遥控与 SBUS 监视',
+      short: 'SBUS',
+      icon: ConRcIcon,
+      dotColor: isSerialConnected ? 'var(--cyan)' : undefined,
+      title: '04 · 键盘遥控挪车 (WASD / MANUAL_VEL) 与 HT-10A SBUS 10 通道监视',
     },
   ];
 

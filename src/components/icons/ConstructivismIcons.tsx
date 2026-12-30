@@ -63,6 +63,19 @@ export const ConPiScreenIcon: React.FC<ConIconProps> = (props) => (
   </svg>
 );
 
+/** 手动遥控 / SBUS：硬折工业遥控器剪影 + 顶部天线 + 双摇杆红/金切块 */
+export const ConRcIcon: React.FC<ConIconProps> = (props) => (
+  <svg {...baseProps(props)}>
+    <rect x="10.5" y="2" width="3" height="5" fill={ACC} />
+    <rect x="8" y="4" width="8" height="2" fill="currentColor" />
+    <polygon points="2,7 22,7 22,19 18,21 15,17 9,17 6,21 2,19" fill="currentColor" />
+    <rect x="5" y="10" width="5" height="5" fill={ACC} />
+    <rect x="6.5" y="11.5" width="2" height="2" fill="currentColor" />
+    <rect x="14" y="10" width="5" height="5" fill={GOLD} />
+    <rect x="15.5" y="11.5" width="2" height="2" fill="currentColor" />
+  </svg>
+);
+
 /* ==================== 2. 顶栏全局核心操作 ==================== */
 
 /** PC 控制台 */

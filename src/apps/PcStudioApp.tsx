@@ -73,6 +73,7 @@ import { useLidarScanUi } from '../hooks/useLidarScanUi';
 // 扩展子工作台按需懒加载：切到哪个才挂载哪个，互不干扰
 const VisionScaraWorkspace = React.lazy(() => import('../workspaces/VisionScaraWorkspace'));
 const FsmHardwareWorkspace = React.lazy(() => import('../workspaces/FsmHardwareWorkspace'));
+const ManualRcWorkspace = React.lazy(() => import('../workspaces/ManualRcWorkspace'));
 
 const PERF_LITE_KEY = 'gc2027_perf_lite_v1';
 const SYNC_RECORDS_KEY = 'gc2027_sync_records_v1';
@@ -972,6 +973,16 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
         },
       },
       {
+        id: 'ws-manual-rc',
+        category: 'WS',
+        title: '切换工作台：04 手动遥控与 SBUS 10 通道监视台',
+        keywords: 'workspace sbus rc manual wasd 遥控 手动',
+        action: () => {
+          setMonitorMode(false);
+          setActiveWorkspace('manual_rc');
+        },
+      },
+      {
         id: 'local-mock',
         category: 'MOCK',
         title: '一键启动离线虚拟下位机 (免后端全功能联调)',
@@ -1262,6 +1273,20 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
                 }
               >
                 <FsmHardwareWorkspace />
+              </Suspense>
+            </SectionErrorBoundary>
+          </div>
+        ) : activeWorkspace === 'manual_rc' && !monitorMode ? (
+          <div key="ws-manual-rc" className="lucian-fade-in flex-1 min-w-0 flex overflow-hidden">
+            <SectionErrorBoundary name="手动遥控与 SBUS 监视台">
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                    正在加载手动遥控与 SBUS 监视工作台…
+                  </div>
+                }
+              >
+                <ManualRcWorkspace />
               </Suspense>
             </SectionErrorBoundary>
           </div>
