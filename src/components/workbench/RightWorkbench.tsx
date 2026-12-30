@@ -21,8 +21,9 @@ interface RightWorkbenchProps {
 }
 
 const WIDTH_KEY = 'gc2027_inspector_width_v1';
-const MIN_INSPECTOR_W = 300;
+const MIN_INSPECTOR_W = 280;
 const DEFAULT_INSPECTOR_W = 400;
+const COMPACT_INSPECTOR_W = 312;
 const MIN_STAGE_RESERVE_W = 520; // 为左侧 Rail + 中间 2.4m 舞台留足保底可视空间
 
 function computeMaxInspectorWidth(): number {
@@ -46,7 +47,11 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
 }) => {
   const [width, setWidth] = useState<number>(() => {
     const saved = Number(localStorage.getItem(WIDTH_KEY));
-    const base = Number.isFinite(saved) && saved >= MIN_INSPECTOR_W ? saved : DEFAULT_INSPECTOR_W;
+    const fallback =
+      typeof window !== 'undefined' && window.innerWidth <= 1120
+        ? COMPACT_INSPECTOR_W
+        : DEFAULT_INSPECTOR_W;
+    const base = Number.isFinite(saved) && saved >= MIN_INSPECTOR_W ? saved : fallback;
     return clampInspectorWidth(base);
   });
   const [collapsed, setCollapsed] = useState(false);

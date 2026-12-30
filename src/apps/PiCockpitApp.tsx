@@ -69,7 +69,7 @@ interface PiCockpitAppProps {
 const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
   const { pushToast } = useAppToast();
   const { theme, cycleTheme, effectiveTheme } = useTheme();
-  const uiScale = useUiScale((pct) => pushToast(`界面缩放已调整为 ${pct}%`, 'info'));
+  const uiScale = useUiScale((pct) => pushToast(`界面缩放已调整为 ${pct}%`, 'info'), 'pi');
   const { serial, qrScanner, taskCode, taskInfo, visionUrl } = useComm();
   const telemetry = useTelemetrySnapshot();
   const telemetryTrail = useTelemetryTrail();

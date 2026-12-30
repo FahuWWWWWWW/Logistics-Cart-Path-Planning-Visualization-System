@@ -141,7 +141,8 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
   const { pushToast } = useAppToast();
   const { theme, cycleTheme, effectiveTheme } = useTheme();
   const uiScale = useUiScale(
-    useCallback((pct: number) => pushToast(`界面缩放已调整为 ${pct}%`, 'info'), [pushToast])
+    useCallback((pct: number) => pushToast(`界面缩放已调整为 ${pct}%`, 'info'), [pushToast]),
+    'pc'
   );
   const { planner, playback, scaraManifest, scaraAllowFallback } = usePlannerContext();
   const { serial, qrScanner, taskCode, taskInfo, stats, resetStats, visionUrl } = useComm();

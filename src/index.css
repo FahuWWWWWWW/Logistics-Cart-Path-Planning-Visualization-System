@@ -1248,3 +1248,77 @@ input[type='range'].wb-range:hover::-webkit-slider-thumb {
   background: var(--color-gold);
   transform: scale(1.1);
 }
+
+/* ==================== 7 寸矮小屏 PC 调试态与弹窗自适应（严格限定 html[data-workbench-role="pc"]，不影响 Pi 驾驶舱） ==================== */
+@media (max-height: 680px), (max-width: 1120px) {
+  html[data-workbench-role='pc'] header {
+    height: 46px !important;
+    padding-left: 8px !important;
+    padding-right: 8px !important;
+  }
+
+  html[data-workbench-role='pc'] .con-agitprop-tag {
+    font-size: 11px !important;
+    padding: 1px 7px !important;
+    border-width: 2px !important;
+    box-shadow: 2px 2px 0 var(--color-ink) !important;
+  }
+
+  html[data-workbench-role='pc'] .ef-tag {
+    font-size: 9px !important;
+    padding: 1px 5px !important;
+  }
+
+  html[data-workbench-role='pc'] .wb-section-title {
+    font-size: 10px !important;
+  }
+
+  html[data-workbench-role='pc'] .wb-btn {
+    font-size: 10.5px !important;
+    padding: 4px 8px !important;
+    box-shadow: 2px 2px 0 var(--border-strong) !important;
+  }
+
+  html[data-workbench-role='pc'] .wb-seg-btn {
+    font-size: 10px !important;
+    padding: 3px 6px !important;
+  }
+
+  html[data-workbench-role='pc'] .wb-input {
+    font-size: 10.5px !important;
+    padding: 4px 7px !important;
+  }
+
+  html[data-workbench-role='pc'] .wb-badge {
+    font-size: 9.5px !important;
+    padding: 1px 6px !important;
+  }
+
+  html[data-workbench-role='pc'] .wb-label {
+    font-size: 10px !important;
+    margin-bottom: 2px !important;
+  }
+
+  html[data-workbench-role='pc'] .con-select-option {
+    font-size: 10.5px !important;
+    padding: 5px 8px !important;
+  }
+
+  html[data-workbench-role='pc'] .wb-card {
+    padding: 8px !important;
+    box-shadow: 3px 3px 0 var(--border-strong) !important;
+  }
+
+  html[data-workbench-role='pc'] .con-tool-cell {
+    min-width: 24px !important;
+    height: 24px !important;
+    padding: 0 4px !important;
+  }
+
+  html[data-workbench-role='pc'] [role='dialog'],
+  html[data-workbench-role='pc'] .fixed.inset-0 > div {
+    max-height: 94vh !important;
+    margin: 6px !important;
+    overflow-y: auto;
+  }
+}

@@ -1,24 +1,43 @@
 import { useCallback, useEffect, useState } from 'react';
 import { isElectronDesktop } from '../types';
 
-const UI_SCALE_KEY = 'gc2027_ui_scale_v1';
+const UI_SCALE_KEY_PC = 'gc2027_ui_scale_v1';
+const UI_SCALE_KEY_PI = 'gc2027_ui_scale_pi_v1';
 export const UI_SCALE_MIN = 0.75;
 export const UI_SCALE_MAX = 1.50;
 export const UI_SCALE_STEP = 0.05;
+
+export type UiScaleScope = 'pc' | 'pi';
+
+function getScaleStorageKey(scope: UiScaleScope): string {
+  return scope === 'pi' ? UI_SCALE_KEY_PI : UI_SCALE_KEY_PC;
+}
+
+function getDefaultScaleForScope(scope: UiScaleScope): number {
+  if (scope === 'pi') return 1;
+  if (
+    !isElectronDesktop() &&
+    typeof window !== 'undefined' &&
+    (window.innerWidth <= 1150 || window.innerHeight <= 680)
+  ) {
+    return 0.8;
+  }
+  return 1;
+}
 
 function clampScale(val: number): number {
   const stepped = Math.round(val * 20) / 20; // 精确到 5% 步进，杜绝浮点尾巴
   return Math.max(UI_SCALE_MIN, Math.min(UI_SCALE_MAX, Number(stepped.toFixed(2))));
 }
 
-function loadSavedScale(): number {
+function loadSavedScale(scope: UiScaleScope): number {
   try {
-    const raw = localStorage.getItem(UI_SCALE_KEY);
-    if (!raw) return 1;
+    const raw = localStorage.getItem(getScaleStorageKey(scope));
+    if (!raw) return getDefaultScaleForScope(scope);
     const n = Number(raw);
-    return Number.isFinite(n) ? clampScale(n) : 1;
+    return Number.isFinite(n) ? clampScale(n) : getDefaultScaleForScope(scope);
   } catch {
-    return 1;
+    return getDefaultScaleForScope(scope);
   }
 }
 
@@ -26,10 +45,14 @@ function loadSavedScale(): number {
  * 全局无损 UI 缩放（字体 + 图标 + 组件同步等比放大缩小）
  * - Electron 桌面端：调用原生 Chromium webFrame.setZoomFactor（与 VS Code Ctrl+/Ctrl- 同源，零模糊、Canvas DPR 自动重算）
  * - Web 浏览器 / 树莓派端侧：调整根 HTML font-size 实现全站 rem 组件与字号同步缩放
- * - 全局支持 Ctrl + = / - / 0 快捷键与 Ctrl + 鼠标滚轮丝滑缩放，自动持久化
+ * - PC / Pi 独立记忆缩放档位：Pi 驾驶舱默认 100%（保护赛规巨字）；7 寸矮小屏切 PC 调试态自动默认 80%
+ * - 全局支持 Ctrl + = / - / 0 快捷键与 Ctrl + 鼠标滚轮丝滑缩放，仅在用户主动调整时持久化
  */
-export function useUiScale(onScaleNotify?: (percent: number) => void) {
-  const [scale, setScaleState] = useState<number>(loadSavedScale);
+export function useUiScale(
+  onScaleNotify?: (percent: number) => void,
+  scope: UiScaleScope = 'pc'
+) {
+  const [scale, setScaleState] = useState<number>(() => loadSavedScale(scope));
 
   const applyScale = useCallback((nextScale: number) => {
     const clamped = clampScale(nextScale);
@@ -38,15 +61,27 @@ export function useUiScale(onScaleNotify?: (percent: number) => void) {
     } else {
       document.documentElement.style.fontSize = `${(16 * clamped).toFixed(2)}px`;
     }
-    try {
-      localStorage.setItem(UI_SCALE_KEY, String(clamped));
-    } catch {
-      // ignore
-    }
     return clamped;
   }, []);
 
-  // 启动与变更时同步生效
+  const persistScale = useCallback(
+    (nextScale: number) => {
+      try {
+        localStorage.setItem(getScaleStorageKey(scope), String(clampScale(nextScale)));
+      } catch {
+        // ignore
+      }
+    },
+    [scope]
+  );
+
+  // 同步当前工作台角色属性到 <html>，供小屏自适应 CSS 严格隔离作用域（不影响 Pi 驾驶舱）
+  useEffect(() => {
+    document.documentElement.dataset.workbenchRole = scope;
+    setScaleState(loadSavedScale(scope));
+  }, [scope]);
+
+  // 启动与变更时同步生效（仅应用，不强制写入默认自动档位）
   useEffect(() => {
     applyScale(scale);
   }, [scale, applyScale]);
@@ -56,13 +91,14 @@ export function useUiScale(onScaleNotify?: (percent: number) => void) {
       setScaleState((prev) => {
         const raw = typeof next === 'function' ? next(prev) : next;
         const clamped = clampScale(raw);
+        persistScale(clamped);
         if (!silent && clamped !== prev) {
           onScaleNotify?.(Math.round(clamped * 100));
         }
         return clamped;
       });
     },
-    [onScaleNotify]
+    [onScaleNotify, persistScale]
   );
 
   const zoomIn = useCallback(
@@ -73,7 +109,10 @@ export function useUiScale(onScaleNotify?: (percent: number) => void) {
     (step = 0.1) => setScale((prev) => prev - step),
     [setScale]
   );
-  const resetZoom = useCallback(() => setScale(1), [setScale]);
+  const resetZoom = useCallback(
+    () => setScale(getDefaultScaleForScope(scope)),
+    [setScale, scope]
+  );
 
   // 全局快捷键 Ctrl + (= / + / - / 0) 与 Ctrl + 鼠标滚轮
   useEffect(() => {

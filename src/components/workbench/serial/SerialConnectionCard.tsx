@@ -4,6 +4,7 @@ import {
   Eye,
   OctagonAlert,
   Plug,
+  Radar,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -14,6 +15,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { isElectronDesktop } from '../../../types';
+import { discoverLanDevices } from '../../../core/visionClient';
+import { useAppToast } from '../../../contexts/AppToastContext';
 import { useComm } from '../../../contexts/CommContext';
 import ConSelect, { ConSelectOption } from '../../ui/ConSelect';
 
@@ -23,8 +26,10 @@ import ConSelect, { ConSelectOption } from '../../ui/ConSelect';
  */
 export const SerialConnectionCard: React.FC = () => {
   const { serial } = useComm();
+  const { pushToast } = useAppToast();
   const isDesktop = isElectronDesktop();
   const [desktopRemoteMode, setDesktopRemoteMode] = useState(false);
+  const [discoveringPi, setDiscoveringPi] = useState(false);
 
   const localDesktopBridgeUrl = useMemo(() => {
     if (typeof window === 'undefined') return 'ws://localhost:8899/ws/serial';
@@ -212,6 +217,24 @@ export const SerialConnectionCard: React.FC = () => {
         </div>
       )}
 
+      {/* 通道适用场景极简白话提示 */}
+      <div
+        className="px-2 py-1 border text-[10px] leading-snug"
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          borderColor: 'var(--border-subtle)',
+          color: 'var(--text-secondary)',
+        }}
+      >
+        {transportMode === 'local-mock'
+          ? '离线内置虚拟 STM32H7：无需硬件与后端，随时演练全链路联调。'
+          : isDesktop && !desktopRemoteMode
+            ? 'H7 线直接插在本机电脑时使用；装车插树莓派后请切右侧「Pi 远程 WS 桥」。'
+            : transportMode === 'webserial'
+              ? 'H7 线直接插在本机电脑时使用；装车插树莓派后请切右侧「本地/Pi 串口桥」。'
+              : 'H7 线插在车上树莓派时使用（免插线无线调车 + 与 7 寸屏/视觉共享串口）；单人桌测直插电脑选左侧即可。'}
+      </div>
+
       {/* 快捷预设 + 离线虚拟下位机一键入口（不依赖后端，停服照常联调） */}
       <div className="grid grid-cols-3 gap-1">
         <button
@@ -300,6 +323,39 @@ export const SerialConnectionCard: React.FC = () => {
                   placeholder="ws://192.168.1.100:8899/ws/serial"
                   className="wb-input font-mono-num text-[11px]"
                 />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (discoveringPi || isConnected) return;
+                    setDiscoveringPi(true);
+                    try {
+                      const res = await discoverLanDevices(bridgeUrl || undefined);
+                      const target = res.devices.find((d) => d.bridgeOnline && d.bridgeUrl);
+                      if (target?.bridgeUrl) {
+                        setBridgeUrl(target.bridgeUrl);
+                        pushToast(
+                          `已发现树莓派 ${target.hostname || target.host}，已填入串口桥地址`,
+                          'success'
+                        );
+                        setTimeout(() => {
+                          refreshBridgePorts(false);
+                        }, 120);
+                      } else {
+                        pushToast('未发现同网在线的树莓派 :8899 串口桥', 'warning');
+                      }
+                    } catch (err: any) {
+                      pushToast(`搜寻树莓派失败: ${err?.message ?? err}`, 'warning');
+                    } finally {
+                      setDiscoveringPi(false);
+                    }
+                  }}
+                  disabled={discoveringPi || isConnected}
+                  className="wb-btn wb-btn-cyan shrink-0 !px-2 text-[10px] whitespace-nowrap"
+                  title="自动搜寻同局域网在线的树莓派 :8899 串口桥并填入地址"
+                >
+                  <Radar className={`w-3.5 h-3.5 shrink-0 ${discoveringPi ? 'animate-spin' : ''}`} />
+                  <span>{discoveringPi ? '搜寻中' : '搜寻Pi'}</span>
+                </button>
                 <button
                   onClick={() => refreshBridgePorts(false)}
                   disabled={bridgeLoading}
