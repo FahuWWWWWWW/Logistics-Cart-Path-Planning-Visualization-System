@@ -755,11 +755,28 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     };
   }, [client, enterDwellAndNext, onTaskCodeReceived, onToast, setStats, startRecording, stopRecording, stopSequentialRace]);
 
+function pickPreferredMcuPort(ports: BridgePortInfo[]): string {
+  const byAlias = ports.find((p) => p.path === '/dev/gc_mcu');
+  if (byAlias) return byAlias.path;
+  const byStm = ports.find(
+    (p) => (p.vendorId || '').toLowerCase() === '0483' || p.path.startsWith('/dev/ttyACM')
+  );
+  if (byStm) return byStm.path;
+  const byOther = ports.find(
+    (p) =>
+      p.path !== '/dev/gc_qr' &&
+      !p.path.startsWith('/dev/ttyAMA') &&
+      !p.path.startsWith('MOCK://')
+  );
+  return byOther?.path ?? ports[0]?.path ?? '';
+}
+
   const refreshBridgePorts = useCallback(
-    async (silent = false) => {
+    async (silent = false, overrideUrl?: string) => {
+      const targetUrl = (overrideUrl ?? bridgeUrl).trim();
       setBridgeLoading(true);
       try {
-        const res = await H7SerialClient.fetchBridgePorts(bridgeUrl);
+        const res = await H7SerialClient.fetchBridgePorts(targetUrl);
         setBridgePorts(res.ports);
         setBridgeMeta({
           driver: res.driver,
@@ -772,12 +789,18 @@ export function useSerialSession(options: UseSerialSessionOptions) {
         setSelectedBridgePort((prev) => {
           if (res.port) return res.port;
           if (res.targetPort) return res.targetPort;
-          if (prev && res.ports.some((p) => p.path === prev)) return prev;
-          return res.ports[0]?.path ?? '';
+          if (
+            prev &&
+            prev !== '/dev/gc_qr' &&
+            res.ports.some((p) => p.path === prev)
+          ) {
+            return prev;
+          }
+          return pickPreferredMcuPort(res.ports);
         });
 
         // 同步读取服务端开机自连偏好
-        const origin = H7SerialClient.bridgeHttpOrigin(bridgeUrl);
+        const origin = H7SerialClient.bridgeHttpOrigin(targetUrl);
         fetch(`${origin}/api/serial/prefs`, { cache: 'no-store' })
           .then((r) => (r.ok ? r.json() : null))
           .then((d) => {
@@ -791,7 +814,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
         if ((res.open || res.reconnecting) && !client.isConnected() && !autoAttachedOnceRef.current) {
           autoAttachedOnceRef.current = true;
           client
-            .connectBridge(bridgeUrl, res.port || res.targetPort || '', serialConfig, {
+            .connectBridge(targetUrl, res.port || res.targetPort || '', serialConfig, {
               attachIfOpen: true,
               role: clientRoleRef.current,
               label: clientLabelRef.current,

@@ -24,7 +24,7 @@ list_serial_devices() {
     pid="$(udevadm info --query=property --name="$dev" | awk -F= '/^ID_MODEL_ID=/{print $2; exit}')"
     ser="$(udevadm info --query=property --name="$dev" | awk -F= '/^ID_SERIAL_SHORT=/{print $2; exit}')"
     prod="$(udevadm info --query=property --name="$dev" | awk -F= '/^ID_MODEL=/{print $2; exit}')"
-    kpath="$(udevadm info -a -n "$dev" | awk -F'"' '/KERNELS=="[0-9]+-[0-9.]+:[0-9.]+"/{print $2; exit}')"
+    kpath="$(udevadm info -a -n "$dev" | awk -F'"' '/KERNELS=="[0-9]+-[0-9.]+"/{print $2; exit}')"
     printf "  %-14s | VID:PID=%s:%s | Serial=%-16s | USB口=%-12s | %s\n" \
       "$dev" "${vid:-????}" "${pid:-????}" "${ser:-<无序列号>}" "${kpath:-?}" "${prod:-Serial}"
   done
@@ -47,7 +47,7 @@ list_camera_devices() {
     [ -n "$vid" ] || continue
     found=1
     prod="$(udevadm info --query=property --name="$dev" | awk -F= '/^ID_MODEL=/{print $2; exit}')"
-    kpath="$(udevadm info -a -n "$dev" | awk -F'"' '/KERNELS=="[0-9]+-[0-9.]+:[0-9.]+"/{print $2; exit}')"
+    kpath="$(udevadm info -a -n "$dev" | awk -F'"' '/KERNELS=="[0-9]+-[0-9.]+"/{print $2; exit}')"
     printf "  %-14s | VID:PID=%s:%s | USB口=%-12s | %s\n" \
       "$dev" "${vid:-????}" "${pid:-????}" "${kpath:-?}" "${prod:-UVC Camera}"
   done
@@ -63,12 +63,12 @@ build_serial_udev_rule() {
   vid="$(udevadm info --query=property --name="$dev" | awk -F= '/^ID_VENDOR_ID=/{print $2; exit}')"
   pid="$(udevadm info --query=property --name="$dev" | awk -F= '/^ID_MODEL_ID=/{print $2; exit}')"
   ser="$(udevadm info --query=property --name="$dev" | awk -F= '/^ID_SERIAL_SHORT=/{print $2; exit}')"
-  kpath="$(udevadm info -a -n "$dev" | awk -F'"' '/KERNELS=="[0-9]+-[0-9.]+:[0-9.]+"/{print $2; exit}')"
+  kpath="$(udevadm info -a -n "$dev" | awk -F'"' '/KERNELS=="[0-9]+-[0-9.]+"/{print $2; exit}')"
 
-  if [ -n "$kpath" ] && [ -n "$vid" ] && [ -n "$pid" ]; then
-    echo "SUBSYSTEM==\"tty\", ATTRS{idVendor}==\"$vid\", ATTRS{idProduct}==\"$pid\", KERNELS==\"$kpath\", MODE=\"0666\", GROUP=\"dialout\", SYMLINK+=\"$symlink\""
-  elif [ -n "$ser" ] && [ -n "$vid" ] && [ -n "$pid" ]; then
+  if [ -n "$ser" ] && [ -n "$vid" ] && [ -n "$pid" ]; then
     echo "SUBSYSTEM==\"tty\", ATTRS{idVendor}==\"$vid\", ATTRS{idProduct}==\"$pid\", ATTRS{serial}==\"$ser\", MODE=\"0666\", GROUP=\"dialout\", SYMLINK+=\"$symlink\""
+  elif [ -n "$kpath" ] && [ -n "$vid" ] && [ -n "$pid" ]; then
+    echo "SUBSYSTEM==\"tty\", ATTRS{idVendor}==\"$vid\", ATTRS{idProduct}==\"$pid\", KERNELS==\"$kpath\", MODE=\"0666\", GROUP=\"dialout\", SYMLINK+=\"$symlink\""
   else
     echo "SUBSYSTEM==\"tty\", ATTRS{idVendor}==\"$vid\", ATTRS{idProduct}==\"$pid\", MODE=\"0666\", GROUP=\"dialout\", SYMLINK+=\"$symlink\""
   fi
@@ -80,7 +80,7 @@ build_camera_udev_rules() {
   local vid pid kpath
   vid="$(udevadm info --query=property --name="$dev" | awk -F= '/^ID_VENDOR_ID=/{print $2; exit}')"
   pid="$(udevadm info --query=property --name="$dev" | awk -F= '/^ID_MODEL_ID=/{print $2; exit}')"
-  kpath="$(udevadm info -a -n "$dev" | awk -F'"' '/KERNELS=="[0-9]+-[0-9.]+:[0-9.]+"/{print $2; exit}')"
+  kpath="$(udevadm info -a -n "$dev" | awk -F'"' '/KERNELS=="[0-9]+-[0-9.]+"/{print $2; exit}')"
 
   if [ -n "$kpath" ] && [ -n "$vid" ] && [ -n "$pid" ]; then
     echo "SUBSYSTEM==\"video4linux\", ATTR{index}==\"0\", ATTRS{idVendor}==\"$vid\", ATTRS{idProduct}==\"$pid\", KERNELS==\"$kpath\", MODE=\"0666\", GROUP=\"video\", SYMLINK+=\"$symlink\""

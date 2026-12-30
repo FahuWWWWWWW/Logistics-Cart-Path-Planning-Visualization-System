@@ -240,15 +240,13 @@ export const SerialConnectionCard: React.FC = () => {
         <button
           disabled={isConnected}
           onClick={() => {
-            if (isDesktop) {
-              setDesktopRemoteMode(false);
+            if (transportMode === 'local-mock') {
               setTransportMode('ws-bridge');
-              if (bridgeUrl !== localDesktopBridgeUrl) setBridgeUrl(localDesktopBridgeUrl);
             }
             setSerialConfig((p) => ({ ...p, baudRate: 921600 }));
           }}
           className={`wb-btn !py-1 !px-1.5 text-[10px] ${
-            transportMode !== 'local-mock' && (!isDesktop || !desktopRemoteMode) && serialConfig.baudRate === 921600
+            transportMode !== 'local-mock' && serialConfig.baudRate === 921600
               ? 'wb-btn-active'
               : ''
           }`}
@@ -259,15 +257,13 @@ export const SerialConnectionCard: React.FC = () => {
         <button
           disabled={isConnected}
           onClick={() => {
-            if (isDesktop) {
-              setDesktopRemoteMode(false);
+            if (transportMode === 'local-mock') {
               setTransportMode('ws-bridge');
-              if (bridgeUrl !== localDesktopBridgeUrl) setBridgeUrl(localDesktopBridgeUrl);
             }
             setSerialConfig((p) => ({ ...p, baudRate: 115200 }));
           }}
           className={`wb-btn !py-1 !px-1.5 text-[10px] ${
-            transportMode !== 'local-mock' && (!isDesktop || !desktopRemoteMode) && serialConfig.baudRate === 115200
+            transportMode !== 'local-mock' && serialConfig.baudRate === 115200
               ? 'wb-btn-active'
               : ''
           }`}
@@ -337,9 +333,7 @@ export const SerialConnectionCard: React.FC = () => {
                           `已发现树莓派 ${target.hostname || target.host}，已填入串口桥地址`,
                           'success'
                         );
-                        setTimeout(() => {
-                          refreshBridgePorts(false);
-                        }, 120);
+                        await refreshBridgePorts(false, target.bridgeUrl);
                       } else {
                         pushToast('未发现同网在线的树莓派 :8899 串口桥', 'warning');
                       }
@@ -369,6 +363,21 @@ export const SerialConnectionCard: React.FC = () => {
           )}
 
           <div>
+            {!isConnected && bridgeMeta.remoteOpen && bridgeMeta.remotePort && (
+              <div
+                className="mb-1.5 px-2 py-1 border-2 text-[10px] font-bold flex items-center gap-1.5"
+                style={{
+                  backgroundColor: 'var(--color-ink)',
+                  borderColor: 'var(--border-strong)',
+                  color: 'var(--color-gold)',
+                }}
+              >
+                <span className="w-1.5 h-1.5 bg-[#4ade80] shrink-0" />
+                <span className="truncate">
+                  树莓派已连 H7 ({bridgeMeta.remotePort}) · 直接点下方「连接」即可接入协同
+                </span>
+              </div>
+            )}
             <div className="flex items-center justify-between mb-1">
               <label className="wb-label !mb-0">
                 {isDesktop && !desktopRemoteMode ? '本机串口设备 (COM)' : '远程串口设备'}
