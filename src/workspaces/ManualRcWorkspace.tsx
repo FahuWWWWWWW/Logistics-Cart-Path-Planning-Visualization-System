@@ -18,7 +18,8 @@ import { MANUAL_VEL_LIMITS } from '../core/protocolSchema';
 import { useRcState } from '../core/telemetryStore';
 import { useComm } from '../contexts/CommContext';
 
-const SEND_INTERVAL_MS = 80; // 12.5 Hz（对齐固件 10~15Hz 与 300ms 看门狗）
+const SEND_INTERVAL_MS = 80; // 12.5 Hz（对齐固件 10~15Hz 与 450ms 看门狗）
+const MANUAL_TTL_MS = 450; // 配合 H7 平滑减速斜坡，抗无线串口偶发丢包（松键仍立即发 0 速）
 const SBUS_POLL_INTERVAL_MS = 200; // 5 Hz 按需监视
 
 // 1:1 对齐固件 bsp_sbus.h / chassis_manual_ctrl.h
@@ -288,6 +289,17 @@ const SwitchRow: React.FC<SwitchRowProps> = ({ chLabel, raw, options }) => {
  */
 const ManualRcWorkspace: React.FC = () => {
   const { serial } = useComm();
+  const {
+    isConnected,
+    isReadonlyObserver,
+    isRcOverride,
+    rcMode,
+    isMockSession,
+    claimControl,
+    sendManualVel,
+    emergencyStop,
+    sendReqRc,
+  } = serial;
   const rcState = useRcState();
 
   const [driveEnabled, setDriveEnabled] = useState(false);
@@ -303,7 +315,7 @@ const ManualRcWorkspace: React.FC = () => {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const wasMovingRef = useRef(false);
 
-  const canDrive = serial.isConnected && !serial.isReadonlyObserver && !serial.isRcOverride;
+  const canDrive = isConnected && !isReadonlyObserver && !isRcOverride;
 
   const stopTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -322,11 +334,11 @@ const ManualRcWorkspace: React.FC = () => {
     (targetFrame: ManualVelFrame) => {
       if (wasMovingRef.current) {
         wasMovingRef.current = false;
-        void serial.sendManualVel(0, 0, 0, targetFrame, 300, true);
+        void sendManualVel(0, 0, 0, targetFrame, MANUAL_TTL_MS, true);
       }
       setCurrentVel({ vx: 0, vy: 0, wz: 0 });
     },
-    [serial]
+    [sendManualVel]
   );
 
   const flushVelocity = useCallback(() => {
@@ -348,17 +360,23 @@ const ManualRcWorkspace: React.FC = () => {
     const vel = computeVelocity(keys, speedMps, frame);
     wasMovingRef.current = true;
     setCurrentVel(vel);
-    void serial.sendManualVel(vel.vx, vel.vy, vel.wz, frame, 300, true);
-  }, [canDrive, frame, getMergedKeys, sendStopOnce, serial, speedMps, stopTimer]);
+    void sendManualVel(vel.vx, vel.vy, vel.wz, frame, MANUAL_TTL_MS, true);
+  }, [canDrive, frame, getMergedKeys, sendManualVel, sendStopOnce, speedMps, stopTimer]);
+
+  const flushVelocityRef = useRef(flushVelocity);
+  flushVelocityRef.current = flushVelocity;
 
   const ensureDriveLoop = useCallback(() => {
-    flushVelocity();
+    flushVelocityRef.current();
     if (timerRef.current === null && getMergedKeys().size > 0 && canDrive) {
       timerRef.current = setInterval(() => {
-        flushVelocity();
+        flushVelocityRef.current();
       }, SEND_INTERVAL_MS);
     }
-  }, [canDrive, flushVelocity, getMergedKeys]);
+  }, [canDrive, getMergedKeys]);
+
+  const ensureDriveLoopRef = useRef(ensureDriveLoop);
+  ensureDriveLoopRef.current = ensureDriveLoop;
 
   const hardStopAndClear = useCallback(() => {
     stopTimer();
@@ -368,19 +386,25 @@ const ManualRcWorkspace: React.FC = () => {
     sendStopOnce(frame);
   }, [frame, sendStopOnce, stopTimer]);
 
-  // 断连或降级为只读：立刻刹停并关闭键盘遥控
+  const hardStopRef = useRef(hardStopAndClear);
+  hardStopRef.current = hardStopAndClear;
+
+  const emergencyStopRef = useRef(emergencyStop);
+  emergencyStopRef.current = emergencyStop;
+
+  // 断连、降级为只读或遥控器接管：立刻刹停并关闭键盘遥控
   useEffect(() => {
     if (!canDrive && driveEnabled) {
-      hardStopAndClear();
+      hardStopRef.current();
       setDriveEnabled(false);
     }
-  }, [canDrive, driveEnabled, hardStopAndClear]);
+  }, [canDrive, driveEnabled]);
 
-  // 窗口失焦 / 页面隐藏 / 组件卸载：补发全零停车
+  // 窗口失焦 / 页面隐藏 / 组件卸载：固定 [] 依赖，彻底避免被 10Hz 遥测重渲染误杀定时器与清键
   useEffect(() => {
     const onBlur = () => {
       if (heldKbRef.current.size > 0 || heldPadRef.current || wasMovingRef.current) {
-        hardStopAndClear();
+        hardStopRef.current();
       }
     };
     const onVis = () => {
@@ -391,11 +415,11 @@ const ManualRcWorkspace: React.FC = () => {
     return () => {
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVis);
-      hardStopAndClear();
+      hardStopRef.current();
     };
-  }, [hardStopAndClear]);
+  }, []);
 
-  // 键盘捕获阶段监听：启用遥控后拦截 WASD/QE/Space，避免 Space 与全局物理仿真冲突
+  // 键盘捕获阶段监听：仅随 [driveEnabled, canDrive] 重建，避免与全局 Space 物理仿真快捷键冲突
   useEffect(() => {
     if (!driveEnabled || !canDrive) return;
 
@@ -406,8 +430,8 @@ const ManualRcWorkspace: React.FC = () => {
       if (e.code === 'Space') {
         e.preventDefault();
         e.stopPropagation();
-        hardStopAndClear();
-        void serial.emergencyStop();
+        hardStopRef.current();
+        void emergencyStopRef.current();
         return;
       }
 
@@ -417,7 +441,7 @@ const ManualRcWorkspace: React.FC = () => {
       e.stopPropagation();
       if (!heldKbRef.current.has(key)) {
         heldKbRef.current.add(key);
-        ensureDriveLoop();
+        ensureDriveLoopRef.current();
       }
     };
 
@@ -428,7 +452,7 @@ const ManualRcWorkspace: React.FC = () => {
         e.preventDefault();
         e.stopPropagation();
         heldKbRef.current.delete(key);
-        flushVelocity();
+        flushVelocityRef.current();
       }
     };
 
@@ -438,23 +462,23 @@ const ManualRcWorkspace: React.FC = () => {
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
     };
-  }, [driveEnabled, canDrive, ensureDriveLoop, flushVelocity, hardStopAndClear, serial]);
+  }, [driveEnabled, canDrive]);
 
-  // 按需 5Hz 监视 SBUS 10 通道（切离工作台卸载或断连自动停止）
+  // 按需 5Hz 监视 SBUS 10 通道（精确依赖原始布尔值与稳定回调，切离卸载或断连自动停止）
   useEffect(() => {
-    if (!sbusLive || !serial.isConnected) return;
-    void serial.sendReqRc(true);
+    if (!sbusLive || !isConnected) return;
+    void sendReqRc(true);
     const id = setInterval(() => {
-      void serial.sendReqRc(true);
+      void sendReqRc(true);
     }, SBUS_POLL_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [sbusLive, serial]);
+  }, [sbusLive, isConnected, sendReqRc]);
 
   useEffect(() => {
-    if (!serial.isConnected && sbusLive) {
+    if (!isConnected && sbusLive) {
       setSbusLive(false);
     }
-  }, [serial.isConnected, sbusLive]);
+  }, [isConnected, sbusLive]);
 
   const bindPad = (key: DriveKey) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -514,27 +538,27 @@ const ManualRcWorkspace: React.FC = () => {
           </h2>
           <span
             className={`wb-badge text-[10px] ${
-              serial.isConnected
-                ? serial.isMockSession
+              isConnected
+                ? isMockSession
                   ? 'wb-badge-cyan'
                   : 'wb-badge-success'
                 : 'wb-badge-warning'
             }`}
           >
-            {serial.isConnected ? (serial.isMockSession ? 'MOCK ONLINE' : 'H7 ONLINE') : 'OFFLINE'}
+            {isConnected ? (isMockSession ? 'MOCK ONLINE' : 'H7 ONLINE') : 'OFFLINE'}
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {!serial.isConnected && (
+          {!isConnected && (
             <span className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
               请先在「路径 → 实车联调」连接 H7 串口
             </span>
           )}
-          {serial.isConnected && serial.isReadonlyObserver && (
+          {isConnected && isReadonlyObserver && (
             <button
               type="button"
-              onClick={() => void serial.claimControl()}
+              onClick={() => void claimControl()}
               className="wb-btn wb-btn-primary text-xs !py-1 !px-2.5"
             >
               <Lock className="w-3.5 h-3.5" />
@@ -567,24 +591,24 @@ const ManualRcWorkspace: React.FC = () => {
             </div>
             <span
               className={`wb-badge font-mono-num text-[10px] w-[62px] justify-center whitespace-nowrap shrink-0 ${
-                serial.isRcOverride
-                  ? serial.rcMode === 'RC_ESTOP'
+                isRcOverride
+                  ? rcMode === 'RC_ESTOP'
                     ? 'wb-badge-danger'
                     : 'wb-badge-warning'
                   : driveEnabled && canDrive
                     ? 'wb-badge-danger'
-                    : serial.isReadonlyObserver && serial.isConnected
+                    : isReadonlyObserver && isConnected
                       ? 'wb-badge-warning'
                       : ''
               }`}
             >
-              {!serial.isConnected
+              {!isConnected
                 ? '离线'
-                : serial.isRcOverride
-                  ? serial.rcMode === 'RC_ESTOP'
+                : isRcOverride
+                  ? rcMode === 'RC_ESTOP'
                     ? 'RC急停'
                     : 'RC接管'
-                  : serial.isReadonlyObserver
+                  : isReadonlyObserver
                     ? '只读锁'
                     : driveEnabled
                       ? 'ACTIVE'
@@ -592,23 +616,23 @@ const ManualRcWorkspace: React.FC = () => {
             </span>
           </div>
 
-          {serial.isRcOverride && (
+          {isRcOverride && (
             <div
               className="px-2 py-1.5 border-2 text-[10.5px] font-bold flex items-center gap-1.5 shrink-0"
               style={{
-                backgroundColor: serial.rcMode === 'RC_ESTOP' ? 'var(--color-poster-red)' : 'var(--warning-soft)',
+                backgroundColor: rcMode === 'RC_ESTOP' ? 'var(--color-poster-red)' : 'var(--warning-soft)',
                 borderColor: 'var(--border-strong)',
-                color: serial.rcMode === 'RC_ESTOP' ? 'var(--color-aged-paper)' : 'var(--color-ink)',
+                color: rcMode === 'RC_ESTOP' ? 'var(--color-aged-paper)' : 'var(--color-ink)',
               }}
             >
               <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
               <span>
-                航模遥控器最高权限接管中 ({serial.rcMode}) · 已锁定电脑键盘与点动输入
+                航模遥控器最高权限接管中 ({rcMode}) · 已锁定电脑键盘与点动输入
               </span>
             </div>
           )}
 
-          {serial.isConnected && serial.isReadonlyObserver && (
+          {isConnected && isReadonlyObserver && (
             <div
               className="px-2 py-1.5 border-2 text-[10.5px] flex items-center justify-between gap-2 shrink-0"
               style={{
@@ -623,7 +647,7 @@ const ManualRcWorkspace: React.FC = () => {
               </span>
               <button
                 type="button"
-                onClick={() => void serial.claimControl()}
+                onClick={() => void claimControl()}
                 className="wb-btn wb-btn-primary !py-0.5 !px-2 text-[10px] shrink-0"
               >
                 接管
@@ -799,7 +823,7 @@ const ManualRcWorkspace: React.FC = () => {
               type="button"
               onClick={() => {
                 hardStopAndClear();
-                void serial.emergencyStop();
+                void emergencyStop();
               }}
               className="wb-btn wb-btn-danger flex-col !gap-0.5 text-[10.5px] font-black"
               title="立即停车并发送最高优先级急停 (Space)"
@@ -850,7 +874,7 @@ const ManualRcWorkspace: React.FC = () => {
             className="mt-auto text-[10px] font-mono-num leading-snug pt-1 border-t shrink-0"
             style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
           >
-            发送帧：`MANUAL_VEL` · 看门狗 300ms · 切离本页自动归零
+            发送帧：`MANUAL_VEL` · 看门狗 {MANUAL_TTL_MS}ms · 切离本页自动归零
           </div>
         </section>
 
@@ -878,8 +902,8 @@ const ManualRcWorkspace: React.FC = () => {
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                disabled={!serial.isConnected}
-                onClick={() => void serial.sendReqRc(false)}
+                disabled={!isConnected}
+                onClick={() => void sendReqRc(false)}
                 className="wb-btn !py-1 !px-2.5 text-[11px] whitespace-nowrap"
               >
                 <Radio className="w-3.5 h-3.5 shrink-0" />
@@ -887,7 +911,7 @@ const ManualRcWorkspace: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={!serial.isConnected}
+                disabled={!isConnected}
                 onClick={() => setSbusLive((v) => !v)}
                 className={`wb-btn !py-1 !px-2.5 text-[11px] whitespace-nowrap ${
                   sbusLive ? 'wb-btn-cyan' : ''
