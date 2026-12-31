@@ -195,6 +195,30 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
   const { theme, cycleTheme, effectiveTheme } = useTheme();
   const uiScale = useUiScale((pct) => pushToast(`界面缩放已调整为 ${pct}%`, 'info'), 'pi');
   const { serial, qrScanner, taskCode, taskInfo, visionUrl } = useComm();
+  const {
+    client: serialClient,
+    fetchRouteStoreFromBridge,
+    subscribeRouteStoreUpdates,
+    subscribeLidarEvents,
+    sendLidarCtrl,
+    dispatchRouteToRam,
+    clearTrail,
+  } = serial;
+  const serialStateRef = useRef({
+    isConnected: serial.isConnected,
+    isReadonlyObserver: serial.isReadonlyObserver,
+    controllerLabel: serial.bridgeMeta.controllerLabel,
+    isRcOverride: serial.isRcOverride,
+    rcMode: serial.rcMode,
+  });
+  serialStateRef.current = {
+    isConnected: serial.isConnected,
+    isReadonlyObserver: serial.isReadonlyObserver,
+    controllerLabel: serial.bridgeMeta.controllerLabel,
+    isRcOverride: serial.isRcOverride,
+    rcMode: serial.rcMode,
+  };
+  const lastSyncedRevRef = useRef<number | null>(null);
   const [perfLite, setPerfLite] = useState(true);
 
   const [visionOnline, setVisionOnline] = useState(false);
@@ -223,10 +247,15 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
   const pullSharedRoutesToPi = useCallback(
     async (silentIfEmpty = true) => {
       try {
-        const res = await serial.fetchRouteStoreFromBridge();
+        const res = await fetchRouteStoreFromBridge();
         if (!res.hasStore || !res.store) return;
+        // 幂等保护：静默初始拉取遇到同一版本时跳过重复写入 localStorage 与重建 8 段轨迹
+        if (silentIfEmpty && res.rev > 0 && lastSyncedRevRef.current === res.rev) {
+          return;
+        }
         const clean = sanitizePersistedGroupsStore(res.store);
         if (!clean) return;
+        lastSyncedRevRef.current = res.rev;
         setSyncedStore(clean);
         try {
           localStorage.setItem(ROUTE_GROUPS_STORAGE_KEY, JSON.stringify(clean));
@@ -252,16 +281,16 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
         // 离线或无共享库时静默使用本地基线
       }
     },
-    [serial, pushToast]
+    [fetchRouteStoreFromBridge, pushToast]
   );
 
-  // 7 寸屏启动及每次收到电控发布广播时自动拉取最新路线真源
+  // 7 寸屏启动及每次收到电控发布广播时自动拉取最新路线真源（绝不依赖整个 serial 对象）
   useEffect(() => {
     void pullSharedRoutesToPi(true);
-    return serial.subscribeRouteStoreUpdates(() => {
+    return subscribeRouteStoreUpdates(() => {
       void pullSharedRoutesToPi(false);
     });
-  }, [serial, pullSharedRoutesToPi]);
+  }, [subscribeRouteStoreUpdates, pullSharedRoutesToPi]);
 
   const [selectedParking, setSelectedParking] = useState<ParkingId>(initialStore.activeGroup.startParking);
   const [lidarEnabled, setLidarEnabled] = useState<boolean>(
@@ -522,10 +551,10 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
       setLiveObstacles(mapped.obstacles);
 
       // 若当前 7 寸屏处于只读围观态（电控 PC 正在桌面接管调雷达），只更新屏上障碍地图预览，绝不重复下发 RAM 撞车
-      if (serial.isReadonlyObserver) {
+      if (serialStateRef.current.isReadonlyObserver) {
         setLaunchPhase('running');
         pushToast(
-          `只读围观：已同步雷达避障预演（由主控「${serial.bridgeMeta.controllerLabel || 'PC端'}」负责 RAM 放行）`,
+          `只读围观：已同步雷达避障预演（由主控「${serialStateRef.current.controllerLabel || 'PC端'}」负责 RAM 放行）`,
           'info'
         );
         return;
@@ -536,8 +565,8 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
         safety.group.startPoseOffset
       );
       const parkingNum: 1 | 2 = selectedParking === 'parking1' ? 1 : 2;
-      if (serial.isConnected) {
-        const ok = await serial.dispatchRouteToRam({
+      if (serialStateRef.current.isConnected) {
+        const ok = await dispatchRouteToRam({
           name: `CYQM P${parkingNum} (${mapped.blockedEdges.join('/') || '无障'})`,
           parking: parkingNum,
           startX: startPose.x,
@@ -559,7 +588,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
       clearLaunchTimers,
       selectedParking,
       initialStore.activeGroup,
-      serial,
+      dispatchRouteToRam,
       pushToast,
       sendDirectStart,
     ]
@@ -568,7 +597,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
   // 订阅真实串口的 LIDAR_STATUS / LIDAR_SCAN / LIDAR_CALIB 帧，自动驱动 7 寸屏进度大卡、赛前校准与 RAM 极速下发
   useEffect(() => {
     const timeoutMs = initialStore.missionCfg.lidarScanTimeoutMs ?? 3500;
-    return serial.subscribeLidarEvents({
+    return subscribeLidarEvents({
       onStatus: (st) => {
         // 赛前校准期间 H7 会推 reason="calibrating"，仅更新校准进度，绝不干扰 7 寸屏发车相位
         if (st.reason === 'calibrating') {
@@ -615,7 +644,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
       },
     });
   }, [
-    serial,
+    subscribeLidarEvents,
     initialStore.missionCfg.lidarScanTimeoutMs,
     armFallbackWatchdog,
     clearLaunchTimers,
@@ -626,21 +655,21 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
   /** 7 寸屏赛前维护指令：伸出调平 / 收回检录 / 免拔线校准 P1/P2 / 查状态 */
   const handlePiLidarCtrl = useCallback(
     (action: LidarCtrlAction, zone?: 1 | 2) => {
-      if (!serial.isConnected) {
+      if (!serialStateRef.current.isConnected) {
         pushToast('H7 串口未连接，无法执行雷达维护指令', 'warning');
         return;
       }
-      if (serial.isRcOverride && (action === 'extend' || action === 'calibrate')) {
-        pushToast(`航模遥控器接管中 (${serial.rcMode})，禁止执行伸出/校准`, 'warning');
+      if (serialStateRef.current.isRcOverride && (action === 'extend' || action === 'calibrate')) {
+        pushToast(`航模遥控器接管中 (${serialStateRef.current.rcMode})，禁止执行伸出/校准`, 'warning');
         return;
       }
       const servoMs = initialStore.missionCfg.lidarServoExtendMs ?? 300;
       if (action === 'calibrate') {
         setLidarCalibFrame(0);
       }
-      void serial.sendLidarCtrl(action, { zone, servoMs });
+      void sendLidarCtrl(action, { zone, servoMs });
     },
-    [serial, initialStore.missionCfg.lidarServoExtendMs, pushToast]
+    [sendLidarCtrl, initialStore.missionCfg.lidarServoExtendMs, pushToast]
   );
 
   // 挂载到 window 调试钩子，便于现场排查
@@ -724,12 +753,12 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
     setLastLidarScan(null);
     setLiveBlockedEdges(initialStore.activeGroup.blockedEdges);
     setLiveObstacles(initialStore.activeGroup.obstacles);
-    serial.clearTrail();
-    if (serial.isConnected) {
-      void serial.client.sendFrame('RESET', {}, { silent: true }).catch(() => {});
+    clearTrail();
+    if (serialStateRef.current.isConnected) {
+      void serialClient.sendFrame('RESET', {}, { silent: true }).catch(() => {});
     }
     pushToast('已复位本轮赛程与轨迹，可重新选区并按住 0.5s 发起新圈', 'success');
-  }, [clearLaunchTimers, initialStore.activeGroup, serial, pushToast]);
+  }, [clearLaunchTimers, initialStore.activeGroup, clearTrail, serialClient, pushToast]);
 
   const piLidarOverlay: LidarCanvasOverlay | null = useMemo(() => {
     if (launchPhase === 'ready' && !lastLidarScan) return null;

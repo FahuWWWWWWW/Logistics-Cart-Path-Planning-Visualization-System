@@ -1549,11 +1549,18 @@ function pickPreferredMcuPort(ports: BridgePortInfo[]): string {
   const fetchRouteStoreFromBridge = useCallback(async () => {
     const res = await H7SerialClient.fetchSharedRouteStore(bridgeUrl);
     if (res.hasStore) {
-      setSharedRouteMeta({
-        rev: res.rev,
-        updatedAt: res.updatedAt,
-        updatedBy: res.updatedBy,
-      });
+      setSharedRouteMeta((prev) =>
+        prev &&
+        prev.rev === res.rev &&
+        prev.updatedAt === res.updatedAt &&
+        prev.updatedBy === res.updatedBy
+          ? prev
+          : {
+              rev: res.rev,
+              updatedAt: res.updatedAt,
+              updatedBy: res.updatedBy,
+            }
+      );
     }
     return res;
   }, [bridgeUrl]);
