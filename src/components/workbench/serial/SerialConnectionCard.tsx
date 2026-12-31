@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Cpu,
   Eye,
-  OctagonAlert,
   Plug,
   Radar,
   RefreshCw,
@@ -63,11 +62,14 @@ export const SerialConnectionCard: React.FC = () => {
     setSerialConfig,
     connect,
     disconnect,
-    emergencyStop,
     mcuAutoConnectOnBoot,
     setMcuAutoConnectOnBoot,
     stopMcuReconnect,
   } = serial;
+
+  const isRemotePiBridge =
+    transportMode === 'ws-bridge' &&
+    (desktopRemoteMode || (!bridgeUrl.includes('localhost') && !bridgeUrl.includes('127.0.0.1')));
 
   const canConnect =
     !isConnected &&
@@ -216,73 +218,6 @@ export const SerialConnectionCard: React.FC = () => {
           </button>
         </div>
       )}
-
-      {/* 通道适用场景极简白话提示 */}
-      <div
-        className="px-2 py-1 border text-[10px] leading-snug"
-        style={{
-          backgroundColor: 'var(--bg-elevated)',
-          borderColor: 'var(--border-subtle)',
-          color: 'var(--text-secondary)',
-        }}
-      >
-        {transportMode === 'local-mock'
-          ? '离线内置虚拟 STM32H7：无需硬件与后端，随时演练全链路联调。'
-          : isDesktop && !desktopRemoteMode
-            ? 'H7 线直接插在本机电脑时使用；装车插树莓派后请切右侧「Pi 远程 WS 桥」。'
-            : transportMode === 'webserial'
-              ? 'H7 线直接插在本机电脑时使用；装车插树莓派后请切右侧「本地/Pi 串口桥」。'
-              : 'H7 线插在车上树莓派时使用（免插线无线调车 + 与 7 寸屏/视觉共享串口）；单人桌测直插电脑选左侧即可。'}
-      </div>
-
-      {/* 快捷预设 + 离线虚拟下位机一键入口（不依赖后端，停服照常联调） */}
-      <div className="grid grid-cols-3 gap-1">
-        <button
-          disabled={isConnected}
-          onClick={() => {
-            if (transportMode === 'local-mock') {
-              setTransportMode('ws-bridge');
-            }
-            setSerialConfig((p) => ({ ...p, baudRate: 921600 }));
-          }}
-          className={`wb-btn !py-1 !px-1.5 text-[10px] ${
-            transportMode !== 'local-mock' && serialConfig.baudRate === 921600
-              ? 'wb-btn-active'
-              : ''
-          }`}
-          title="无线 DAPLink 接板子 USART1：921600 波特率直连下发路线、固化 Flash 与读黑匣子"
-        >
-          DAPLink 921600
-        </button>
-        <button
-          disabled={isConnected}
-          onClick={() => {
-            if (transportMode === 'local-mock') {
-              setTransportMode('ws-bridge');
-            }
-            setSerialConfig((p) => ({ ...p, baudRate: 115200 }));
-          }}
-          className={`wb-btn !py-1 !px-1.5 text-[10px] ${
-            transportMode !== 'local-mock' && serialConfig.baudRate === 115200
-              ? 'wb-btn-active'
-              : ''
-          }`}
-          title="STM32 USB-CDC 虚拟串口直连 (115200)"
-        >
-          USB-CDC 115200
-        </button>
-        <button
-          disabled={isConnected}
-          onClick={connectLocalMock}
-          className={`wb-btn !py-1 !px-1.5 text-[10px] ${
-            transportMode === 'local-mock' ? 'wb-btn-cyan' : ''
-          }`}
-          title="免后端、免硬件一键启动本地虚拟 STM32H7（与后端 MOCK://STM32H7 共用同一零依赖仿真内核）"
-        >
-          <Cpu className="w-3 h-3 shrink-0" />
-          <span>离线虚拟车</span>
-        </button>
-      </div>
 
       {transportMode === 'webserial' && !isSupported && (
         <div
@@ -455,10 +390,10 @@ export const SerialConnectionCard: React.FC = () => {
         </div>
       )}
 
-      {transportMode !== 'local-mock' && (
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <label className="wb-label">波特率</label>
+      {!isRemotePiBridge && transportMode !== 'local-mock' && (
+        <div className="flex items-end gap-1.5">
+          <div className="flex-1 min-w-0">
+            <label className="wb-label">波特率（8N1）</label>
             <ConSelect
               value={String(serialConfig.baudRate)}
               disabled={isConnected}
@@ -469,60 +404,38 @@ export const SerialConnectionCard: React.FC = () => {
               options={[115200, 921600, 57600, 38400, 9600].map((b) => ({
                 value: String(b),
                 label: String(b),
-                meta: b === 921600 ? '高速' : b === 115200 ? '标准' : undefined,
+                meta: b === 921600 ? 'DAPLink' : b === 115200 ? 'USB-CDC' : undefined,
               }))}
             />
           </div>
-          <div>
-            <label className="wb-label">帧格式</label>
-            <ConSelect
-              value={serialConfig.parity}
-              disabled={isConnected}
-              onChange={(v) =>
-                setSerialConfig((p) => ({ ...p, parity: v as 'none' | 'even' | 'odd' }))
-              }
-              size="sm"
-              className="w-full font-mono-num"
-              ariaLabel="选择串口帧格式"
-              options={[
-                { value: 'none', label: '8N1 (默认)' },
-                { value: 'even', label: '8E1' },
-                { value: 'odd', label: '8O1' },
-              ]}
-            />
-          </div>
+          <button
+            type="button"
+            disabled={isConnected}
+            onClick={connectLocalMock}
+            className="wb-btn shrink-0 whitespace-nowrap !px-2.5 h-[30px] text-[10.5px]"
+            title="免后端、免硬件一键启动本地虚拟 STM32H7"
+          >
+            <Cpu className="w-3.5 h-3.5 shrink-0" />
+            <span>虚拟车</span>
+          </button>
         </div>
       )}
 
-      <div className="grid grid-cols-3 gap-1.5">
+      <div className="grid grid-cols-2 gap-1.5">
         <button onClick={() => void connect()} disabled={!canConnect} className="wb-btn wb-btn-primary">
           <Plug className="w-3.5 h-3.5" />
           <span>{bridgeMeta.remoteOpen && transportMode === 'ws-bridge' ? '接入' : '连接'}</span>
         </button>
         <button
-          onClick={() => disconnect(true)}
+          onClick={() => disconnect(!isRemotePiBridge)}
           disabled={!isConnected}
           className="wb-btn"
-          title={transportMode === 'ws-bridge' ? '断开并关闭远程物理串口' : '断开连接'}
+          title={isRemotePiBridge ? '仅断开 PC 端协同连接，保持树莓派车端 /dev/gc_mcu 持续运行' : '断开串口连接'}
         >
           <Unplug className="w-3.5 h-3.5" />
-          <span>断开</span>
-        </button>
-        <button onClick={emergencyStop} className="wb-btn wb-btn-danger">
-          <OctagonAlert className="w-3.5 h-3.5" />
-          <span>急停</span>
+          <span>{isRemotePiBridge ? '断开 (保车端)' : '断开'}</span>
         </button>
       </div>
-
-      {isConnected && transportMode === 'ws-bridge' && (
-        <button
-          onClick={() => disconnect(false)}
-          className="wb-btn w-full text-[11px]"
-          title="仅关闭本浏览器连接，树莓派/主机串口继续保持打开"
-        >
-          仅退出围观（保持远程主机串口运行）
-        </button>
-      )}
 
       {/* 虚拟下位机专属轻量故障注入条（本地离线 MOCK 与后端 MOCK://STM32H7 通用） */}
       {isMockSession && (
