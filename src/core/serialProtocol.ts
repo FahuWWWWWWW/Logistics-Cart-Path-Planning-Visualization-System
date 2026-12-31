@@ -89,10 +89,13 @@ export class H7SerialClient {
 
   static shouldPreferBridge(): boolean {
     if (typeof window === 'undefined') return false;
-    // 局域网非 localhost 访问或浏览器无 Web Serial 时优先启用远程 WS 桥接
+    // 局域网非 localhost、无 Web Serial、内置工作台服务端口(:8899) 或 Pi 端侧模式一律优先 WS 串口桥，
+    // 避免树莓派本机 Chromium 用 WebSerial 抢占 Node 串口桥已打开的 /dev/gc_mcu。
     const host = window.location.hostname;
     const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
-    return !H7SerialClient.isWebSerialSupported() || !isLocal;
+    const isBuiltInPort = window.location.port === '8899';
+    const isPiMode = new URLSearchParams(window.location.search).get('mode') === 'pi';
+    return !H7SerialClient.isWebSerialSupported() || !isLocal || isBuiltInPort || isPiMode;
   }
 
   getActiveMode(): SerialTransportMode | null {

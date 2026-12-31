@@ -328,12 +328,31 @@ export const SerialConnectionCard: React.FC = () => {
                       const res = await discoverLanDevices(bridgeUrl || undefined);
                       const target = res.devices.find((d) => d.bridgeOnline && d.bridgeUrl);
                       if (target?.bridgeUrl) {
+                        setDesktopRemoteMode(true);
+                        setTransportMode('ws-bridge');
                         setBridgeUrl(target.bridgeUrl);
-                        pushToast(
-                          `已发现树莓派 ${target.hostname || target.host}，已填入串口桥地址`,
-                          'success'
-                        );
-                        await refreshBridgePorts(false, target.bridgeUrl);
+                        const info = await refreshBridgePorts(true, target.bridgeUrl, true);
+                        if (info && !serial.client.isConnected()) {
+                          const portPath = info.port || info.targetPort || info.preferredPort;
+                          if (portPath) {
+                            await connect({ bridgeUrl: target.bridgeUrl, portPath });
+                          } else {
+                            pushToast(
+                              `已发现树莓派 ${target.hostname || target.host}，但未检测到可用 H7 串口`,
+                              'warning'
+                            );
+                          }
+                        } else if (!info) {
+                          pushToast(
+                            `已发现树莓派 ${target.hostname || target.host}，但探测串口列表失败`,
+                            'warning'
+                          );
+                        } else {
+                          pushToast(
+                            `已发现并接入树莓派 ${target.hostname || target.host} 串口桥`,
+                            'success'
+                          );
+                        }
                       } else {
                         pushToast('未发现同网在线的树莓派 :8899 串口桥', 'warning');
                       }
@@ -476,7 +495,7 @@ export const SerialConnectionCard: React.FC = () => {
       )}
 
       <div className="grid grid-cols-3 gap-1.5">
-        <button onClick={connect} disabled={!canConnect} className="wb-btn wb-btn-primary">
+        <button onClick={() => void connect()} disabled={!canConnect} className="wb-btn wb-btn-primary">
           <Plug className="w-3.5 h-3.5" />
           <span>{bridgeMeta.remoteOpen && transportMode === 'ws-bridge' ? '接入' : '连接'}</span>
         </button>

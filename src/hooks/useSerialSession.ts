@@ -104,7 +104,9 @@ export function useSerialSession(options: UseSerialSessionOptions) {
     parity: 'none',
   });
   const [transportMode, setTransportModeState] = useState<SerialTransportMode>(() =>
-    isElectronDesktop() || H7SerialClient.shouldPreferBridge() ? 'ws-bridge' : 'webserial'
+    workbenchRole === 'pi' || isElectronDesktop() || H7SerialClient.shouldPreferBridge()
+      ? 'ws-bridge'
+      : 'webserial'
   );
   const setTransportMode = useCallback((mode: SerialTransportMode) => {
     if (isElectronDesktop() && mode === 'webserial') {
@@ -153,7 +155,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
   }, []);
   const [bridgeLoading, setBridgeLoading] = useState(false);
   const [mcuAutoConnectOnBoot, setMcuAutoConnectOnBootState] = useState(false);
-  const autoAttachedOnceRef = useRef(false);
+  const autoAttachedUrlRef = useRef<string | null>(null);
 
   const [isConnected, setIsConnected] = useState(false);
   const [mockFaults, setMockFaults] = useState<MockFaultConfig>(DEFAULT_MOCK_FAULTS);
@@ -831,11 +833,25 @@ function pickPreferredMcuPort(ports: BridgePortInfo[]): string {
 }
 
   const refreshBridgePorts = useCallback(
-    async (silent = false, overrideUrl?: string) => {
+    async (
+      silent = false,
+      overrideUrl?: string,
+      skipAutoAttach = false
+    ): Promise<{
+      ports: BridgePortInfo[];
+      driver: string;
+      open: boolean;
+      port: string | null;
+      clients: number;
+      reconnecting: boolean;
+      targetPort: string | null;
+      preferredPort: string;
+    } | null> => {
       const targetUrl = (overrideUrl ?? bridgeUrl).trim();
       setBridgeLoading(true);
       try {
         const res = await H7SerialClient.fetchBridgePorts(targetUrl);
+        const preferredPort = res.port || res.targetPort || pickPreferredMcuPort(res.ports);
         setBridgePorts(res.ports);
         setBridgeMeta({
           driver: res.driver,
@@ -855,7 +871,7 @@ function pickPreferredMcuPort(ports: BridgePortInfo[]): string {
           ) {
             return prev;
           }
-          return pickPreferredMcuPort(res.ports);
+          return preferredPort;
         });
 
         // 同步读取服务端开机自连偏好
@@ -869,41 +885,83 @@ function pickPreferredMcuPort(ports: BridgePortInfo[]): string {
           })
           .catch(() => {});
 
-        // 若服务端开机已自动打开 H7 串口（如树莓派 --mcu-port /dev/gc_mcu），前端零点击自动附着围观接收 10Hz 遥测
-        if ((res.open || res.reconnecting) && !client.isConnected() && !autoAttachedOnceRef.current) {
-          autoAttachedOnceRef.current = true;
+        // 若服务端开机已自动打开 H7 串口（如树莓派 --mcu-port /dev/gc_mcu），按目标地址零点击自动附着围观接收 10Hz 遥测
+        if (
+          !skipAutoAttach &&
+          (res.open || res.reconnecting) &&
+          !client.isConnected() &&
+          autoAttachedUrlRef.current !== targetUrl
+        ) {
+          autoAttachedUrlRef.current = targetUrl;
           client
             .connectBridge(targetUrl, res.port || res.targetPort || '', serialConfig, {
               attachIfOpen: true,
               role: clientRoleRef.current,
               label: clientLabelRef.current,
             })
-            .catch(() => {});
+            .catch(() => {
+              if (autoAttachedUrlRef.current === targetUrl) {
+                autoAttachedUrlRef.current = null;
+              }
+            });
         }
 
         if (!silent) {
           onToast?.(`远程桥接就绪 (${res.driver})，发现 ${res.ports.length} 个串口`, 'info');
         }
+        return { ...res, preferredPort };
       } catch (err: any) {
         if (!silent) {
           onToast?.(`扫描远程串口失败: ${err?.message ?? err}`, 'warning');
         }
+        return null;
       } finally {
         setBridgeLoading(false);
       }
     },
-    [bridgeUrl, onToast]
+    [bridgeUrl, client, onToast, serialConfig]
   );
 
   // 切到远程桥接模式时自动探测一次服务端串口列表
   useEffect(() => {
     if (transportMode === 'ws-bridge') {
-      refreshBridgePorts(true);
+      void refreshBridgePorts(true);
     }
   }, [transportMode, refreshBridgePorts]);
 
-  const connect = useCallback(async () => {
+  const connect = useCallback(async (override?: { bridgeUrl?: string; portPath?: string; baudRate?: number }) => {
+    const opts =
+      override &&
+      typeof override === 'object' &&
+      ('bridgeUrl' in override || 'portPath' in override || 'baudRate' in override)
+        ? override
+        : undefined;
     try {
+      if (opts?.bridgeUrl) {
+        const targetUrl = opts.bridgeUrl.trim();
+        const targetPort = (opts.portPath ?? '').trim();
+        const cfg = opts.baudRate ? { ...serialConfig, baudRate: opts.baudRate } : serialConfig;
+        if (!targetPort) {
+          throw new Error('未找到可用的远程串口设备');
+        }
+        autoAttachedUrlRef.current = targetUrl;
+        await client.connectBridge(targetUrl, targetPort, cfg, {
+          attachIfOpen: true,
+          role: clientRoleRef.current,
+          label: clientLabelRef.current,
+        });
+        if (mcuAutoConnectOnBoot && targetPort !== MOCK_H7_PORT_PATH) {
+          const origin = H7SerialClient.bridgeHttpOrigin(targetUrl);
+          fetch(`${origin}/api/serial/prefs`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mcu: { autoConnectOnBoot: true, path: targetPort, baudRate: cfg.baudRate } }),
+          }).catch(() => {});
+        }
+        onToast?.(`远程串口桥已连接 (${targetPort})`, 'success');
+        return;
+      }
+
       if (transportMode === 'local-mock') {
         await client.connectLocalMock();
         setMockFaults(client.getLocalMockFaults() ?? DEFAULT_MOCK_FAULTS);
