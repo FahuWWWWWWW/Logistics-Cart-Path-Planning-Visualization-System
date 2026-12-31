@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { ManualVelFrame } from '../types';
 import { MANUAL_VEL_LIMITS } from '../core/protocolSchema';
-import { useRcState } from '../core/telemetryStore';
+import { telemetryStore, useRcState } from '../core/telemetryStore';
 import { useComm } from '../contexts/CommContext';
 
 const SEND_INTERVAL_MS = 80; // 12.5 Hz（对齐固件 10~15Hz 与 450ms 看门狗）
@@ -31,8 +31,12 @@ const SBUS_KNOB_SPAN = SBUS_MAX - SBUS_MIN; // 1639
 const STICK_DEADBAND = 0.06; // 6% 摇杆死区
 const MANUAL_V_MIN_MPS = 0.15;
 const MANUAL_V_MAX_MPS = 1.0;
+const SPIN_KNOB_DEADBAND = 0.08; // VRB < 8% 视为 0 速静止，不空转
+const SPIN_WZ_MIN_RADPS = 0.3;
+const SPIN_WZ_MAX_RADPS = MANUAL_VEL_LIMITS.MAX_WZ; // 2.40 rad/s
 
 type DriveKey = 'W' | 'S' | 'A' | 'D' | 'Q' | 'E';
+type DriveMode = 'body' | 'spin_ccw' | 'spin_cw';
 
 const CODE_TO_KEY: Record<string, DriveKey | undefined> = {
   KeyW: 'W',
@@ -62,11 +66,27 @@ function switch3Pos(raw: number): -1 | 0 | 1 {
   return 0;
 }
 
+function computeSpinWzFromKnob(knob01: number): number {
+  if (knob01 < SPIN_KNOB_DEADBAND) return 0;
+  const ratio = (knob01 - SPIN_KNOB_DEADBAND) / (1 - SPIN_KNOB_DEADBAND);
+  return SPIN_WZ_MIN_RADPS + ratio * (SPIN_WZ_MAX_RADPS - SPIN_WZ_MIN_RADPS);
+}
+
+function readCurrentAnchorYawDeg(): number {
+  const tel = telemetryStore.telemetryCell.get();
+  if (tel.hasPose && Number.isFinite(tel.yawDeg)) {
+    return tel.yawDeg;
+  }
+  return 180;
+}
+
 function computeVelocity(
   activeKeys: Set<DriveKey>,
   speedMps: number,
-  frame: ManualVelFrame
-): { vx: number; vy: number; wz: number } {
+  mode: DriveMode,
+  spinWzRadps: number,
+  anchorYawDeg: number
+): { vx: number; vy: number; wz: number; frame: ManualVelFrame } {
   const fwd = (activeKeys.has('W') ? 1 : 0) - (activeKeys.has('S') ? 1 : 0);
   const left = (activeKeys.has('A') ? 1 : 0) - (activeKeys.has('D') ? 1 : 0);
   const ccw = (activeKeys.has('Q') ? 1 : 0) - (activeKeys.has('E') ? 1 : 0);
@@ -75,12 +95,24 @@ function computeVelocity(
   const vLatMax = Math.min(vLin, MANUAL_VEL_LIMITS.MAX_VY);
   const wzMax = Math.min(MANUAL_VEL_LIMITS.MAX_WZ, Number((vLin * 3.0).toFixed(2)));
 
-  if (frame === 'field') {
-    // 场地无头系：+vx 朝右墙 (D)，+vy 朝顶墙 (W)，+wz 逆时针 (Q)
+  if (mode !== 'body') {
+    // 小陀螺模式（底层复用 H7 frame:"field" 实时 IMU 航向解耦）：
+    // 1) 合速度统一钳位 ≤ 0.68m/s，数学保证任意基准角投影后不因单轴饱和而跑偏
+    // 2) 以切入瞬间锁定的 anchorYawDeg 为正前基准投影至场地系
+    const len = Math.hypot(fwd, left);
+    const scale = len > 1e-6 ? vLatMax / len : 0;
+    const vFwd = fwd * scale;
+    const vLeft = left * scale;
+    const rad = (anchorYawDeg * Math.PI) / 180;
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+    const baseWz = (mode === 'spin_ccw' ? 1 : -1) * clamp(spinWzRadps, 0, MANUAL_VEL_LIMITS.MAX_WZ);
+    const wz = clamp(baseWz + ccw * wzMax, -MANUAL_VEL_LIMITS.MAX_WZ, MANUAL_VEL_LIMITS.MAX_WZ);
     return {
-      vx: Number((-left * vLin).toFixed(3)),
-      vy: Number((fwd * vLatMax).toFixed(3)),
-      wz: Number((ccw * wzMax).toFixed(3)),
+      vx: Number((vFwd * c - vLeft * s).toFixed(3)),
+      vy: Number((vFwd * s + vLeft * c).toFixed(3)),
+      wz: Number(wz.toFixed(3)),
+      frame: 'field',
     };
   }
   // 车体有头系：+vx 前进 (W)，+vy 左横移 (A)，+wz 逆时针 (Q)
@@ -88,6 +120,7 @@ function computeVelocity(
     vx: Number((fwd * vLin).toFixed(3)),
     vy: Number((left * vLatMax).toFixed(3)),
     wz: Number((ccw * wzMax).toFixed(3)),
+    frame: 'body',
   };
 }
 
@@ -303,9 +336,14 @@ const ManualRcWorkspace: React.FC = () => {
   const rcState = useRcState();
 
   const [driveEnabled, setDriveEnabled] = useState(false);
-  const [frame, setFrame] = useState<ManualVelFrame>('body');
+  const [driveMode, setDriveMode] = useState<DriveMode>('body');
   const [speedMps, setSpeedMps] = useState(0.35);
+  const [spinWzRadps, setSpinWzRadps] = useState(0); // 默认 0.00，拧动滑块才开始自转
+  const [anchorYawDeg, setAnchorYawDeg] = useState(180);
   const [sbusLive, setSbusLive] = useState(false);
+
+  const isSpinMode = driveMode !== 'body';
+  const targetFrame: ManualVelFrame = isSpinMode ? 'field' : 'body';
 
   const [activeKeysView, setActiveKeysView] = useState<string[]>([]);
   const [currentVel, setCurrentVel] = useState({ vx: 0, vy: 0, wz: 0 });
@@ -331,10 +369,10 @@ const ManualRcWorkspace: React.FC = () => {
   }, []);
 
   const sendStopOnce = useCallback(
-    (targetFrame: ManualVelFrame) => {
+    (frameToSend: ManualVelFrame) => {
       if (wasMovingRef.current) {
         wasMovingRef.current = false;
-        void sendManualVel(0, 0, 0, targetFrame, MANUAL_TTL_MS, true);
+        void sendManualVel(0, 0, 0, frameToSend, MANUAL_TTL_MS, true);
       }
       setCurrentVel({ vx: 0, vy: 0, wz: 0 });
     },
@@ -352,28 +390,42 @@ const ManualRcWorkspace: React.FC = () => {
     }
     const keys = getMergedKeys();
     setActiveKeysView(Array.from(keys));
-    if (keys.size === 0) {
+    const hasSpin = isSpinMode && spinWzRadps > 0.01;
+    if (keys.size === 0 && !hasSpin) {
       stopTimer();
-      sendStopOnce(frame);
+      sendStopOnce(targetFrame);
       return;
     }
-    const vel = computeVelocity(keys, speedMps, frame);
+    const vel = computeVelocity(keys, speedMps, driveMode, spinWzRadps, anchorYawDeg);
     wasMovingRef.current = true;
-    setCurrentVel(vel);
-    void sendManualVel(vel.vx, vel.vy, vel.wz, frame, MANUAL_TTL_MS, true);
-  }, [canDrive, frame, getMergedKeys, sendManualVel, sendStopOnce, speedMps, stopTimer]);
+    setCurrentVel({ vx: vel.vx, vy: vel.vy, wz: vel.wz });
+    void sendManualVel(vel.vx, vel.vy, vel.wz, vel.frame, MANUAL_TTL_MS, true);
+  }, [
+    anchorYawDeg,
+    canDrive,
+    driveMode,
+    getMergedKeys,
+    isSpinMode,
+    sendManualVel,
+    sendStopOnce,
+    speedMps,
+    spinWzRadps,
+    stopTimer,
+    targetFrame,
+  ]);
 
   const flushVelocityRef = useRef(flushVelocity);
   flushVelocityRef.current = flushVelocity;
 
   const ensureDriveLoop = useCallback(() => {
     flushVelocityRef.current();
-    if (timerRef.current === null && getMergedKeys().size > 0 && canDrive) {
+    const shouldLoop = getMergedKeys().size > 0 || (isSpinMode && spinWzRadps > 0.01);
+    if (timerRef.current === null && shouldLoop && canDrive) {
       timerRef.current = setInterval(() => {
         flushVelocityRef.current();
       }, SEND_INTERVAL_MS);
     }
-  }, [canDrive, getMergedKeys]);
+  }, [canDrive, getMergedKeys, isSpinMode, spinWzRadps]);
 
   const ensureDriveLoopRef = useRef(ensureDriveLoop);
   ensureDriveLoopRef.current = ensureDriveLoop;
@@ -383,8 +435,8 @@ const ManualRcWorkspace: React.FC = () => {
     heldKbRef.current.clear();
     heldPadRef.current = null;
     setActiveKeysView([]);
-    sendStopOnce(frame);
-  }, [frame, sendStopOnce, stopTimer]);
+    sendStopOnce(targetFrame);
+  }, [sendStopOnce, stopTimer, targetFrame]);
 
   const hardStopRef = useRef(hardStopAndClear);
   hardStopRef.current = hardStopAndClear;
@@ -392,19 +444,45 @@ const ManualRcWorkspace: React.FC = () => {
   const emergencyStopRef = useRef(emergencyStop);
   emergencyStopRef.current = emergencyStop;
 
-  // 断连、降级为只读或遥控器接管：立刻刹停并关闭键盘遥控
-  useEffect(() => {
-    if (!canDrive && driveEnabled) {
+  const handleSelectDriveMode = useCallback(
+    (nextMode: DriveMode) => {
       hardStopRef.current();
-      setDriveEnabled(false);
+      if (nextMode !== 'body' && driveMode === 'body') {
+        setAnchorYawDeg(readCurrentAnchorYawDeg());
+        setSpinWzRadps(0); // 刚切入小陀螺默认 0 速，不突然原地空转
+      } else if (nextMode === 'body') {
+        setSpinWzRadps(0);
+      }
+      setDriveMode(nextMode);
+    },
+    [driveMode]
+  );
+
+  // 小陀螺滑块 > 0 时自动启动 80ms 维持循环；归零时自动停转并补发全零停车
+  useEffect(() => {
+    if (!canDrive) return;
+    if (isSpinMode && spinWzRadps > 0.01) {
+      ensureDriveLoopRef.current();
+    } else if (wasMovingRef.current && heldKbRef.current.size === 0 && !heldPadRef.current) {
+      flushVelocityRef.current();
     }
-  }, [canDrive, driveEnabled]);
+  }, [canDrive, isSpinMode, spinWzRadps, driveMode, anchorYawDeg]);
+
+  // 断连、降级为只读或遥控器接管：立刻刹停、陀螺转速归零并关闭键盘遥控
+  useEffect(() => {
+    if (!canDrive && (driveEnabled || spinWzRadps > 0)) {
+      hardStopRef.current();
+      setSpinWzRadps(0);
+      if (driveEnabled) setDriveEnabled(false);
+    }
+  }, [canDrive, driveEnabled, spinWzRadps]);
 
   // 窗口失焦 / 页面隐藏 / 组件卸载：固定 [] 依赖，彻底避免被 10Hz 遥测重渲染误杀定时器与清键
   useEffect(() => {
     const onBlur = () => {
       if (heldKbRef.current.size > 0 || heldPadRef.current || wasMovingRef.current) {
         hardStopRef.current();
+        setSpinWzRadps(0);
       }
     };
     const onVis = () => {
@@ -431,6 +509,7 @@ const ManualRcWorkspace: React.FC = () => {
         e.preventDefault();
         e.stopPropagation();
         hardStopRef.current();
+        setSpinWzRadps(0);
         void emergencyStopRef.current();
         return;
       }
@@ -520,6 +599,8 @@ const ManualRcWorkspace: React.FC = () => {
   const vrbRaw = chRaw(9);
   const vrb01 = vrbRaw !== null ? knobSbus01(vrbRaw) : null;
   const vrbGroup = vrb01 !== null ? Math.min(3, Math.floor(vrb01 * 4)) : null;
+  const vrbSpinWz = vrb01 !== null ? computeSpinWzFromKnob(vrb01) : null;
+  const isRcManualActive = rcState?.mode === 'RC_MANUAL';
 
   return (
     <div
@@ -655,20 +736,21 @@ const ManualRcWorkspace: React.FC = () => {
             </div>
           )}
 
-          {/* 启用开关 + 坐标系切换 */}
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {/* 启用开关 + 三段模式切换（车体系 / 逆转陀螺 / 顺转陀螺） */}
+          <div className="flex flex-col gap-1.5 shrink-0">
             <button
               type="button"
               disabled={!canDrive}
               onClick={() => {
                 if (driveEnabled) {
                   hardStopAndClear();
+                  setSpinWzRadps(0);
                   setDriveEnabled(false);
                 } else {
                   setDriveEnabled(true);
                 }
               }}
-              className={`wb-btn flex-1 min-w-[120px] text-[11px] !py-1.5 whitespace-nowrap ${
+              className={`wb-btn w-full text-[11px] !py-1.5 whitespace-nowrap ${
                 driveEnabled ? 'wb-btn-danger' : 'wb-btn-primary'
               }`}
               title="启用后捕获阶段接管 WASD/QE 与 Space（急停），输入框打字自动屏蔽"
@@ -676,52 +758,115 @@ const ManualRcWorkspace: React.FC = () => {
               <span>{driveEnabled ? '停止键盘遥控' : '启用键盘遥控'}</span>
             </button>
 
-            <div className="wb-segmented shrink-0">
+            <div className="wb-segmented grid grid-cols-3 w-full">
               <button
                 type="button"
-                onClick={() => {
-                  hardStopAndClear();
-                  setFrame('body');
-                }}
-                className={`wb-seg-btn !py-1 !px-2 !text-[10px] ${frame === 'body' ? 'active' : ''}`}
+                onClick={() => handleSelectDriveMode('body')}
+                className={`wb-seg-btn !py-1 !px-1.5 !text-[10px] ${driveMode === 'body' ? 'active' : ''}`}
                 title="车体有头系：W前 / S后 / A左 / D右 / Q逆 / E顺"
               >
                 车体系
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  hardStopAndClear();
-                  setFrame('field');
-                }}
-                className={`wb-seg-btn !py-1 !px-2 !text-[10px] ${frame === 'field' ? 'active' : ''}`}
-                title="场地无头系：W顶墙(+Y) / S底墙(-Y) / D右墙(+X) / A左墙(-X)"
+                onClick={() => handleSelectDriveMode('spin_ccw')}
+                className={`wb-seg-btn !py-1 !px-1.5 !text-[10px] ${driveMode === 'spin_ccw' ? 'active' : ''}`}
+                title="逆时针小陀螺：锁定切入瞬间车头朝向为正前，旋转滑块默认 0 不空转"
               >
-                场地无头
+                逆转陀螺
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectDriveMode('spin_cw')}
+                className={`wb-seg-btn !py-1 !px-1.5 !text-[10px] ${driveMode === 'spin_cw' ? 'active' : ''}`}
+                title="顺时针小陀螺：锁定切入瞬间车头朝向为正前，旋转滑块默认 0 不空转"
+              >
+                顺转陀螺
               </button>
             </div>
           </div>
 
-          {/* 速度滑块（自动联动角速度 wz） */}
+          {/* 平移速度滑块 */}
           <div className="space-y-1 shrink-0">
             <div className="flex items-center justify-between text-[10.5px] font-mono-num tabular-nums">
               <span className="font-bold" style={{ color: 'var(--text-muted)' }}>
-                线速 / 联动角速
+                {isSpinMode ? '平移线速 (合速≤0.68)' : '线速 / 联动角速'}
               </span>
               <span className="font-black whitespace-nowrap">
-                {speedMps.toFixed(2)} m/s · {linkedWz.toFixed(2)} r/s
+                {isSpinMode
+                  ? `${Math.min(speedMps, MANUAL_VEL_LIMITS.MAX_VY).toFixed(2)} m/s`
+                  : `${speedMps.toFixed(2)} m/s · ${linkedWz.toFixed(2)} r/s`}
               </span>
             </div>
             <input
               type="range"
               min={0.15}
-              max={0.8}
+              max={isSpinMode ? MANUAL_VEL_LIMITS.MAX_VY : 0.8}
               step={0.05}
-              value={speedMps}
+              value={isSpinMode ? Math.min(speedMps, MANUAL_VEL_LIMITS.MAX_VY) : speedMps}
               onChange={(e) => setSpeedMps(parseFloat(e.target.value))}
               className="wb-range w-full"
             />
           </div>
+
+          {/* 小陀螺专属：独立自转角速度滑块（默认 0.00 静止）+ 锁定车头基准 */}
+          {isSpinMode && (
+            <div
+              className="p-2 border-2 space-y-1.5 shrink-0"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: spinWzRadps > 0.01 ? 'var(--color-poster-red)' : 'var(--border-strong)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-1 text-[10.5px] font-mono-num tabular-nums">
+                <span className="font-bold" style={{ color: 'var(--text-muted)' }}>
+                  陀螺转速 ({driveMode === 'spin_ccw' ? '逆转' : '顺转'})
+                </span>
+                <span
+                  className="font-black whitespace-nowrap"
+                  style={{ color: spinWzRadps > 0.01 ? 'var(--accent-text)' : 'var(--text-primary)' }}
+                >
+                  {spinWzRadps > 0.01
+                    ? `${driveMode === 'spin_ccw' ? '+' : '-'}${spinWzRadps.toFixed(2)} rad/s`
+                    : '0.00 (静止)'}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={SPIN_WZ_MAX_RADPS}
+                step={0.1}
+                disabled={!canDrive}
+                value={spinWzRadps}
+                onChange={(e) => setSpinWzRadps(parseFloat(e.target.value))}
+                className="wb-range w-full"
+              />
+              <div className="flex items-center justify-between gap-1.5 text-[10px] font-mono-num tabular-nums">
+                <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+                  正前基准: <strong style={{ color: 'var(--text-primary)' }}>{anchorYawDeg.toFixed(1)}°</strong>
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setAnchorYawDeg(readCurrentAnchorYawDeg())}
+                    className="wb-btn !py-0.5 !px-1.5 text-[9.5px]"
+                    title="以车体当前 IMU 航向角重新锁定小陀螺正前方向"
+                  >
+                    重锁车头
+                  </button>
+                  <button
+                    type="button"
+                    disabled={spinWzRadps <= 0.01}
+                    onClick={() => setSpinWzRadps(0)}
+                    className="wb-btn !py-0.5 !px-1.5 text-[9.5px]"
+                    title="将陀螺转速归零停转"
+                  >
+                    归零停转
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* 定宽实时速度指令条 */}
           <div
@@ -791,10 +936,10 @@ const ManualRcWorkspace: React.FC = () => {
               {...bindPad('W')}
               className={`wb-btn flex-col !gap-0.5 text-[10.5px] font-mono-num ${isKeyActive('W') ? 'wb-btn-active' : ''}`}
               style={{ touchAction: 'none' }}
-              title={frame === 'field' ? '按住朝顶墙移动 (W)' : '按住前进 (W)'}
+              title={isSpinMode ? '按住沿锁定基准前进 (W)' : '按住前进 (W)'}
             >
               <ArrowUp className="w-4 h-4" />
-              <span>{frame === 'field' ? 'W 顶墙' : 'W 前进'}</span>
+              <span>{isSpinMode ? 'W 基准前' : 'W 前进'}</span>
             </button>
             <button
               type="button"
@@ -814,15 +959,16 @@ const ManualRcWorkspace: React.FC = () => {
               {...bindPad('A')}
               className={`wb-btn flex-col !gap-0.5 text-[10.5px] font-mono-num ${isKeyActive('A') ? 'wb-btn-active' : ''}`}
               style={{ touchAction: 'none' }}
-              title={frame === 'field' ? '按住朝左墙移动 (A)' : '按住左横移 (A)'}
+              title={isSpinMode ? '按住沿锁定基准左横移 (A)' : '按住左横移 (A)'}
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>{frame === 'field' ? 'A 左墙' : 'A 左移'}</span>
+              <span>{isSpinMode ? 'A 基准左' : 'A 左移'}</span>
             </button>
             <button
               type="button"
               onClick={() => {
                 hardStopAndClear();
+                setSpinWzRadps(0);
                 void emergencyStop();
               }}
               className="wb-btn wb-btn-danger flex-col !gap-0.5 text-[10.5px] font-black"
@@ -837,17 +983,19 @@ const ManualRcWorkspace: React.FC = () => {
               {...bindPad('D')}
               className={`wb-btn flex-col !gap-0.5 text-[10.5px] font-mono-num ${isKeyActive('D') ? 'wb-btn-active' : ''}`}
               style={{ touchAction: 'none' }}
-              title={frame === 'field' ? '按住朝右墙移动 (D)' : '按住右横移 (D)'}
+              title={isSpinMode ? '按住沿锁定基准右横移 (D)' : '按住右横移 (D)'}
             >
               <ArrowRight className="w-4 h-4" />
-              <span>{frame === 'field' ? 'D 右墙' : 'D 右移'}</span>
+              <span>{isSpinMode ? 'D 基准右' : 'D 右移'}</span>
             </button>
 
             <div
               className="flex flex-col items-center justify-center border border-dashed text-[9.5px] font-mono-num text-center px-1"
               style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
             >
-              <span className="font-bold">{frame === 'field' ? '无头系' : '车体系'}</span>
+              <span className="font-bold">
+                {driveMode === 'spin_ccw' ? '逆转陀螺' : driveMode === 'spin_cw' ? '顺转陀螺' : '车体系'}
+              </span>
               <span>12.5Hz</span>
             </div>
             <button
@@ -856,10 +1004,10 @@ const ManualRcWorkspace: React.FC = () => {
               {...bindPad('S')}
               className={`wb-btn flex-col !gap-0.5 text-[10.5px] font-mono-num ${isKeyActive('S') ? 'wb-btn-active' : ''}`}
               style={{ touchAction: 'none' }}
-              title={frame === 'field' ? '按住朝底墙移动 (S)' : '按住后退 (S)'}
+              title={isSpinMode ? '按住沿锁定基准后退 (S)' : '按住后退 (S)'}
             >
               <ArrowDown className="w-4 h-4" />
-              <span>{frame === 'field' ? 'S 底墙' : 'S 后退'}</span>
+              <span>{isSpinMode ? 'S 基准后' : 'S 后退'}</span>
             </button>
             <div
               className="flex flex-col items-center justify-center border border-dashed text-[9.5px] font-mono-num text-center px-1"
@@ -981,9 +1129,9 @@ const ManualRcWorkspace: React.FC = () => {
               className="px-2.5 py-1.5 border-2 flex flex-col justify-between"
               style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
             >
-              <span className="text-[9.5px] font-bold opacity-75">坐标系</span>
+              <span className="text-[9.5px] font-bold opacity-75">运动模式</span>
               <span className="text-xs font-black mt-0.5">
-                {rcState ? (rcState.frame === 'field' ? 'FIELD 无头' : 'BODY 车体') : '--'}
+                {rcState ? (rcState.frame === 'field' ? 'SPIN 小陀螺' : 'BODY 车体') : '--'}
               </span>
             </div>
 
@@ -1032,12 +1180,12 @@ const ManualRcWorkspace: React.FC = () => {
                 ]}
               />
               <SwitchRow
-                chLabel="CH6 · SWB 坐标系"
+                chLabel="CH6 · SWB 陀螺档"
                 raw={chRaw(5)}
                 options={[
                   { pos: -1, label: '车体系' },
-                  { pos: 0, label: '车体系' },
-                  { pos: 1, label: '场地无头' },
+                  { pos: 0, label: '逆转陀螺' },
+                  { pos: 1, label: '顺转陀螺' },
                 ]}
               />
               <SwitchRow
@@ -1099,31 +1247,43 @@ const ManualRcWorkspace: React.FC = () => {
                 </div>
               </div>
 
-              {/* CH10 · VRB 路线组选择 */}
+              {/* CH10 · VRB 双用旋钮：MANUAL 态控小陀螺转速 / AUTO 态选路线组 */}
               <div
                 className="p-2.5 border-2 flex flex-col gap-1.5"
                 style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}
               >
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-display font-black">CH10 · VRB 路线组</span>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {[0, 1, 2, 3].map((g) => {
-                      const active = vrbGroup === g;
-                      return (
-                        <span
-                          key={g}
-                          className="px-1.5 py-0.5 border text-[9.5px] font-black"
-                          style={{
-                            backgroundColor: active ? 'var(--color-ink)' : 'var(--bg-surface)',
-                            borderColor: 'var(--border-strong)',
-                            color: active ? 'var(--color-gold)' : 'var(--text-muted)',
-                          }}
-                        >
-                          G{g}
-                        </span>
-                      );
-                    })}
-                  </div>
+                  <span className="font-display font-black truncate">
+                    {isRcManualActive ? 'CH10 · VRB 陀螺转速' : 'CH10 · VRB 切组 / 陀螺转速'}
+                  </span>
+                  {isRcManualActive ? (
+                    <span className="font-black whitespace-nowrap">
+                      {vrbSpinWz !== null
+                        ? vrbSpinWz > 0
+                          ? `${vrbSpinWz.toFixed(2)} rad/s`
+                          : '0.00 (静止)'
+                        : '-.-- rad/s'}
+                    </span>
+                  ) : (
+                    <div className="flex items-center gap-1 shrink-0">
+                      {[0, 1, 2, 3].map((g) => {
+                        const active = vrbGroup === g;
+                        return (
+                          <span
+                            key={g}
+                            className="px-1.5 py-0.5 border text-[9.5px] font-black"
+                            style={{
+                              backgroundColor: active ? 'var(--color-ink)' : 'var(--bg-surface)',
+                              borderColor: 'var(--border-strong)',
+                              color: active ? 'var(--color-gold)' : 'var(--text-muted)',
+                            }}
+                          >
+                            G{g}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
                 <div
                   className="relative h-3.5 border-2 overflow-hidden"
@@ -1134,25 +1294,38 @@ const ManualRcWorkspace: React.FC = () => {
                       className="absolute inset-y-0 left-0 transition-[width] duration-75"
                       style={{
                         width: `${(vrb01 * 100).toFixed(1)}%`,
-                        backgroundColor: 'var(--color-gold)',
+                        backgroundColor: isRcManualActive ? 'var(--color-poster-red)' : 'var(--color-gold)',
                       }}
                     />
                   )}
-                  {[25, 50, 75].map((tick) => (
+                  {isRcManualActive ? (
                     <span
-                      key={tick}
-                      className="absolute inset-y-0 w-px"
-                      style={{ left: `${tick}%`, backgroundColor: 'var(--border-strong)' }}
+                      className="absolute inset-y-0 w-[2px]"
+                      style={{ left: `${SPIN_KNOB_DEADBAND * 100}%`, backgroundColor: 'var(--color-ink)' }}
+                      title="8% 静止死区"
                     />
-                  ))}
+                  ) : (
+                    [25, 50, 75].map((tick) => (
+                      <span
+                        key={tick}
+                        className="absolute inset-y-0 w-px"
+                        style={{ left: `${tick}%`, backgroundColor: 'var(--border-strong)' }}
+                      />
+                    ))
+                  )}
                 </div>
                 <div
                   className="flex items-center justify-between text-[9.5px]"
                   style={{ color: 'var(--text-muted)' }}
                 >
-                  <span>G0 (172)</span>
-                  <span>原始: {vrbRaw !== null ? vrbRaw : '----'}</span>
-                  <span>G3 (1811)</span>
+                  <span>{isRcManualActive ? '静止 (<8%)' : 'G0 / 静止'}</span>
+                  <span>
+                    原始: {vrbRaw !== null ? vrbRaw : '----'}
+                    {!isRcManualActive && vrbSpinWz !== null
+                      ? ` · 陀螺${vrbSpinWz > 0 ? vrbSpinWz.toFixed(1) : '0'}r/s`
+                      : ''}
+                  </span>
+                  <span>{isRcManualActive ? '2.40 rad/s' : 'G3 / 2.4r/s'}</span>
                 </div>
               </div>
             </div>
