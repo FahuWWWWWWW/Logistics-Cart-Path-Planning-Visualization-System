@@ -11,6 +11,7 @@ import {
 } from '../src/core/protocolSchema';
 import { evaluateLidarReplanSafety, mapCyqmScanToField } from '../src/core/cyqmLidar';
 import { createBuiltinRouteGroups } from '../src/core/routeGroupBuilder';
+import { H7SerialClient } from '../src/core/serialProtocol';
 
 describe('SerialBridge + MOCK://STM32H7 + QrSerialBridge 全链路协议集成测试', () => {
   const bridges: SerialBridge[] = [];
@@ -396,5 +397,21 @@ describe('SerialBridge + MOCK://STM32H7 + QrSerialBridge 全链路协议集成�
     await bridge.sendJsonFrame('RESET', {});
     expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.status).toBe(0);
     expect(bridge.mockDevice.rcState.mode).toBe('AUTO');
+  });
+
+  it('H7SerialClient 过滤 10Hz TELEMETRY 日志但保留帧回调与事件帧日志', () => {
+    const client = new H7SerialClient();
+    const receivedFrames: string[] = [];
+    const loggedTypes: string[] = [];
+
+    client.onFrame((frame) => receivedFrames.push(frame.type));
+    client.onLog((entry) => loggedTypes.push(entry.frameType ?? ''));
+
+    const handleIncomingLine = (client as any).handleIncomingLine.bind(client);
+    handleIncomingLine('{"ver":"1.0.0","type":"TELEMETRY","seq":0,"ts":1000,"data":{"vol":24.1,"match_phase":1,"picked":0,"placed":0,"odom_x":2.25,"odom_y":0.15,"yaw":180.0}}');
+    handleIncomingLine('{"ver":"1.0.0","type":"ACK","seq":1,"ts":1005,"data":{"cmd":"START","status":0,"msg":"ok"}}');
+
+    expect(receivedFrames).toEqual(['TELEMETRY', 'ACK']);
+    expect(loggedTypes).toEqual(['ACK']);
   });
 });

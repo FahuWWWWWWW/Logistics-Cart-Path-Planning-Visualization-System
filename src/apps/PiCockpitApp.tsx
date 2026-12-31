@@ -30,6 +30,7 @@ import {
   MappedLidarScanResult,
 } from '../core/cyqmLidar';
 import { useFsmState, useTelemetrySnapshot, useTelemetryTrail } from '../core/telemetryStore';
+import { TelemetryState } from '../types';
 import { useComm } from '../contexts/CommContext';
 import { useAppToast } from '../contexts/AppToastContext';
 import { useTheme } from '../hooks/useTheme';
@@ -104,6 +105,86 @@ const PiVisionPaneIsolated: React.FC<{
 };
 
 /**
+ * 树莓派 7 寸屏遥测节流订阅 Hook：
+ * - 离散关键状态（连接/定位有效/比赛阶段/遥控权/抓放计数）变化时立即放行；
+ * - 纯连续读数（电压/位姿/航向）按 minIntervalMs 节流，若设置了位移/航向阈值则真动时立刻放行；
+ * - 彻底避免待命静止态下 10Hz TELEMETRY 持续触发 Canvas 与顶栏无效重绘发热。
+ */
+function useThrottledPiTelemetry(
+  minIntervalMs: number,
+  poseMoveThresholdM?: number,
+  yawThresholdDeg?: number
+): TelemetryState {
+  const live = useTelemetrySnapshot();
+  const lastRef = useRef<{ snapshot: TelemetryState; ts: number } | null>(null);
+
+  if (lastRef.current === null) {
+    lastRef.current = { snapshot: live, ts: Date.now() };
+    return live;
+  }
+
+  const prev = lastRef.current.snapshot;
+  const now = Date.now();
+
+  const discreteChanged =
+    prev.connected !== live.connected ||
+    prev.hasPose !== live.hasPose ||
+    prev.matchPhase !== live.matchPhase ||
+    prev.rcMode !== live.rcMode ||
+    prev.rcOnline !== live.rcOnline ||
+    prev.picked !== live.picked ||
+    prev.placed !== live.placed;
+
+  const movedEnough =
+    poseMoveThresholdM !== undefined &&
+    Math.hypot(live.odomX - prev.odomX, live.odomY - prev.odomY) >= poseMoveThresholdM;
+
+  const rotatedEnough =
+    yawThresholdDeg !== undefined &&
+    Math.abs(live.yawDeg - prev.yawDeg) >= yawThresholdDeg;
+
+  const intervalElapsed = minIntervalMs <= 0 || now - lastRef.current.ts >= minIntervalMs;
+
+  if (discreteChanged || movedEnough || rotatedEnough || intervalElapsed) {
+    lastRef.current = { snapshot: live, ts: now };
+  }
+
+  return lastRef.current.snapshot;
+}
+
+const LivePiTopBarBridge: React.FC<
+  Omit<React.ComponentProps<typeof MonitorTopBar>, 'telemetry'>
+> = (props) => {
+  // 待命/赛中顶栏仅需 2Hz 刷新电压等读数，离散状态（连接/阶段/遥控权）0 延迟
+  const telemetry = useThrottledPiTelemetry(500);
+  return <MonitorTopBar {...props} telemetry={telemetry} />;
+};
+
+const LivePiCanvasBridge: React.FC<
+  Omit<React.ComponentProps<typeof FieldCanvas>, 'telemetry' | 'telemetryTrail'> & {
+    idleThrottle: boolean;
+  }
+> = ({ idleThrottle, ...props }) => {
+  // 待命静止时 2Hz 刷新，车体位移≥5mm 或航向变化≥1° 立刻跟上；赛中 10Hz 全速实时渲染
+  const telemetry = useThrottledPiTelemetry(
+    idleThrottle ? 500 : 0,
+    idleThrottle ? 0.005 : undefined,
+    idleThrottle ? 1.0 : undefined
+  );
+  const telemetryTrail = useTelemetryTrail();
+  return <FieldCanvas {...props} telemetry={telemetry} telemetryTrail={telemetryTrail} />;
+};
+
+const LivePiMiniPanelBridge: React.FC<
+  Omit<React.ComponentProps<typeof PiTelemetryMiniPanel>, 'telemetry' | 'fsm'>
+> = (props) => {
+  // 赛中数据看板 4Hz 刷新，兼顾可读性与树莓派 CPU 降温
+  const telemetry = useThrottledPiTelemetry(250);
+  const fsm = useFsmState();
+  return <PiTelemetryMiniPanel {...props} telemetry={telemetry} fsm={fsm} />;
+};
+
+/**
  * 树莓派 7 寸独立赛场驾驶舱（?mode=pi）
  * - 车上 7 寸触摸屏作为比赛现场唯一发车触发源：底部常驻防误触 0.5s 蓄力【发车发射台】+【复位/新圈】
  * - 发车后自动折叠为 1 行极简赛中进度条，确保左侧 60% 裁判巨字任务码零遮挡
@@ -114,9 +195,6 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
   const { theme, cycleTheme, effectiveTheme } = useTheme();
   const uiScale = useUiScale((pct) => pushToast(`界面缩放已调整为 ${pct}%`, 'info'), 'pi');
   const { serial, qrScanner, taskCode, taskInfo, visionUrl } = useComm();
-  const telemetry = useTelemetrySnapshot();
-  const telemetryTrail = useTelemetryTrail();
-  const fsmState = useFsmState();
   const [perfLite, setPerfLite] = useState(true);
 
   const [visionOnline, setVisionOnline] = useState(false);
@@ -678,10 +756,9 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
       style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' }}
     >
       <SectionErrorBoundary name="赛场顶部监控栏" compact>
-        <MonitorTopBar
+        <LivePiTopBarBridge
           workbenchRole="pi"
           onWorkbenchRoleChange={onSwitchRole}
-          telemetry={telemetry}
           isSerialConnected={serial.isConnected}
           transportMode={serial.transportMode}
           minClearanceMm={routeSnapshot.minClearanceMm}
@@ -749,7 +826,8 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
           >
             <div className="aspect-square h-full max-w-[52%] shrink-0 flex flex-col overflow-hidden">
               <SectionErrorBoundary name="实时定位地图">
-                <FieldCanvas
+                <LivePiCanvasBridge
+                  idleThrottle={launchPhase === 'ready'}
                   theme={effectiveTheme}
                   monitorMode={true}
                   compactMonitor={true}
@@ -777,8 +855,6 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
                   layers={PI_LAYERS}
                   onToggleLayer={() => {}}
                   playbackPose={null}
-                  telemetry={telemetry}
-                  telemetryTrail={telemetryTrail}
                   telemetryAnalysis={null}
                   isSerialConnected={serial.isConnected}
                   lidarOverlay={piLidarOverlay}
@@ -797,9 +873,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
 
             {launchPhase === 'running' || launchPhase === 'fallback_running' ? (
               <SectionErrorBoundary name="赛场实时数据面板" compact>
-                <PiTelemetryMiniPanel
-                  telemetry={telemetry}
-                  fsm={fsmState}
+                <LivePiMiniPanelBridge
                   isSerialConnected={serial.isConnected}
                   qrPortOpen={qrScanner.status.open}
                   qrDelivery={qrScanner.status.h7Delivery}

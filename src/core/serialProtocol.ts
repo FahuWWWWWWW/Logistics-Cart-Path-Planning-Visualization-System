@@ -534,7 +534,13 @@ export class H7SerialClient {
 
       case 'tx_echo':
         if (typeof msg.line === 'string' && msg.line.trim()) {
-          this.emitLog('TX', `[他端] ${msg.line.trim()}`, msg.line.trim(), 'ECHO');
+          const rawLine = msg.line.trim();
+          // 过滤他端高频心跳与手动遥控回显，避免拖累 7 寸屏 setLogs 重渲染
+          const parsedEcho = parseIncomingProtocolLine(rawLine);
+          const echoType = parsedEcho.ok && parsedEcho.frame ? parsedEcho.frame.type : '';
+          if (echoType !== 'HEARTBEAT' && echoType !== 'MANUAL_VEL') {
+            this.emitLog('TX', `[他端] ${rawLine}`, rawLine, 'ECHO');
+          }
         }
         break;
 
@@ -966,7 +972,10 @@ export class H7SerialClient {
   private handleIncomingLine(line: string): void {
     const parsed = parseIncomingProtocolLine(line);
     if (parsed.ok && parsed.frame) {
-      this.emitLog('RX', line, line, parsed.frame.type);
+      // 10Hz TELEMETRY 仅驱动外部 telemetryStore，不刷入 logs 列表，避免触发 CommProvider 全树重渲染
+      if (parsed.frame.type !== 'TELEMETRY') {
+        this.emitLog('RX', line, line, parsed.frame.type);
+      }
       this.onFrameCb?.(parsed.frame);
     } else {
       this.emitLog('RX', line, line, 'RAW');
