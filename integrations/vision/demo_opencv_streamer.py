@@ -117,7 +117,7 @@ def open_best_camera(
 ) -> Tuple[Optional[UvcCameraController], Optional[object]]:
     """依次探测候选设备并实测能否读出有效图像帧，同时自动恢复 ISP 参数。"""
     for dev in resolve_camera_candidates(cam_arg):
-        cand = UvcCameraController(device=dev, width=width, height=height, fps=30, pixel_format="YUYV")
+        cand = UvcCameraController(device=dev, width=width, height=height, fps=30, pixel_format="YUYV", threaded=False)
         if not cand.open():
             cand.close()
             continue
@@ -128,7 +128,8 @@ def open_best_camera(
                 pass
         ok, frame = cand.read()
         if ok and frame is not None and getattr(frame, "size", 0) > 0:
-            print(f"[GC-Vision] 摄像头已锁定: {dev} ({frame.shape[1]}x{frame.shape[0]})", flush=True)
+            cand.start_capture_thread()
+            print(f"[GC-Vision] 摄像头已锁定(最新帧线程): {dev} ({frame.shape[1]}x{frame.shape[0]})", flush=True)
             return cand, dev
         cand.close()
     return None, None
@@ -141,7 +142,7 @@ def main() -> None:
     parser.add_argument("--height", type=int, default=480, help="采集高度（默认 480）")
     parser.add_argument("--port", type=int, default=8080, help="HTTP 串流端口（默认 8080）")
     parser.add_argument("--bridge", default="http://127.0.0.1:8899", help="上位机串口桥地址")
-    parser.add_argument("--fps", type=float, default=12.0, help="有人看流或任务态帧率上限（默认 12.0）")
+    parser.add_argument("--fps", type=float, default=25.0, help="有人看流或任务态帧率上限（默认 25.0）")
     parser.add_argument("--idle-fps", type=float, default=4.0, help="无人看流且 idle 时自动节能降频上限（默认 4.0）")
     parser.add_argument("--mock", action="store_true", help="无摄像头合成转盘/三环模拟模式")
     args = parser.parse_args()
@@ -159,6 +160,13 @@ def main() -> None:
     tracker = TurntableTracker()
     aligner = ThreeRingAligner(pitch_mm=150.0)
 
+    colors_dirty = True
+    classifier: Optional[SixColorClassifier] = None
+
+    def on_params_change(_snapshot: dict) -> None:
+        nonlocal colors_dirty
+        colors_dirty = True
+
     def on_isp_change(isp_dict: dict) -> None:
         latest_isp.update(isp_dict)
         if cam is not None:
@@ -171,6 +179,7 @@ def main() -> None:
 
     streamer = VisionStreamer(
         port=args.port,
+        on_params_change=on_params_change,
         on_isp_change=on_isp_change,
         on_sim_task=on_sim_task,
         pixel_to_mm=lambda u, v: mapper.pixel_to_arm_mm(u, v),
@@ -226,7 +235,9 @@ def main() -> None:
             if streamer.show_crosshair:
                 cv2.drawMarker(annotated, (w // 2, h // 2), (255, 215, 0), cv2.MARKER_CROSS, 24, 1)
 
-            classifier = SixColorClassifier(streamer.get_colors(), min_area=260.0)
+            if colors_dirty or classifier is None:
+                classifier = SixColorClassifier(streamer.get_colors(), min_area=260.0)
+                colors_dirty = False
             target_color = streamer.selected_color
             sim_task = streamer.active_sim_task
 

@@ -431,7 +431,7 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
               <>
                 <img
                   key={`${visionUrl}-${viewType}-${streamNonce}`}
-                  src={getVisionStreamUrl(visionUrl, viewType, 15, 75)}
+                  src={getVisionStreamUrl(visionUrl, viewType, 20, 75)}
                   alt="树莓派视觉处理画面"
                   onClick={onImageClick}
                   className="w-full h-full object-contain cursor-crosshair"

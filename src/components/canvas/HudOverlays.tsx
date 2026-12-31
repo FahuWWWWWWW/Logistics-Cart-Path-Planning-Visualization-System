@@ -1501,7 +1501,7 @@ export const VisionMonitorDock: React.FC<{
           ) : (
             <img
               key={`${visionUrl}-${viewType}-${nonce}`}
-              src={getVisionStreamUrl(visionUrl, viewType, 12, 72)}
+              src={getVisionStreamUrl(visionUrl, viewType, 20, 75)}
               alt="并联 SCARA 视觉处理画面"
               onError={() => setImgError(true)}
               className="w-full h-full object-contain"

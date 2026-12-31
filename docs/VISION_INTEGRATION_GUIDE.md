@@ -79,7 +79,7 @@ def my_detect_algorithm(frame: np.ndarray, streamer: VisionStreamer):
 def main() -> None:
     cv2.setNumThreads(2)  # 树莓派 5 限线程避免抢占 Node / Chromium CPU
 
-    cam = UvcCameraController(device="/dev/gc_cam", width=640, height=480, fps=30, pixel_format="YUYV")
+    cam = UvcCameraController(device="/dev/gc_cam", width=640, height=480, fps=30, pixel_format="YUYV", threaded=True)
     cam.open()
 
     mapper = DualHeightMapper()
@@ -224,7 +224,7 @@ if __name__ == "__main__":
 | 方法与路径 | 说明 |
 | :--- | :--- |
 | `GET /api/vision/health` | 返回 FPS、`active_streams`、`mapper_valid`、`fsm_state`、`target`、`turntable`、`align` |
-| `GET /stream/{raw\|annotated\|mask}?fps=15&q=75&w=640` | MJPEG 实时流；支持 `fps`（1~30）、`q`（30~95）、`w`（缩放宽，如 7 寸屏默认 `fps=6&q=50&w=320`） |
+| `GET /stream/{raw\|annotated\|mask}?fps=20&q=75` | MJPEG 实时流（内置 Encode-Once-Fan-Out 单帧共享编码缓存）；支持 `fps`（1~30）、`q`（30~95）、`w`（可选缩放宽）；Pi 7 寸屏与 PC 三端默认统一拉原生 `640×480 · q=75 · 20fps` 100% 命中共享缓存 |
 | `GET /api/vision/snapshot?view=annotated` | 抓拍单张无缓存 PNG |
 | `GET /api/vision/params` | 获取当前 `colors`、`ring`、`isp`、`height_mode`、`t_lead_ms`、`preview_mode`、`selected_color`、`show_crosshair` |
 | `POST /api/vision/params` | 在线热更新上述任意字段（支持 `ensure_2027_six_colors: true`、`delete_color: "..."`） |

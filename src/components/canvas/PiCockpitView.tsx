@@ -552,7 +552,7 @@ export const PiVisionLivePane: React.FC<{
               borderColor: 'var(--color-gold)',
               color: streamActive ? 'var(--color-ink)' : 'var(--color-gold)',
             }}
-            title={streamActive ? '暂停视频流以省电降低 CPU 负载' : '开启 8fps 低功耗实时画面'}
+            title={streamActive ? '暂停视频流以省电降低 CPU 负载' : '开启 20fps 高清实时画面'}
           >
             {streamActive ? <Pause className="w-2.5 h-2.5" /> : <Play className="w-2.5 h-2.5" />}
             <span>{streamActive ? '暂停' : '开流'}</span>
@@ -618,7 +618,7 @@ export const PiVisionLivePane: React.FC<{
                 className="wb-btn wb-btn-cyan text-[10px] !py-0.5 !px-3"
               >
                 <Play className="w-3 h-3" />
-                <span>开启 8fps 预览</span>
+                <span>开启 20fps 预览</span>
               </button>
             </div>
           ) : !online || imgError ? (
@@ -660,7 +660,7 @@ export const PiVisionLivePane: React.FC<{
           ) : (
             <img
               key={`${visionUrl}-${viewType}-${nonce}`}
-              src={getVisionStreamUrl(visionUrl, viewType, 6, 50, 320)}
+              src={getVisionStreamUrl(visionUrl, viewType, 20, 75)}
               alt="并联 SCARA 视觉实时画面"
               onError={() => setImgError(true)}
               className="w-full h-full object-contain"
@@ -680,7 +680,7 @@ export const PiVisionLivePane: React.FC<{
               className="w-1.5 h-1.5 inline-block"
               style={{ backgroundColor: online ? '#4ade80' : '#d4a843' }}
             />
-            <span>{online && health ? `${health.fps.toFixed(1)} FPS${streamActive ? ' · 6HZ' : ' · ECO'}` : 'OFFLINE'}</span>
+            <span>{online && health ? `${health.fps.toFixed(1)} FPS${streamActive ? ' · HD' : ' · ECO'}` : 'OFFLINE'}</span>
           </div>
         </div>
       </div>

@@ -17,6 +17,7 @@ import os
 import platform
 import shutil
 import subprocess
+import threading
 import time
 from collections import Counter, deque
 from dataclasses import dataclass, field
@@ -92,6 +93,7 @@ class UvcCameraController:
         fps: int = 30,
         pixel_format: str = "YUYV",
         isp: Optional[CameraIspConfig] = None,
+        threaded: bool = False,
     ) -> None:
         self.device = device
         self.width = int(width)
@@ -99,8 +101,17 @@ class UvcCameraController:
         self.fps = int(fps)
         self.pixel_format = pixel_format.upper()
         self.isp = isp if isp is not None else CameraIspConfig()
+        self.threaded = bool(threaded)
         self.cap: Optional[cv2.VideoCapture] = None
         self._resolved_dev_path: Optional[str] = None
+        self._cap_lock = threading.Lock()
+        self._frame_cond = threading.Condition()
+        self._latest_frame: Optional[np.ndarray] = None
+        self._latest_ok: bool = False
+        self._latest_seq: int = 0
+        self._last_read_seq: int = 0
+        self._grab_stop = threading.Event()
+        self._grab_thread: Optional[threading.Thread] = None
 
     def open(self) -> bool:
         is_linux = platform.system() == "Linux"
@@ -133,12 +144,55 @@ class UvcCameraController:
 
         self.cap = cap
         self.apply_isp(self.isp)
+        if self.threaded:
+            self.start_capture_thread()
         return True
 
-    def read(self) -> Tuple[bool, Optional[np.ndarray]]:
+    def start_capture_thread(self) -> None:
+        """启动后台最新帧抓图线程，持续丢弃驱动旧帧以消除 V4L2 排队延迟。"""
+        if self._grab_thread is not None and self._grab_thread.is_alive():
+            return
+        self.threaded = True
+        self._grab_stop.clear()
+        self._grab_thread = threading.Thread(
+            target=self._capture_loop,
+            name="gc2027-uvc-grabber",
+            daemon=True,
+        )
+        self._grab_thread.start()
+
+    def _capture_loop(self) -> None:
+        while not self._grab_stop.is_set():
+            with self._cap_lock:
+                cap = self.cap
+                if cap is None:
+                    break
+                ok, frame = cap.read()
+            if ok and frame is not None:
+                with self._frame_cond:
+                    self._latest_ok = True
+                    self._latest_frame = frame
+                    self._latest_seq += 1
+                    self._frame_cond.notify_all()
+            else:
+                with self._frame_cond:
+                    self._latest_ok = False
+                    self._frame_cond.notify_all()
+                time.sleep(0.01)
+
+    def read(self, wait_new: bool = True, timeout: float = 0.25) -> Tuple[bool, Optional[np.ndarray]]:
+        if self._grab_thread is not None and self._grab_thread.is_alive():
+            with self._frame_cond:
+                if wait_new and self._latest_seq == self._last_read_seq and not self._grab_stop.is_set():
+                    self._frame_cond.wait(timeout=timeout)
+                self._last_read_seq = self._latest_seq
+                return self._latest_ok, self._latest_frame
         if self.cap is None:
             return False, None
-        return self.cap.read()
+        with self._cap_lock:
+            if self.cap is None:
+                return False, None
+            return self.cap.read()
 
     def apply_isp(self, cfg: Optional[CameraIspConfig] = None) -> Dict[str, Any]:
         """热下发曝光/白平衡/增益/50Hz 防频闪（Linux 下额外调用 v4l2-ctl 确保真实生效）。"""
@@ -148,27 +202,32 @@ class UvcCameraController:
             return self.isp.to_dict()
 
         is_linux = platform.system() == "Linux"
+        with self._cap_lock:
+            if self.cap is None:
+                return self.isp.to_dict()
+            if is_linux:
+                # V4L2 OpenCV: auto_exposure 3=Auto, 1=Manual
+                self.cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 3 if self.isp.auto_exposure else 1)
+                if not self.isp.auto_exposure:
+                    # 将 -13..-1 指数档近似映射到 V4L2 100us 单位 (2^exp * 10000)
+                    v4l2_exp = max(1, min(5000, int(round((2.0 ** self.isp.exposure) * 10000.0))))
+                    self.cap.set(cv2.CAP_PROP_EXPOSURE, v4l2_exp)
+                self.cap.set(cv2.CAP_PROP_AUTO_WB, 1 if self.isp.auto_wb else 0)
+                if not self.isp.auto_wb:
+                    self.cap.set(cv2.CAP_PROP_WB_TEMPERATURE, self.isp.wb_temp)
+                self.cap.set(cv2.CAP_PROP_GAIN, self.isp.gain)
+            else:
+                # Windows DirectShow
+                self.cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.75 if self.isp.auto_exposure else 0.25)
+                if not self.isp.auto_exposure:
+                    self.cap.set(cv2.CAP_PROP_EXPOSURE, self.isp.exposure)
+                self.cap.set(cv2.CAP_PROP_AUTO_WB, 1 if self.isp.auto_wb else 0)
+                if not self.isp.auto_wb:
+                    self.cap.set(cv2.CAP_PROP_WB_TEMPERATURE, self.isp.wb_temp)
+                self.cap.set(cv2.CAP_PROP_GAIN, self.isp.gain)
+
         if is_linux:
-            # V4L2 OpenCV: auto_exposure 3=Auto, 1=Manual
-            self.cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 3 if self.isp.auto_exposure else 1)
-            if not self.isp.auto_exposure:
-                # 将 -13..-1 指数档近似映射到 V4L2 100us 单位 (2^exp * 10000)
-                v4l2_exp = max(1, min(5000, int(round((2.0 ** self.isp.exposure) * 10000.0))))
-                self.cap.set(cv2.CAP_PROP_EXPOSURE, v4l2_exp)
-            self.cap.set(cv2.CAP_PROP_AUTO_WB, 1 if self.isp.auto_wb else 0)
-            if not self.isp.auto_wb:
-                self.cap.set(cv2.CAP_PROP_WB_TEMPERATURE, self.isp.wb_temp)
-            self.cap.set(cv2.CAP_PROP_GAIN, self.isp.gain)
             self._apply_v4l2_ctl()
-        else:
-            # Windows DirectShow
-            self.cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.75 if self.isp.auto_exposure else 0.25)
-            if not self.isp.auto_exposure:
-                self.cap.set(cv2.CAP_PROP_EXPOSURE, self.isp.exposure)
-            self.cap.set(cv2.CAP_PROP_AUTO_WB, 1 if self.isp.auto_wb else 0)
-            if not self.isp.auto_wb:
-                self.cap.set(cv2.CAP_PROP_WB_TEMPERATURE, self.isp.wb_temp)
-            self.cap.set(cv2.CAP_PROP_GAIN, self.isp.gain)
 
         return self.isp.to_dict()
 
@@ -198,9 +257,16 @@ class UvcCameraController:
             pass
 
     def close(self) -> None:
-        if self.cap is not None:
-            self.cap.release()
-            self.cap = None
+        self._grab_stop.set()
+        with self._frame_cond:
+            self._frame_cond.notify_all()
+        if self._grab_thread is not None:
+            self._grab_thread.join(timeout=1.0)
+            self._grab_thread = None
+        with self._cap_lock:
+            if self.cap is not None:
+                self.cap.release()
+                self.cap = None
 
 
 # ==============================================================================

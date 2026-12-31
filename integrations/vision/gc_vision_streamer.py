@@ -24,6 +24,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import socket
 import threading
 import time
 from collections import deque
@@ -112,6 +113,10 @@ class VisionStreamer:
         self.pixel_to_mm = pixel_to_mm
 
         self._lock = threading.RLock()
+        self._frame_cond = threading.Condition(self._lock)
+        self._encode_lock = threading.Lock()
+        self._jpeg_cache_seq = -1
+        self._jpeg_cache: Dict[Tuple[str, int, int], bytes] = {}
         self._colors: Dict[str, Dict[str, List[int]]] = (
             copy.deepcopy(colors) if colors is not None else copy.deepcopy(DEFAULT_2027_COLORS)
         )
@@ -236,6 +241,8 @@ class VisionStreamer:
                 self._mask = mask
 
             self._frame_seq += 1
+            self._jpeg_cache_seq = self._frame_seq
+            self._jpeg_cache.clear()
             if fps is not None:
                 self._fps = float(fps)
             else:
@@ -253,6 +260,7 @@ class VisionStreamer:
                 self._turntable = None if turntable is None else copy.deepcopy(turntable)
             if align is not _UNSET:
                 self._align = None if align is None else copy.deepcopy(align)
+            self._frame_cond.notify_all()
 
     def start(self) -> "VisionStreamer":
         """在后台守护线程启动 HTTP 服务（非阻塞），返回自身便于链式调用。"""
@@ -405,6 +413,11 @@ class VisionStreamer:
 
             def _serve_mjpeg(self, view: str, fps: float, quality: int, max_width: int = 0) -> None:
                 boundary = "gc2027frame"
+                try:
+                    self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    self.connection.settimeout(2.5)
+                except OSError:
+                    pass
                 self.send_response(200)
                 self._send_cors()
                 self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -423,26 +436,16 @@ class VisionStreamer:
                 try:
                     while True:
                         t0 = time.monotonic()
-                        img, seq = streamer.get_view_with_seq(view)
-                        if img is None:
-                            time.sleep(0.08)
+                        # 零轮询等待新帧；停帧时最多 1.5s 超时主动发保活帧，快速剔除僵尸连接
+                        seq = streamer.wait_for_frame(last_seq, timeout=1.5)
+                        if seq == last_seq and (time.monotonic() - last_send_ts) < 1.5:
                             continue
-                        # 停帧时每 1.5s 主动发 1 帧保活探测，及时识别已断开客户端并释放 active_streams 防止僵尸线程泄漏
-                        if seq == last_seq and (t0 - last_send_ts) < 1.5:
-                            time.sleep(min(0.03, interval * 0.5))
-                            continue
-                        last_seq = seq
-                        last_send_ts = t0
-                        encode_img = img
-                        if max_width > 0 and img.shape[1] > max_width:
-                            new_h = max(1, int(round(img.shape[0] * max_width / img.shape[1])))
-                            encode_img = cv2.resize(img, (max_width, new_h), interpolation=cv2.INTER_AREA)
-                        ok, buf = cv2.imencode(".jpg", encode_img, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
-                        if not ok:
+                        payload, enc_seq = streamer.encode_view_jpeg(view, quality, max_width)
+                        if payload is None:
                             time.sleep(0.05)
                             continue
-                        streamer._inc_encode()
-                        payload = buf.tobytes()
+                        last_seq = enc_seq
+                        last_send_ts = time.monotonic()
                         header = (
                             f"--{boundary}\r\n"
                             f"Content-Type: image/jpeg\r\n"
@@ -456,7 +459,14 @@ class VisionStreamer:
                         elapsed = time.monotonic() - t0
                         if elapsed < interval:
                             time.sleep(interval - elapsed)
-                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                except (
+                    BrokenPipeError,
+                    ConnectionResetError,
+                    ConnectionAbortedError,
+                    TimeoutError,
+                    socket.timeout,
+                    OSError,
+                ):
                     pass
                 finally:
                     with streamer._lock:
@@ -477,6 +487,8 @@ class VisionStreamer:
         return self
 
     def stop(self) -> None:
+        with self._frame_cond:
+            self._frame_cond.notify_all()
         if self._httpd is not None:
             try:
                 self._httpd.shutdown()
@@ -495,6 +507,58 @@ class VisionStreamer:
     def _inc_encode(self) -> None:
         with self._lock:
             self.encode_count += 1
+
+    def wait_for_frame(self, last_seq: int, timeout: float = 1.5) -> int:
+        """零轮询等待新帧序号推进，超时后返回当前序号用于发送保活帧。"""
+        with self._frame_cond:
+            if self._frame_seq == last_seq:
+                self._frame_cond.wait(timeout=timeout)
+            return self._frame_seq
+
+    def _get_view_ref_with_seq(self, view: str) -> Tuple[Optional[np.ndarray], int]:
+        with self._lock:
+            seq = self._frame_seq
+            if view == "raw":
+                img = self._raw if self._raw is not None else self._annotated
+            elif view == "mask":
+                img = self._mask
+            else:
+                img = self._annotated if self._annotated is not None else self._raw
+            return img, seq
+
+    def encode_view_jpeg(self, view: str, quality: int, max_width: int = 0) -> Tuple[Optional[bytes], int]:
+        """
+        Encode-Once-Fan-Out 单帧共享 JPEG 编码：
+        同一 frame_seq 下相同 (view, quality, max_width) 的多个客户端仅执行 1 次 cv2.imencode。
+        """
+        key = (view, int(quality), int(max_width))
+        with self._lock:
+            seq = self._frame_seq
+            if self._jpeg_cache_seq == seq and key in self._jpeg_cache:
+                return self._jpeg_cache[key], seq
+
+        with self._encode_lock:
+            with self._lock:
+                seq = self._frame_seq
+                if self._jpeg_cache_seq == seq and key in self._jpeg_cache:
+                    return self._jpeg_cache[key], seq
+                img, seq = self._get_view_ref_with_seq(view)
+            if img is None:
+                return None, seq
+            encode_img = img
+            if max_width > 0 and img.shape[1] > max_width:
+                new_h = max(1, int(round(img.shape[0] * max_width / img.shape[1])))
+                encode_img = cv2.resize(img, (max_width, new_h), interpolation=cv2.INTER_AREA)
+            ok, buf = cv2.imencode(".jpg", encode_img, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
+            if not ok:
+                return None, seq
+            payload = buf.tobytes()
+            with self._lock:
+                self.encode_count += 1
+                if self._frame_seq == seq:
+                    self._jpeg_cache_seq = seq
+                    self._jpeg_cache[key] = payload
+            return payload, seq
 
     def get_view_with_seq(self, view: str) -> Tuple[Optional[np.ndarray], int]:
         with self._lock:
