@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Lock, Play, Square, Unlock } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, Play, Plus, Square, Trash2, Unlock } from 'lucide-react';
 import {
   ConPauseIcon,
   ConPlayIcon,
@@ -10,6 +10,10 @@ import { SCARA_21_CFG, solveScara21FK, solveScara21IK } from '../../core/scaraKi
 import { ScaraManifestAction, ScaraManifestWaypoint } from '../../core/scaraManifest';
 import {
   BUILTIN_SCARA_ACTIONS,
+  createCustomScaraAction,
+  loadCustomScaraActions,
+  normalizeCustomSteps,
+  saveCustomScaraActions,
   SCARA_ACTION_GROUP_LABELS,
   ScaraActionGroup,
   ScaraActionStep,
@@ -251,14 +255,28 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
   const { scaraManifest } = usePlannerContext();
   const { pushToast } = useAppToast();
 
+  const [customActions, setCustomActions] = useState<ScaraDemoAction[]>(() => loadCustomScaraActions());
+  const updateCustomActions = useCallback(
+    (updater: (prev: ScaraDemoAction[]) => ScaraDemoAction[]) => {
+      setCustomActions((prev) => {
+        const next = updater(prev);
+        saveCustomScaraActions(next);
+        return next;
+      });
+    },
+    []
+  );
+
   const actions = useMemo<ScaraDemoAction[]>(() => {
-    if (scaraManifest && scaraManifest.actions.length > 0) {
-      const mapped = scaraManifest.actions.map(mapManifestActionToDemo);
-      const nonMission = BUILTIN_SCARA_ACTIONS.filter((a) => a.group !== 'mission');
-      return [...mapped, ...nonMission];
-    }
-    return BUILTIN_SCARA_ACTIONS;
-  }, [scaraManifest]);
+    const base =
+      scaraManifest && scaraManifest.actions.length > 0
+        ? [
+            ...scaraManifest.actions.map(mapManifestActionToDemo),
+            ...BUILTIN_SCARA_ACTIONS.filter((a) => a.group !== 'mission'),
+          ]
+        : BUILTIN_SCARA_ACTIONS;
+    return [...base, ...customActions];
+  }, [scaraManifest, customActions]);
 
   const [groupFilter, setGroupFilter] = useState<'all' | ScaraActionGroup>('all');
   const filteredActions = useMemo(
@@ -813,6 +831,103 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
         ? { label: '✓ 300×300 SAFE', bg: '#166534', fg: '#f2e8d5' }
         : { label: '● LIVE 实机', bg: '#22a06b', fg: '#141414' }
     : PHASE_BADGE[motionPhase];
+
+  const handleCreateCustomAction = useCallback(() => {
+    const created = createCustomScaraAction(`决赛自定_${customActions.length + 1}`);
+    updateCustomActions((prev) => [...prev, created]);
+    setGroupFilter('finals');
+    setSelectedActionId(created.id);
+    setStepIdx(0);
+    setPlaying(false);
+    setOverrideTarget(null);
+    pushToast(`已创建临场动作组：${created.name}（自动存本地）`, 'success');
+  }, [customActions.length, updateCustomActions, pushToast]);
+
+  const handleRenameCustomAction = useCallback(
+    (id: string, name: string) => {
+      updateCustomActions((prev) => prev.map((a) => (a.id === id ? { ...a, name } : a)));
+    },
+    [updateCustomActions]
+  );
+
+  const handleDeleteCustomAction = useCallback(
+    (id: string) => {
+      updateCustomActions((prev) => prev.filter((a) => a.id !== id));
+      setStepIdx(0);
+      setPlaying(false);
+      pushToast('已删除自定义动作组', 'info');
+    },
+    [updateCustomActions, pushToast]
+  );
+
+  const handleUpdateCustomStep = useCallback(
+    (actionId: string, idx: number, patch: Partial<ScaraActionStep>) => {
+      updateCustomActions((prev) =>
+        prev.map((a) => {
+          if (a.id !== actionId) return a;
+          const nextSteps = normalizeCustomSteps(
+            a.steps.map((s, i) => (i === idx ? { ...s, ...patch } : s))
+          );
+          return {
+            ...a,
+            steps: nextSteps,
+            estDurationMs: nextSteps.reduce((sum, s) => sum + 450 + Math.round(s.dwell_s * 1000), 0),
+          };
+        })
+      );
+    },
+    [updateCustomActions]
+  );
+
+  const handleAddCustomStep = useCallback(
+    (actionId: string, xMm: number, yMm: number) => {
+      updateCustomActions((prev) =>
+        prev.map((a) => {
+          if (a.id !== actionId) return a;
+          const nextIdx = a.steps.length + 1;
+          const nextSteps = normalizeCustomSteps([
+            ...a.steps,
+            {
+              step: nextIdx,
+              x_mm: xMm,
+              y_mm: yMm,
+              z_mm: 90,
+              dwell_s: 0.25,
+              gripper: 'NONE',
+              traySlot: 0,
+              trayServoDeg: 0,
+              liftServoDeg: 15,
+              label: `自定点${nextIdx}`,
+            },
+          ]);
+          return {
+            ...a,
+            steps: nextSteps,
+            estDurationMs: nextSteps.reduce((sum, s) => sum + 450 + Math.round(s.dwell_s * 1000), 0),
+          };
+        })
+      );
+    },
+    [updateCustomActions]
+  );
+
+  const handleDeleteCustomStep = useCallback(
+    (actionId: string, idx: number) => {
+      updateCustomActions((prev) =>
+        prev.map((a) => {
+          if (a.id !== actionId || a.steps.length <= 1) return a;
+          const nextSteps = normalizeCustomSteps(a.steps.filter((_, i) => i !== idx));
+          return {
+            ...a,
+            steps: nextSteps,
+            estDurationMs: nextSteps.reduce((sum, s) => sum + 450 + Math.round(s.dwell_s * 1000), 0),
+          };
+        })
+      );
+      setStepIdx((prev) => Math.max(0, prev - (prev >= idx ? 1 : 0)));
+    },
+    [updateCustomActions]
+  );
 
   return (
     <section
@@ -1445,20 +1560,29 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
               </div>
             </div>
 
-            {/* 动作分类快筛 + 防误触单步直发安全锁 */}
+            {/* 动作分类快筛 + 临场新建自定义 + 防误触单步直发安全锁 */}
             <div className="flex items-center justify-between gap-1 shrink-0">
               <div className="wb-segmented !shadow-none !border flex-1 min-w-0">
-                {(['all', 'mission', 'turntable', 'rings', 'basic'] as const).map((g) => (
+                {(['all', 'mission', 'turntable', 'rings', 'basic', 'finals'] as const).map((g) => (
                   <button
                     key={g}
                     type="button"
                     onClick={() => setGroupFilter(g)}
-                    className={`wb-seg-btn !py-0.5 !px-1 text-[8.5px] flex-1 ${groupFilter === g ? 'active' : ''}`}
+                    className={`wb-seg-btn !py-0.5 !px-1 text-[8.5px] flex-1 whitespace-nowrap ${groupFilter === g ? 'active' : ''}`}
                   >
                     {SCARA_ACTION_GROUP_LABELS[g]}
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                onClick={handleCreateCustomAction}
+                className="wb-btn wb-btn-cyan !py-0.5 !px-1.5 text-[8.5px] shrink-0"
+                title="决赛临场新建自定义动作组（可增删改 XY / 储物盘槽 / 停顿，自动存 localStorage）"
+              >
+                <Plus className="w-2.5 h-2.5" />
+                <span>自定</span>
+              </button>
               <button
                 type="button"
                 disabled={!canRealExec}
@@ -1475,7 +1599,7 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
               </button>
             </div>
 
-            {/* 动作组步进序列清单 */}
+            {/* 动作组步进序列清单（custom 动作支持内联编辑与 IK 安全校验） */}
             <div
               className="flex-1 min-h-0 border-[3px] overflow-y-auto p-1 space-y-1"
               style={{
@@ -1484,9 +1608,166 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
                 boxShadow: '3px 3px 0 var(--border-strong)',
               }}
             >
+              {activeAction?.source === 'custom' && (
+                <div
+                  className="p-1 border-2 flex items-center gap-1 shrink-0"
+                  style={{ backgroundColor: 'var(--color-ink)', borderColor: 'var(--color-gold)' }}
+                >
+                  <input
+                    type="text"
+                    value={activeAction.name}
+                    onChange={(e) => handleRenameCustomAction(activeAction.id, e.target.value)}
+                    className="flex-1 min-w-0 px-1.5 py-0.5 text-[9.5px] font-black border"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      color: 'var(--text-primary)',
+                      borderColor: 'var(--border-strong)',
+                    }}
+                    aria-label="自定义动作组名称"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleAddCustomStep(activeAction.id, displayPose.x_mm, displayPose.y_mm)}
+                    className="wb-btn wb-btn-cyan !py-0.5 !px-1.5 text-[8.5px] shrink-0"
+                    title="抓取当前仿真或实机末端 XY 快速新增一步"
+                  >
+                    +添步(当前XY)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteCustomAction(activeAction.id)}
+                    className="wb-btn wb-btn-primary !py-0.5 !px-1 text-[8.5px] shrink-0"
+                    title="删除该自定义动作组"
+                  >
+                    <Trash2 className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              )}
+
               {activeAction?.steps.map((st, idx) => {
                 const isAct = !overrideTarget && idx === safeStepIdx;
                 const isRealStep = realRunState.running && realRunState.stepIdx === idx;
+                const isCustom = activeAction.source === 'custom';
+                const stepIk = isCustom ? solveScara21IK(st.x_mm, st.y_mm, activeAction.branch) : null;
+                const stepUnsafe = Boolean(stepIk && !stepIk.safe);
+
+                if (isCustom) {
+                  return (
+                    <div
+                      key={`${st.step}-${idx}`}
+                      className="p-1 border-2 flex flex-col gap-1 text-[9px] font-mono-num"
+                      style={{
+                        backgroundColor: isAct ? 'rgba(204,0,0,0.08)' : 'var(--bg-surface)',
+                        borderColor: stepUnsafe ? 'var(--color-poster-red)' : isAct ? 'var(--color-poster-red)' : 'var(--border-strong)',
+                      }}
+                    >
+                      <div className="flex items-center gap-1">
+                        <button
+                          ref={(el) => {
+                            stepBtnRefs.current[idx] = el;
+                          }}
+                          type="button"
+                          onClick={() => {
+                            setOverrideTarget(null);
+                            setLiveFollow(false);
+                            setPlaying(false);
+                            setStepIdx(idx);
+                          }}
+                          className="px-1 py-0.5 text-[8.5px] font-black shrink-0 cursor-pointer"
+                          style={{
+                            backgroundColor: stepUnsafe ? 'var(--color-poster-red)' : isAct ? 'var(--color-gold)' : 'var(--color-ink)',
+                            color: stepUnsafe ? 'var(--color-aged-paper)' : isAct ? 'var(--color-ink)' : 'var(--color-aged-paper)',
+                          }}
+                          title="点击预览该步姿态"
+                        >
+                          #{String(st.step).padStart(2, '0')}
+                        </button>
+                        <input
+                          type="text"
+                          value={st.label}
+                          onChange={(e) => handleUpdateCustomStep(activeAction.id, idx, { label: e.target.value })}
+                          className="flex-1 min-w-0 px-1 py-0.5 text-[9px] font-sans font-bold border"
+                          style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', borderColor: 'var(--border-subtle)' }}
+                          aria-label={`第${st.step}步名称`}
+                        />
+                        {singleStepUnlocked && (
+                          <button
+                            type="button"
+                            disabled={!canRealExec || realRunState.running || stepUnsafe}
+                            onClick={() => void handleSendSingleStep(st, idx)}
+                            className="wb-btn wb-btn-cyan !py-0.5 !px-1 text-[8.5px] shrink-0"
+                            title={stepUnsafe ? `不可达：${stepIk?.reason}` : `单步直发 #${st.step}`}
+                          >
+                            直发
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={activeAction.steps.length <= 1}
+                          onClick={() => handleDeleteCustomStep(activeAction.id, idx)}
+                          className="wb-btn !py-0.5 !px-1 text-[8.5px] shrink-0"
+                          title="删除该步（至少保留 1 步）"
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <label className="flex items-center gap-0.5">
+                          <span style={{ color: 'var(--text-muted)' }}>X</span>
+                          <input
+                            type="number"
+                            step={5}
+                            value={st.x_mm}
+                            onChange={(e) => handleUpdateCustomStep(activeAction.id, idx, { x_mm: Number(e.target.value) })}
+                            className="w-[46px] px-1 py-0.5 border text-[9px]"
+                            style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', borderColor: 'var(--border-subtle)' }}
+                          />
+                        </label>
+                        <label className="flex items-center gap-0.5">
+                          <span style={{ color: 'var(--text-muted)' }}>Y</span>
+                          <input
+                            type="number"
+                            step={5}
+                            value={st.y_mm}
+                            onChange={(e) => handleUpdateCustomStep(activeAction.id, idx, { y_mm: Number(e.target.value) })}
+                            className="w-[46px] px-1 py-0.5 border text-[9px]"
+                            style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', borderColor: 'var(--border-subtle)' }}
+                          />
+                        </label>
+                        <select
+                          value={st.traySlot}
+                          onChange={(e) => handleUpdateCustomStep(activeAction.id, idx, { traySlot: Number(e.target.value) as 0 | 1 | 2 | 3 })}
+                          className="px-1 py-0.5 border text-[9px]"
+                          style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', borderColor: 'var(--border-subtle)' }}
+                          aria-label={`第${st.step}步储物盘槽位`}
+                        >
+                          <option value={0}>0°避</option>
+                          <option value={1}>S1(90)</option>
+                          <option value={2}>S2(180)</option>
+                          <option value={3}>S3(270)</option>
+                        </select>
+                        <label className="flex items-center gap-0.5 ml-auto">
+                          <span style={{ color: 'var(--text-muted)' }}>停</span>
+                          <input
+                            type="number"
+                            step={0.1}
+                            min={0.05}
+                            value={st.dwell_s}
+                            onChange={(e) => handleUpdateCustomStep(activeAction.id, idx, { dwell_s: Number(e.target.value) })}
+                            className="w-[38px] px-1 py-0.5 border text-[9px]"
+                            style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)', borderColor: 'var(--border-subtle)' }}
+                          />
+                        </label>
+                      </div>
+                      {stepUnsafe && (
+                        <div className="text-[8.5px] font-sans font-bold" style={{ color: 'var(--color-poster-red)' }}>
+                          ⚠ {stepIk?.reason}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
                 return (
                   <div
                     key={`${st.step}-${idx}`}

@@ -977,6 +977,10 @@ export class MockH7Device {
               emitScaraErr('axis_not_enabled', 2);
               break;
             }
+            // 同步模拟固件折展安全联锁：储物盘归 0° 避让 + Z 抬巡航位 + 逻辑态松爪
+            this.scara.tray_deg = 0;
+            this.scara.z_mm = 90;
+            this.scara.gripper_open = true;
             this.scara.x_mm = 0;
             this.scara.y_mm = 89.6;
             this.scara.j1_deg = 270.0;
@@ -985,22 +989,25 @@ export class MockH7Device {
             this.scara.guard_hit = 0;
             this.scara.last_res = 0;
             this.scara.fsm = 2;
-            emitScaraOk('scara folded safe');
+            emitScaraOk('scara folded safe (interlocked)');
             break;
           case 'unfold':
             if (!this.scara.en_l || !this.scara.en_r) {
               emitScaraErr('axis_not_enabled', 2);
               break;
             }
+            this.scara.tray_deg = 0;
+            this.scara.z_mm = 90;
+            this.scara.gripper_open = true;
             this.scara.x_mm = 0;
-            this.scara.y_mm = 250.2;
-            this.scara.j1_deg = 90.0;
-            this.scara.j2_deg = 90.0;
+            this.scara.y_mm = 200.0;
+            this.scara.j1_deg = 148.1;
+            this.scara.j2_deg = 31.9;
             this.scara.folded_safe = 0;
             this.scara.guard_hit = 0;
             this.scara.last_res = 0;
             this.scara.fsm = 2;
-            emitScaraOk('scara unfolded');
+            emitScaraOk('scara unfolded (interlocked)');
             break;
           case 'save_zero': {
             if (Number(d.confirm) !== 1 || (hitL && this.scara.en_l) || (hitR && this.scara.en_r)) {
