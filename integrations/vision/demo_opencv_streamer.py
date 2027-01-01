@@ -241,7 +241,27 @@ def main() -> None:
             target_color = streamer.selected_color
             sim_task = streamer.active_sim_task
 
-            if h_mode == "low":
+            if streamer.preview_mode == "idle" and sim_task == "idle":
+                # 待命节能模式：跳过 LAB 色彩转换 / 圆环边界拟合 / 转盘追踪，把算力留给需要时
+                cv2.putText(
+                    annotated,
+                    "IDLE · ECO (no vision algo)",
+                    (12, 24),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.52,
+                    (180, 190, 200),
+                    1,
+                )
+                streamer.push(
+                    raw=frame,
+                    annotated=annotated,
+                    mask=None,
+                    fsm_state="IDLE",
+                    target={"found": False, "mode": "idle"},
+                    turntable=None,
+                    align=None,
+                )
+            elif h_mode == "low":
                 # 低位精放模式：基准中心 + 边界偏航角 Δθ + 三环推算
                 blobs, mask = classifier.detect_color(frame, "green_cube" if args.mock else target_color)
                 delta_theta = aligner.estimate_yaw_from_border_lines(frame) or 0.0

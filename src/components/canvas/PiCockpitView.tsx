@@ -618,7 +618,7 @@ export const PiVisionLivePane: React.FC<{
                 className="wb-btn wb-btn-cyan text-[10px] !py-0.5 !px-3"
               >
                 <Play className="w-3 h-3" />
-                <span>开启 20fps 预览</span>
+                <span>开启 15fps 预览</span>
               </button>
             </div>
           ) : !online || imgError ? (
@@ -660,7 +660,7 @@ export const PiVisionLivePane: React.FC<{
           ) : (
             <img
               key={`${visionUrl}-${viewType}-${nonce}`}
-              src={getVisionStreamUrl(visionUrl, viewType, 20, 75)}
+              src={getVisionStreamUrl(visionUrl, viewType, 15, 75)}
               alt="并联 SCARA 视觉实时画面"
               onError={() => setImgError(true)}
               className="w-full h-full object-contain"

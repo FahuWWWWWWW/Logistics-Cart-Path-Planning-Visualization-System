@@ -22,6 +22,7 @@ GC-2027 通用 Python OpenCV 视觉串流 & H7 单线串口共享 SDK（单文�
 from __future__ import annotations
 
 import copy
+import ctypes
 import json
 import os
 import socket
@@ -65,6 +66,106 @@ DEFAULT_ISP_PARAMS: Dict[str, Any] = {
 }
 
 _UNSET = object()
+
+
+class _TurboJpegEncoder:
+    """零依赖 ctypes 封装 libturbojpeg（ARM64 NEON SIMD 加速 JPEG 编码，不可用时返回 None 自动回退 OpenCV）。"""
+
+    _TJPF_BGR = 1
+    _TJPF_GRAY = 6
+    _TJSAMP_420 = 2
+    _TJSAMP_GRAY = 3
+    _TJFLAG_FASTDCT = 2048
+
+    def __init__(self) -> None:
+        self._lib: Any = None
+        self._handle: Any = None
+        for cand in (
+            "/usr/lib/aarch64-linux-gnu/libturbojpeg.so.0",
+            "libturbojpeg.so.0",
+            "libturbojpeg.so",
+        ):
+            try:
+                lib = ctypes.CDLL(cand)
+                lib.tjInitCompress.argtypes = []
+                lib.tjInitCompress.restype = ctypes.c_void_p
+                lib.tjDestroy.argtypes = [ctypes.c_void_p]
+                lib.tjDestroy.restype = ctypes.c_int
+                lib.tjFree.argtypes = [ctypes.c_void_p]
+                lib.tjFree.restype = None
+                lib.tjCompress2.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_void_p,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.POINTER(ctypes.c_void_p),
+                    ctypes.POINTER(ctypes.c_ulong),
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                ]
+                lib.tjCompress2.restype = ctypes.c_int
+                handle = lib.tjInitCompress()
+                if handle:
+                    self._lib = lib
+                    self._handle = handle
+                    break
+            except Exception:
+                continue
+
+    @property
+    def available(self) -> bool:
+        return self._lib is not None and bool(self._handle)
+
+    def encode(self, img: np.ndarray, quality: int) -> Optional[bytes]:
+        if not self.available or img.dtype != np.uint8:
+            return None
+        if img.ndim == 2:
+            pf, subsamp = self._TJPF_GRAY, self._TJSAMP_GRAY
+        elif img.ndim == 3 and img.shape[2] == 3:
+            pf, subsamp = self._TJPF_BGR, self._TJSAMP_420
+        else:
+            return None
+        contig = np.ascontiguousarray(img)
+        h, w = contig.shape[:2]
+        pitch = int(contig.strides[0])
+        buf_ptr = ctypes.c_void_p()
+        buf_size = ctypes.c_ulong(0)
+        try:
+            rc = self._lib.tjCompress2(
+                self._handle,
+                contig.ctypes.data_as(ctypes.c_void_p),
+                int(w),
+                pitch,
+                int(h),
+                pf,
+                ctypes.byref(buf_ptr),
+                ctypes.byref(buf_size),
+                subsamp,
+                int(quality),
+                self._TJFLAG_FASTDCT,
+            )
+            if rc != 0 or not buf_ptr.value or buf_size.value == 0:
+                return None
+            return ctypes.string_at(buf_ptr.value, int(buf_size.value))
+        except Exception:
+            return None
+        finally:
+            if buf_ptr.value:
+                try:
+                    self._lib.tjFree(buf_ptr)
+                except Exception:
+                    pass
+
+    def close(self) -> None:
+        if self._lib is not None and self._handle:
+            try:
+                self._lib.tjDestroy(self._handle)
+            except Exception:
+                pass
+            self._handle = None
 
 
 def _clamp_lab(vals: Any, fallback: List[int]) -> List[int]:
@@ -117,6 +218,8 @@ class VisionStreamer:
         self._encode_lock = threading.Lock()
         self._jpeg_cache_seq = -1
         self._jpeg_cache: Dict[Tuple[str, int, int], bytes] = {}
+        self._turbo = _TurboJpegEncoder()
+        self._encoder_name = "turbojpeg" if self._turbo.available else "cv2"
         self._colors: Dict[str, Dict[str, List[int]]] = (
             copy.deepcopy(colors) if colors is not None else copy.deepcopy(DEFAULT_2027_COLORS)
         )
@@ -549,10 +652,12 @@ class VisionStreamer:
             if max_width > 0 and img.shape[1] > max_width:
                 new_h = max(1, int(round(img.shape[0] * max_width / img.shape[1])))
                 encode_img = cv2.resize(img, (max_width, new_h), interpolation=cv2.INTER_AREA)
-            ok, buf = cv2.imencode(".jpg", encode_img, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
-            if not ok:
-                return None, seq
-            payload = buf.tobytes()
+            payload = self._turbo.encode(encode_img, int(quality)) if self._turbo.available else None
+            if payload is None:
+                ok, buf = cv2.imencode(".jpg", encode_img, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
+                if not ok:
+                    return None, seq
+                payload = buf.tobytes()
             with self._lock:
                 self.encode_count += 1
                 if self._frame_seq == seq:
@@ -584,6 +689,7 @@ class VisionStreamer:
                 "fps": round(self._fps, 1),
                 "active_streams": self._active_streams,
                 "encode_count": self.encode_count,
+                "encoder": self._encoder_name,
                 "frame_size": [self._frame_size[0], self._frame_size[1]],
                 "fsm_state": self._fsm_state,
                 "preview_mode": self._preview_mode,
