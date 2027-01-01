@@ -51,6 +51,8 @@ export interface ScaraLiveFrame {
 interface Scara4DofStageDeckProps {
   externalTarget?: ScaraExternalTarget | null;
   onLiveFrame?: (frame: ScaraLiveFrame) => void;
+  /** 点图选 XY 回调：仅预填右侧 XY 框并做 IK 校验，不自动下发 */
+  onPickXy?: (xMm: number, yMm: number) => void;
 }
 
 const PHASE_BADGE: Record<ScaraMotionPhase, { label: string; bg: string; fg: string } | null> = {
@@ -438,6 +440,7 @@ const LIFT_MARKS = [
 export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
   externalTarget = null,
   onLiveFrame,
+  onPickXy,
 }) => {
   const { scaraManifest } = usePlannerContext();
 
@@ -455,6 +458,8 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
   const [playing, setPlaying] = useState<boolean>(false);
   const [speedScale, setSpeedScale] = useState<0.5 | 1 | 2>(1);
   const [overrideTarget, setOverrideTarget] = useState<ScaraExternalTarget | null>(null);
+  const [pickMode, setPickMode] = useState<boolean>(false);
+  const [pickedMarker, setPickedMarker] = useState<{ x: number; y: number; safe: boolean } | null>(null);
 
   // 实机 SCARA_STATE 实时跟随开关（连线并收到首个在线状态时自动切入，点选演练/步进/仿真工位时自动退回仿真态）
   const { serial } = useComm();
@@ -860,6 +865,16 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {onPickXy && (
+            <button
+              type="button"
+              onClick={() => setPickMode((v) => !v)}
+              className={`wb-btn !py-1 !px-2 text-[10px] font-black ${pickMode ? 'wb-btn-primary' : ''}`}
+              title="开启后点击左侧俯视蓝图即可反算并填入右侧 XY 输入框（仅预填，不自动动车）"
+            >
+              {pickMode ? '◎ 选点中' : '点图选XY'}
+            </button>
+          )}
           <button
             type="button"
             disabled={!hasLiveScara}
@@ -969,7 +984,25 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
             boxShadow: '3px 3px 0 var(--border-strong)',
           }}
         >
-          <svg viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="w-full h-full block">
+          <svg
+            viewBox={`0 0 ${SVG_W} ${SVG_H}`}
+            className={`w-full h-full block ${pickMode ? 'cursor-crosshair' : ''}`}
+            onClick={(e) => {
+              if (!pickMode || !onPickXy) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) return;
+              const scale = Math.min(rect.width / SVG_W, rect.height / SVG_H);
+              const offX = (rect.width - SVG_W * scale) * 0.5;
+              const offY = (rect.height - SVG_H * scale) * 0.5;
+              const vx = (e.clientX - rect.left - offX) / scale;
+              const vy = (e.clientY - rect.top - offY) / scale;
+              const xMm = Number((X_MIN + (vx / SVG_W) * (X_MAX - X_MIN)).toFixed(1));
+              const yMm = Number((Y_MAX - (vy / SVG_H) * (Y_MAX - Y_MIN)).toFixed(1));
+              const check = solveScara21IK(xMm, yMm, 0);
+              setPickedMarker({ x: xMm, y: yMm, safe: check.safe });
+              onPickXy(xMm, yMm);
+            }}
+          >
             {/* 细网格标尺 */}
             {[-200, -100, 0, 100, 200].map((gx) => (
               <line key={`gx-${gx}`} x1={sx(gx)} y1={0} x2={sx(gx)} y2={SVG_H} stroke="rgba(242,232,213,0.08)" strokeWidth={1} />
@@ -1117,6 +1150,20 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
             </g>
 
             {/* 动作组航点折线预演 */}
+            {pickedMarker && (
+              <g className="pointer-events-none">
+                <circle
+                  cx={sx(pickedMarker.x)}
+                  cy={sy(pickedMarker.y)}
+                  r={7}
+                  fill={pickedMarker.safe ? 'rgba(34,160,107,0.22)' : 'rgba(204,0,0,0.22)'}
+                  stroke={pickedMarker.safe ? '#4ade80' : '#ff4d4f'}
+                  strokeWidth={1.6}
+                />
+                <line x1={sx(pickedMarker.x) - 5} y1={sy(pickedMarker.y)} x2={sx(pickedMarker.x) + 5} y2={sy(pickedMarker.y)} stroke={pickedMarker.safe ? '#4ade80' : '#ff4d4f'} strokeWidth={1.2} />
+                <line x1={sx(pickedMarker.x)} y1={sy(pickedMarker.y) - 5} x2={sx(pickedMarker.x)} y2={sy(pickedMarker.y) + 5} stroke={pickedMarker.safe ? '#4ade80' : '#ff4d4f'} strokeWidth={1.2} />
+              </g>
+            )}
             {activeAction && activeAction.steps.length >= 2 && (
               <polyline
                 fill="none"

@@ -202,6 +202,8 @@ class VisionStreamer:
         on_sim_task: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
         on_save: Optional[Callable[[Dict[str, Any]], List[str]]] = None,
         pixel_to_mm: Optional[Callable[[float, float], Optional[Tuple[float, float]]]] = None,
+        get_mapper: Optional[Callable[[], Dict[str, Any]]] = None,
+        on_mapper_change: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
     ) -> None:
         self.host = host
         self.port = int(port)
@@ -212,6 +214,8 @@ class VisionStreamer:
         self.on_sim_task = on_sim_task
         self.on_save = on_save
         self.pixel_to_mm = pixel_to_mm
+        self.get_mapper = get_mapper
+        self.on_mapper_change = on_mapper_change
 
         self._lock = threading.RLock()
         self._frame_cond = threading.Condition(self._lock)
@@ -418,6 +422,16 @@ class VisionStreamer:
                     self._send_json(200, streamer.get_params())
                     return
 
+                if path == "/api/vision/mapper":
+                    if streamer.get_mapper is None:
+                        self._send_json(404, {"ok": False, "error": "当前视觉服务未绑定 DualHeightMapper"})
+                        return
+                    try:
+                        self._send_json(200, {"ok": True, **streamer.get_mapper()})
+                    except Exception as exc:
+                        self._send_json(500, {"ok": False, "error": str(exc)})
+                    return
+
                 if path == "/api/vision/snapshot":
                     view = (qs.get("view", ["annotated"])[0] or "annotated").lower()
                     img = streamer.get_view_image(view)
@@ -474,6 +488,17 @@ class VisionStreamer:
 
                 if path == "/api/vision/params":
                     self._send_json(200, streamer.update_params(body))
+                    return
+
+                if path == "/api/vision/mapper":
+                    if streamer.on_mapper_change is None:
+                        self._send_json(404, {"ok": False, "error": "当前视觉服务未绑定外参热更新回调"})
+                        return
+                    try:
+                        res = streamer.on_mapper_change(body)
+                        self._send_json(200, {"ok": True, **res})
+                    except Exception as exc:
+                        self._send_json(400, {"ok": False, "error": str(exc)})
                     return
 
                 if path == "/api/vision/save":

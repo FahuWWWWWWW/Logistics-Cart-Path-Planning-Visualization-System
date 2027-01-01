@@ -12,6 +12,7 @@ GC-2027 并联 SCARA 视觉可插拔算法工具箱（单文件、纯标准库 +
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import platform
@@ -428,15 +429,41 @@ class HeightExtrinsic:
     mm_per_px: float
     cam_offset_x_mm: float = 0.0  # 相机光轴相对夹爪中心的机械偏置 X (mm, 末端局部系)
     cam_offset_y_mm: float = 0.0  # 相机光轴相对夹爪中心的机械偏置 Y (mm, 末端局部系)
+    cam_rot_deg: float = 0.0      # 相机相对机械臂基座系的安装旋转角 (°)
     image_cx: float = 320.0
     image_cy: float = 240.0
     flip_y: bool = True           # 图像 +v 向下 -> 机械臂 +Y 向上时取 True
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "mm_per_px": round(float(self.mm_per_px), 6),
+            "cam_offset_x_mm": round(float(self.cam_offset_x_mm), 3),
+            "cam_offset_y_mm": round(float(self.cam_offset_y_mm), 3),
+            "cam_rot_deg": round(float(self.cam_rot_deg), 3),
+            "image_cx": round(float(self.image_cx), 2),
+            "image_cy": round(float(self.image_cy), 2),
+            "flip_y": bool(self.flip_y),
+        }
+
+    def update(self, patch: Dict[str, Any]) -> "HeightExtrinsic":
+        if "mm_per_px" in patch:
+            val = float(patch["mm_per_px"])
+            if math.isfinite(val) and 0.01 <= val <= 10.0:
+                self.mm_per_px = val
+        for k in ("cam_offset_x_mm", "cam_offset_y_mm", "cam_rot_deg", "image_cx", "image_cy"):
+            if k in patch:
+                val = float(patch[k])
+                if math.isfinite(val):
+                    setattr(self, k, val)
+        if "flip_y" in patch:
+            self.flip_y = bool(patch["flip_y"])
+        return self
 
 
 class DualHeightMapper:
     """
     管理并联 SCARA 高位(high, 转盘)与低位(low, 圆环/码垛)双高度标定外参：
-    将像素 (u, v) 换算为机械臂基座平面偏差 (dx_mm, dy_mm)，原生支持 end_yaw_deg 旋转兼容。
+    将像素 (u, v) 换算为机械臂基座平面偏差 (dx_mm, dy_mm)，原生支持 cam_rot_deg + end_yaw_deg 旋转兼容。
     """
 
     def __init__(
@@ -456,6 +483,40 @@ class DualHeightMapper:
         m = mode or self.mode
         return self.low if m == "low" else self.high
 
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "height_mode": self.mode,
+            "high": self.high.to_dict(),
+            "low": self.low.to_dict(),
+        }
+
+    def update_from_dict(self, patch: Dict[str, Any]) -> Dict[str, Any]:
+        if isinstance(patch.get("high"), dict):
+            self.high.update(patch["high"])
+        if isinstance(patch.get("low"), dict):
+            self.low.update(patch["low"])
+        if patch.get("height_mode") in ("high", "low"):
+            self.mode = str(patch["height_mode"])
+        return self.to_dict()
+
+    def save_json(self, path: str) -> str:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(self.to_dict(), f, ensure_ascii=False, indent=2)
+        return path
+
+    def load_json(self, path: str) -> bool:
+        if not os.path.exists(path):
+            return False
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                self.update_from_dict(data)
+                return True
+        except Exception:
+            pass
+        return False
+
     def pixel_to_arm_mm(
         self,
         u: float,
@@ -465,20 +526,29 @@ class DualHeightMapper:
     ) -> Tuple[float, float]:
         """
         将目标像素坐标 (u, v) 转换为 SCARA 夹爪需要移动的物理偏移 (dx_mm, dy_mm)：
-        1. 先在末端局部坐标系计算相对光心的毫米偏移，再叠加相机-夹爪安装偏置；
+        1. 先在末端局部坐标系计算相对光心的毫米偏移，再按 cam_rot_deg 旋转并叠加安装偏置；
         2. 按末端姿态角 end_yaw_deg（保姿态连杆直接传 0.0）旋转到机械臂基座平面坐标系。
         """
         ext = self.active_extrinsic(mode)
-        lx = (float(u) - ext.image_cx) * ext.mm_per_px + ext.cam_offset_x_mm
+        px = float(u) - ext.image_cx
         dy_sign = -1.0 if ext.flip_y else 1.0
-        ly = (float(v) - ext.image_cy) * ext.mm_per_px * dy_sign + ext.cam_offset_y_mm
+        py = (float(v) - ext.image_cy) * dy_sign
 
+        rot_deg = float(ext.cam_rot_deg) + float(end_yaw_deg)
+        if abs(rot_deg) < 1e-6:
+            bx = px * ext.mm_per_px + ext.cam_offset_x_mm
+            by = py * ext.mm_per_px + ext.cam_offset_y_mm
+            return round(bx, 2), round(by, 2)
+
+        rad_cam = math.radians(ext.cam_rot_deg)
+        cc, sc = math.cos(rad_cam), math.sin(rad_cam)
+        lx = ext.mm_per_px * (cc * px - sc * py) + ext.cam_offset_x_mm
+        ly = ext.mm_per_px * (sc * px + cc * py) + ext.cam_offset_y_mm
         if abs(end_yaw_deg) < 1e-6:
             return round(lx, 2), round(ly, 2)
 
         rad = math.radians(end_yaw_deg)
-        c = math.cos(rad)
-        s = math.sin(rad)
+        c, s = math.cos(rad), math.sin(rad)
         bx = lx * c - ly * s
         by = lx * s + ly * c
         return round(bx, 2), round(by, 2)

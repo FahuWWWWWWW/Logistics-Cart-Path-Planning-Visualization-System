@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Crosshair,
@@ -6,6 +6,7 @@ import {
   EyeOff,
   RefreshCw,
   ShieldCheck,
+  Target,
   Wrench,
 } from 'lucide-react';
 import {
@@ -13,6 +14,13 @@ import {
   getVisionStreamUrl,
   VisionViewType,
 } from '../core/visionClient';
+import {
+  analyzeThreeRingErrors,
+  CalibModelKey,
+  HandEyePoint,
+  RingErrorInput,
+  solveMultiPointHandEye,
+} from '../core/scaraCalibration';
 import { telemetryStore, useScaraState, useVisionSnapshot } from '../core/telemetryStore';
 import { useComm } from '../contexts/CommContext';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
@@ -24,8 +32,10 @@ import {
 import { Scara4DofPose, ScaraWorldBlocksState } from '../core/scaraMotion';
 import { ScaraLiveControlPanel } from './vision/ScaraLiveControlPanel';
 import { ScaraAcceptanceTab } from './vision/ScaraAcceptanceTab';
+import { ScaraCalibStage } from './vision/ScaraCalibStage';
+import { ScaraCalibPanel } from './vision/ScaraCalibPanel';
 
-type ScaraRightTab = 'live' | 'acceptance';
+type ScaraRightTab = 'live' | 'calib' | 'acceptance';
 
 interface ScaraWorkspaceProps {
   onJumpToVision?: () => void;
@@ -45,10 +55,50 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
   const [rightTab, setRightTab] = useState<ScaraRightTab>('live');
   const [liveScaraFrame, setLiveScaraFrame] = useState<ScaraLiveFrame | null>(null);
   const [acceptancePreviewTarget, setAcceptancePreviewTarget] = useState<ScaraExternalTarget | null>(null);
+  const [pickedXy, setPickedXy] = useState<{ x: number; y: number; nonce: number } | null>(null);
   const [showVisionPip, setShowVisionPip] = useState(false);
   const [pipView, setPipView] = useState<VisionViewType>('annotated');
   const [pipNonce, setPipNonce] = useState(0);
   const [pipError, setPipError] = useState(false);
+
+  // 标定归因工作台状态提升至工作台层级，切换页签不丢已采数据
+  const [calibSubMode, setCalibSubMode] = useState<'rings' | 'handeye'>('rings');
+  const [ringErrors, setRingErrors] = useState<RingErrorInput[]>([
+    { ex: 0, ey: 0 },
+    { ex: 0, ey: 0 },
+    { ex: 0, ey: 0 },
+  ]);
+  const [applyModelPref, setApplyModelPref] = useState<'auto' | CalibModelKey>('auto');
+  const [calibHeightMode, setCalibHeightMode] = useState<'high' | 'low'>('low');
+  const [handEyeHighPoints, setHandEyeHighPoints] = useState<HandEyePoint[]>([]);
+  const [handEyeLowPoints, setHandEyeLowPoints] = useState<HandEyePoint[]>([]);
+
+  const ringAnalysis = useMemo(
+    () =>
+      analyzeThreeRingErrors(ringErrors, {
+        curZoffLDeg: scaraState?.zoffL ?? 90,
+        curZoffRDeg: scaraState?.zoffR ?? 90,
+        applyModelPref,
+      }),
+    [ringErrors, scaraState?.zoffL, scaraState?.zoffR, applyModelPref]
+  );
+
+  const highFit = useMemo(
+    () => solveMultiPointHandEye(handEyeHighPoints, { imageCx: 320, imageCy: 240, flipY: true }),
+    [handEyeHighPoints]
+  );
+  const lowFit = useMemo(
+    () => solveMultiPointHandEye(handEyeLowPoints, { imageCx: 320, imageCy: 240, flipY: true }),
+    [handEyeLowPoints]
+  );
+
+  const handleChangeRingError = useCallback((idx: 0 | 1 | 2, ex: number, ey: number) => {
+    setRingErrors((prev) => prev.map((it, i) => (i === idx ? { ex, ey } : it)));
+  }, []);
+
+  const handlePickXy = useCallback((x: number, y: number) => {
+    setPickedXy({ x, y, nonce: Date.now() + Math.random() });
+  }, []);
 
   // 切入 SCARA 板块后自动保持 2Hz 轻量 /api/vision/health 轮询（不拉视频流，零编码开销）
   useEffect(() => {
@@ -182,14 +232,29 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
           </div>
         </div>
 
-        {/* 左侧全高 2.1 SCARA 双视图与动作组演练台 */}
+        {/* 左侧大舞台：标定归因页切为高清靶心/手眼散点画布，其余页保持 2.1 双视图 */}
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <SectionErrorBoundary name="2.1 SCARA 4DOF 双视图与实机孪生台" compact>
-            <Scara4DofStageDeck
-              externalTarget={acceptancePreviewTarget}
-              onLiveFrame={setLiveScaraFrame}
-            />
-          </SectionErrorBoundary>
+          {rightTab === 'calib' ? (
+            <SectionErrorBoundary name="2.1 SCARA 标定与双模型归因舞台" compact>
+              <ScaraCalibStage
+                subMode={calibSubMode}
+                ringErrors={ringErrors}
+                onChangeRingError={handleChangeRingError}
+                ringAnalysis={ringAnalysis}
+                heightMode={calibHeightMode}
+                handEyePoints={calibHeightMode === 'high' ? handEyeHighPoints : handEyeLowPoints}
+                handEyeFit={calibHeightMode === 'high' ? highFit : lowFit}
+              />
+            </SectionErrorBoundary>
+          ) : (
+            <SectionErrorBoundary name="2.1 SCARA 4DOF 双视图与实机孪生台" compact>
+              <Scara4DofStageDeck
+                externalTarget={acceptancePreviewTarget}
+                onLiveFrame={setLiveScaraFrame}
+                onPickXy={handlePickXy}
+              />
+            </SectionErrorBoundary>
+          )}
         </div>
 
         {/* 可折叠实时视觉画中画浮窗（默认隐藏，零视频流负担） */}
@@ -294,12 +359,12 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
           </span>
         </div>
 
-        <div className="wb-segmented grid grid-cols-2 w-full shrink-0">
+        <div className="wb-segmented grid grid-cols-3 w-full shrink-0">
           <button
             onClick={() => setRightTab('live')}
-            className={`wb-seg-btn !py-1.5 !px-2 text-[10.5px] ${rightTab === 'live' ? 'active' : ''}`}
+            className={`wb-seg-btn !py-1.5 !px-1.5 text-[10px] ${rightTab === 'live' ? 'active' : ''}`}
           >
-            <Wrench className="w-3.5 h-3.5" />
+            <Wrench className="w-3 h-3" />
             <span>实机直控</span>
             {serial.isConnected && scaraState && (
               <span
@@ -309,10 +374,17 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
             )}
           </button>
           <button
-            onClick={() => setRightTab('acceptance')}
-            className={`wb-seg-btn !py-1.5 !px-2 text-[10.5px] ${rightTab === 'acceptance' ? 'active' : ''}`}
+            onClick={() => setRightTab('calib')}
+            className={`wb-seg-btn !py-1.5 !px-1.5 text-[10px] ${rightTab === 'calib' ? 'active' : ''}`}
           >
-            <ShieldCheck className="w-3.5 h-3.5" />
+            <Target className="w-3 h-3" />
+            <span>标定归因</span>
+          </button>
+          <button
+            onClick={() => setRightTab('acceptance')}
+            className={`wb-seg-btn !py-1.5 !px-1.5 text-[10px] ${rightTab === 'acceptance' ? 'active' : ''}`}
+          >
+            <ShieldCheck className="w-3 h-3" />
             <span>正视验收</span>
           </button>
         </div>
@@ -320,7 +392,40 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
         <div className="flex-1 min-h-0 overflow-y-auto pr-0.5">
           {rightTab === 'live' ? (
             <SectionErrorBoundary name="2.1 并联 SCARA 双达妙实机直控" compact>
-              <ScaraLiveControlPanel />
+              <ScaraLiveControlPanel pickedXy={pickedXy} />
+            </SectionErrorBoundary>
+          ) : rightTab === 'calib' ? (
+            <SectionErrorBoundary name="2.1 SCARA 标定归因控制栏" compact>
+              <ScaraCalibPanel
+                subMode={calibSubMode}
+                onChangeSubMode={setCalibSubMode}
+                ringErrors={ringErrors}
+                onChangeRingError={handleChangeRingError}
+                onResetRingErrors={() =>
+                  setRingErrors([
+                    { ex: 0, ey: 0 },
+                    { ex: 0, ey: 0 },
+                    { ex: 0, ey: 0 },
+                  ])
+                }
+                applyModelPref={applyModelPref}
+                onChangeApplyModelPref={setApplyModelPref}
+                ringAnalysis={ringAnalysis}
+                heightMode={calibHeightMode}
+                onChangeHeightMode={setCalibHeightMode}
+                handEyeHighPoints={handEyeHighPoints}
+                handEyeLowPoints={handEyeLowPoints}
+                onUpdateHandEyePoints={(m, next) =>
+                  m === 'high' ? setHandEyeHighPoints(next) : setHandEyeLowPoints(next)
+                }
+                highFit={highFit}
+                lowFit={lowFit}
+                onImportArchive={(d) => {
+                  if (d.ringErrors && d.ringErrors.length >= 3) setRingErrors(d.ringErrors.slice(0, 3));
+                  if (d.highPoints) setHandEyeHighPoints(d.highPoints);
+                  if (d.lowPoints) setHandEyeLowPoints(d.lowPoints);
+                }}
+              />
             </SectionErrorBoundary>
           ) : (
             <SectionErrorBoundary name="2.1 SCARA XZ 工作区正视与偏置验收" compact>

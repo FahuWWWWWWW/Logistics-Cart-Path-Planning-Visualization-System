@@ -1,0 +1,640 @@
+/**
+ * 2.1 并联五连杆 SCARA 三环落点双模型归因 & 多点手眼外参标定纯数学核心
+ * 严格同源于 Tools/scara_calibrator/index.html 与 src/core/scaraKinematics.ts
+ * 零 DOM / React 依赖，供前端 UI、单测及三格式代码导出复用
+ */
+
+import { SCARA_21_CFG, ScaraIkResult, solveScara21FK, solveScara21IK } from './scaraKinematics';
+
+export interface RingErrorInput {
+  ex: number; // 实测 - 名义 X (mm)
+  ey: number; // 实测 - 名义 Y (mm)
+}
+
+export interface RingScoreResult {
+  level: number; // 1..6 环, 0=脱环
+  maxErrMm: number;
+  score: number; // 15 / 12 / 9 / 6 / 3 / 1 / 0
+  color: string;
+  label: string;
+  rMm: number;
+}
+
+/** 2027 附件 5 表 3：单环 1~6 环精度分档（三环满分 45 分） */
+export const RING_LEVELS: ReadonlyArray<{
+  level: number;
+  maxErrMm: number;
+  score: number;
+  color: string;
+  label: string;
+}> = [
+  { level: 1, maxErrMm: 1.5, score: 15, color: '#22a06b', label: '1环' },
+  { level: 2, maxErrMm: 4.5, score: 12, color: '#4ade80', label: '2环' },
+  { level: 3, maxErrMm: 7.5, score: 9, color: '#d4a843', label: '3环' },
+  { level: 4, maxErrMm: 12.5, score: 6, color: '#f59e0b', label: '4环' },
+  { level: 5, maxErrMm: 17.5, score: 3, color: '#f97316', label: '5环' },
+  { level: 6, maxErrMm: 22.5, score: 1, color: '#9ca3af', label: '6环' },
+];
+
+export function evalRingScore(ex: number, ey: number): RingScoreResult {
+  const r = Math.hypot(ex, ey);
+  for (const lv of RING_LEVELS) {
+    if (r <= lv.maxErrMm + 1e-9) {
+      return { ...lv, rMm: r };
+    }
+  }
+  return { level: 0, maxErrMm: Infinity, score: 0, color: '#cc0000', label: '脱环', rMm: r };
+}
+
+export interface PointResidual {
+  rx: number;
+  ry: number;
+  err: number;
+  predX: number;
+  predY: number;
+}
+
+export interface SimilarityFitResult {
+  scale: number;
+  thetaRad: number;
+  thetaDeg: number;
+  tx: number;
+  ty: number;
+  rms: number;
+  maxErr: number;
+  residuals: PointResidual[];
+}
+
+const RAD_TO_DEG = 180 / Math.PI;
+const DEG_TO_RAD = Math.PI / 180;
+
+/**
+ * 2D 刚体 / 相似变换闭式最小二乘拟合（Umeyama 解法）
+ * 求 q ≈ s * R(theta) * p + t
+ */
+export function fitSimilarity2D(
+  src: ReadonlyArray<{ x: number; y: number }>,
+  dst: ReadonlyArray<{ x: number; y: number }>,
+  allowScale = true
+): SimilarityFitResult {
+  const n = Math.min(src.length, dst.length);
+  if (n === 0) {
+    return { scale: 1, thetaRad: 0, thetaDeg: 0, tx: 0, ty: 0, rms: 0, maxErr: 0, residuals: [] };
+  }
+  let sx = 0;
+  let sy = 0;
+  let dx = 0;
+  let dy = 0;
+  for (let i = 0; i < n; i++) {
+    sx += src[i].x;
+    sy += src[i].y;
+    dx += dst[i].x;
+    dy += dst[i].y;
+  }
+  const smx = sx / n;
+  const smy = sy / n;
+  const dmx = dx / n;
+  const dmy = dy / n;
+
+  let A = 0;
+  let B = 0;
+  let denom = 0;
+  for (let i = 0; i < n; i++) {
+    const px = src[i].x - smx;
+    const py = src[i].y - smy;
+    const qx = dst[i].x - dmx;
+    const qy = dst[i].y - dmy;
+    A += px * qx + py * qy;
+    B += px * qy - py * qx;
+    denom += px * px + py * py;
+  }
+
+  const thetaRad = denom > 1e-9 ? Math.atan2(B, A) : 0;
+  const rawScale = denom > 1e-9 ? Math.hypot(A, B) / denom : 1.0;
+  const scale = allowScale ? rawScale : 1.0;
+  const c = Math.cos(thetaRad);
+  const s = Math.sin(thetaRad);
+
+  const tx = dmx - scale * (c * smx - s * smy);
+  const ty = dmy - scale * (s * smx + c * smy);
+
+  const residuals: PointResidual[] = [];
+  let sumSq = 0;
+  let maxErr = 0;
+  for (let i = 0; i < n; i++) {
+    const predX = scale * (c * src[i].x - s * src[i].y) + tx;
+    const predY = scale * (s * src[i].x + c * src[i].y) + ty;
+    const rx = dst[i].x - predX;
+    const ry = dst[i].y - predY;
+    const err = Math.hypot(rx, ry);
+    residuals.push({ rx, ry, err, predX, predY });
+    sumSq += rx * rx + ry * ry;
+    if (err > maxErr) maxErr = err;
+  }
+
+  return {
+    scale,
+    thetaRad,
+    thetaDeg: thetaRad * RAD_TO_DEG,
+    tx,
+    ty,
+    rms: Math.sqrt(sumSq / n),
+    maxErr,
+    residuals,
+  };
+}
+
+export interface MotorZeroFitResult {
+  valid: boolean;
+  dLDeg: number;
+  dRDeg: number;
+  rms: number;
+  maxErr: number;
+  residuals: PointResidual[];
+}
+
+/**
+ * 模型 B：SCARA 2.1 主动电机零点偏移 (dLDeg, dRDeg) 阻尼 Gauss-Newton 最小二乘求解
+ * 目标：min Σ || FK(thetaL_cmd + dL, thetaR_cmd + dR) - actual_i ||²
+ * 对应固件：theta_joint = motor_zero + dir * motor_pos；若实测落点等效为多偏 +d，
+ * 则真实机械对应新软件零偏 = 当前 zoff + d。
+ */
+export function fitMotorZeroOffsets(
+  nominalPts: ReadonlyArray<{ x: number; y: number }>,
+  actualPts: ReadonlyArray<{ x: number; y: number }>
+): MotorZeroFitResult {
+  const n = Math.min(nominalPts.length, actualPts.length);
+  const iks = nominalPts.slice(0, n).map((p) => solveScara21IK(p.x, p.y, 0));
+  if (n < 2 || iks.some((k) => !k.reachable)) {
+    return { valid: false, dLDeg: 0, dRDeg: 0, rms: Infinity, maxErr: Infinity, residuals: [] };
+  }
+
+  let dLDeg = 0;
+  let dRDeg = 0;
+  const epsDeg = 1e-3;
+  const lambda = 1e-4;
+
+  for (let iter = 0; iter < 20; iter++) {
+    let h00 = 0;
+    let h01 = 0;
+    let h11 = 0;
+    let g0 = 0;
+    let g1 = 0;
+
+    for (let i = 0; i < n; i++) {
+      const baseL = iks[i].thetaLDeg + dLDeg;
+      const baseR = iks[i].thetaRDeg + dRDeg;
+      const fk0 = solveScara21FK(baseL, baseR, 1);
+      const fkL = solveScara21FK(baseL + epsDeg, baseR, 1);
+      const fkR = solveScara21FK(baseL, baseR + epsDeg, 1);
+      if (!fk0.reachable || !fkL.reachable || !fkR.reachable) {
+        return { valid: false, dLDeg: 0, dRDeg: 0, rms: Infinity, maxErr: Infinity, residuals: [] };
+      }
+
+      const rx = actualPts[i].x - fk0.ee.x;
+      const ry = actualPts[i].y - fk0.ee.y;
+      const jxL = (fkL.ee.x - fk0.ee.x) / epsDeg;
+      const jyL = (fkL.ee.y - fk0.ee.y) / epsDeg;
+      const jxR = (fkR.ee.x - fk0.ee.x) / epsDeg;
+      const jyR = (fkR.ee.y - fk0.ee.y) / epsDeg;
+
+      h00 += jxL * jxL + jyL * jyL;
+      h01 += jxL * jxR + jyL * jyR;
+      h11 += jxR * jxR + jyR * jyR;
+      g0 += jxL * rx + jyL * ry;
+      g1 += jxR * rx + jyR * ry;
+    }
+
+    const a00 = h00 + lambda;
+    const a11 = h11 + lambda;
+    const det = a00 * a11 - h01 * h01;
+    if (Math.abs(det) < 1e-12) break;
+
+    const stepL = (a11 * g0 - h01 * g1) / det;
+    const stepR = (-h01 * g0 + a00 * g1) / det;
+    dLDeg += stepL;
+    dRDeg += stepR;
+
+    if (Math.hypot(stepL, stepR) < 1e-6) break;
+  }
+
+  const residuals: PointResidual[] = [];
+  let sumSq = 0;
+  let maxErr = 0;
+  for (let i = 0; i < n; i++) {
+    const pred = solveScara21FK(iks[i].thetaLDeg + dLDeg, iks[i].thetaRDeg + dRDeg, 1);
+    if (!pred.reachable) {
+      return { valid: false, dLDeg: 0, dRDeg: 0, rms: Infinity, maxErr: Infinity, residuals: [] };
+    }
+    const rx = actualPts[i].x - pred.ee.x;
+    const ry = actualPts[i].y - pred.ee.y;
+    const err = Math.hypot(rx, ry);
+    residuals.push({ rx, ry, err, predX: pred.ee.x, predY: pred.ee.y });
+    sumSq += rx * rx + ry * ry;
+    if (err > maxErr) maxErr = err;
+  }
+
+  return {
+    valid: true,
+    dLDeg,
+    dRDeg,
+    rms: Math.sqrt(sumSq / n),
+    maxErr,
+    residuals,
+  };
+}
+
+export type CalibModelKey = 'rigid' | 'sim' | 'motor';
+export type CalibVerdictKey =
+  | 'nominal'
+  | 'motor_zero'
+  | 'vision_rigid'
+  | 'vision_scale'
+  | 'mechanical_backlash';
+
+export interface ThreeRingVerdict {
+  key: CalibVerdictKey;
+  recommendedModel: CalibModelKey;
+  severity: 'ok' | 'info' | 'warn' | 'err';
+  badge: string;
+  title: string;
+  desc: string;
+}
+
+export interface ThreeRingAnalysisOpts {
+  pitchMm?: number;
+  ringYMm?: number;
+  curMmPx?: number;
+  curZoffLDeg?: number;
+  curZoffRDeg?: number;
+  applyModelPref?: 'auto' | CalibModelKey;
+}
+
+export interface ThreeRingAnalysisResult {
+  nominal: Array<{ id: 1 | 2 | 3; label: string; x: number; y: number }>;
+  actual: Array<{ x: number; y: number }>;
+  rigid: SimilarityFitResult;
+  sim: SimilarityFitResult;
+  motor: MotorZeroFitResult;
+  verdict: ThreeRingVerdict;
+  activeModelKey: CalibModelKey;
+  rawScores: RingScoreResult[];
+  rawTotalScore: number;
+  compErrors: RingErrorInput[];
+  compScores: RingScoreResult[];
+  compTotalScore: number;
+  compTargets: Array<{ x: number; y: number }>;
+  compIKs: ScaraIkResult[];
+  minMuDeg: number;
+  allSafe: boolean;
+  suggestedMmPx: number;
+  suggestedZoffLDeg: number;
+  suggestedZoffRDeg: number;
+}
+
+export function analyzeThreeRingErrors(
+  ringErrors: ReadonlyArray<RingErrorInput>,
+  opts: ThreeRingAnalysisOpts = {}
+): ThreeRingAnalysisResult {
+  const pitch = opts.pitchMm ?? 150;
+  const y0 = opts.ringYMm ?? 245;
+  const curMmPx = opts.curMmPx ?? 0.28;
+  const curZoffL = opts.curZoffLDeg ?? 90;
+  const curZoffR = opts.curZoffRDeg ?? 90;
+  const applyModelPref = opts.applyModelPref ?? 'auto';
+
+  const nominal: Array<{ id: 1 | 2 | 3; label: string; x: number; y: number }> = [
+    { id: 1, label: '左环 1', x: -pitch, y: y0 },
+    { id: 2, label: '中环 2', x: 0, y: y0 },
+    { id: 3, label: '右环 3', x: pitch, y: y0 },
+  ];
+  const errs: RingErrorInput[] = [0, 1, 2].map((i) => ({
+    ex: Number(ringErrors[i]?.ex) || 0,
+    ey: Number(ringErrors[i]?.ey) || 0,
+  }));
+  const actual = nominal.map((p, i) => ({ x: p.x + errs[i].ex, y: p.y + errs[i].ey }));
+
+  const relSrc = nominal.map((p) => ({ x: p.x, y: p.y - y0 }));
+  const relDst = actual.map((q) => ({ x: q.x, y: q.y - y0 }));
+
+  const rigid = fitSimilarity2D(relSrc, relDst, false);
+  const sim = fitSimilarity2D(relSrc, relDst, true);
+  const motor = fitMotorZeroOffsets(nominal, actual);
+
+  const rawScores = errs.map((e) => evalRingScore(e.ex, e.ey));
+  const rawTotalScore = rawScores.reduce((s, x) => s + x.score, 0);
+  const rawMaxErr = Math.max(...rawScores.map((x) => x.rMm));
+
+  let verdict: ThreeRingVerdict = {
+    key: 'nominal',
+    recommendedModel: 'rigid',
+    severity: 'ok',
+    badge: 'NOMINAL // 达标',
+    title: '三环落点全部落入 1 环 (±1.5mm) 满分区间',
+    desc: '当前机械零点与视觉外参均处于高精度区间（45/45 分），无需大改参数。',
+  };
+
+  const scaleDriftPct = (sim.scale - 1) * 100;
+  const motorErrDeg = Math.max(Math.abs(motor.dLDeg), Math.abs(motor.dRDeg));
+
+  if (rawMaxErr > 1.5) {
+    if (
+      motor.valid &&
+      motor.rms < 0.55 &&
+      motor.rms < rigid.rms * 0.65 &&
+      motor.rms < sim.rms * 0.85 &&
+      motorErrDeg >= 0.2
+    ) {
+      verdict = {
+        key: 'motor_zero',
+        recommendedModel: 'motor',
+        severity: 'err',
+        badge: 'MOTOR ZERO // 电机零点偏移',
+        title: '确诊：并联五连杆主动电机零点偏移',
+        desc: `仅 2 自由度 (ΔθL=${motor.dLDeg >= 0 ? '+' : ''}${motor.dLDeg.toFixed(2)}°, ΔθR=${motor.dRDeg >= 0 ? '+' : ''}${motor.dRDeg.toFixed(2)}°) 即把三环残差压至 ${motor.rms.toFixed(2)}mm，优于刚体手眼 (${rigid.rms.toFixed(2)}mm)。切勿硬改视觉偏置，请修正软件零偏 ZOFF。`,
+      };
+    } else if (rigid.rms < 0.55 && Math.abs(scaleDriftPct) < 0.8) {
+      verdict = {
+        key: 'vision_rigid',
+        recommendedModel: 'rigid',
+        severity: 'info',
+        badge: 'HAND-EYE // 平移与偏航误差',
+        title: '确诊：底盘/相机刚体平移与偏航角 Δθ 偏差',
+        desc: `中环偏置 (${rigid.tx >= 0 ? '+' : ''}${rigid.tx.toFixed(2)}, ${rigid.ty >= 0 ? '+' : ''}${rigid.ty.toFixed(2)})mm，偏航 Δθ=${rigid.thetaDeg >= 0 ? '+' : ''}${rigid.thetaDeg.toFixed(2)}°（150mm 侧环杠杆误差 ≈${Math.abs(Math.sin(rigid.thetaRad) * pitch).toFixed(2)}mm），补偿后残差 ${rigid.rms.toFixed(2)}mm。`,
+      };
+    } else if (sim.rms < 0.6 && Math.abs(scaleDriftPct) >= 0.8) {
+      const nextMmPx = curMmPx / sim.scale;
+      verdict = {
+        key: 'vision_scale',
+        recommendedModel: 'sim',
+        severity: 'warn',
+        badge: 'SCALE DRIFT // 比例尺偏差',
+        title: '确诊：手眼缩放比例（mm_per_px / 环距）失配',
+        desc: `实测三环跨度偏移 ${scaleDriftPct >= 0 ? '+' : ''}${scaleDriftPct.toFixed(2)}%（等效环距 ${(pitch * sim.scale).toFixed(2)}mm）。建议将低位 mm_per_px 从 ${curMmPx.toFixed(4)} 修正为 ${nextMmPx.toFixed(4)}。`,
+      };
+    } else {
+      let worstIdx = 0;
+      for (let i = 1; i < 3; i++) {
+        if (sim.residuals[i].err > sim.residuals[worstIdx].err) worstIdx = i;
+      }
+      verdict = {
+        key: 'mechanical_backlash',
+        recommendedModel: sim.rms <= motor.rms ? 'sim' : 'motor',
+        severity: 'warn',
+        badge: 'BACKLASH // 复合误差或背隙',
+        title: `告警：存在非线性残差（${nominal[worstIdx].label} 异常最大）`,
+        desc: `相似模型残差 ${sim.rms.toFixed(2)}mm 与电机模型残差 ${motor.valid ? motor.rms.toFixed(2) : 'N/A'}mm 均偏高，疑似复合误差或机械背隙/碳管弹性形变。`,
+      };
+    }
+  }
+
+  const activeModelKey: CalibModelKey =
+    applyModelPref === 'auto' ? verdict.recommendedModel : applyModelPref;
+  const activeRes =
+    activeModelKey === 'motor' && motor.valid
+      ? motor.residuals
+      : activeModelKey === 'sim'
+        ? sim.residuals
+        : rigid.residuals;
+
+  const compErrors = activeRes.map((r) => ({ ex: r.rx, ey: r.ry }));
+  const compScores = compErrors.map((e) => evalRingScore(e.ex, e.ey));
+  const compTotalScore = compScores.reduce((s, x) => s + x.score, 0);
+
+  const compTargets = nominal.map((p) => {
+    if (activeModelKey === 'motor' && motor.valid) {
+      return { x: p.x, y: p.y };
+    }
+    const m = activeModelKey === 'sim' ? sim : rigid;
+    const c = Math.cos(-m.thetaRad);
+    const s = Math.sin(-m.thetaRad);
+    const invS = 1 / m.scale;
+    const dx = p.x - m.tx;
+    const dy = p.y - y0 - m.ty;
+    return {
+      x: invS * (c * dx - s * dy),
+      y: y0 + invS * (s * dx + c * dy),
+    };
+  });
+
+  const compIKs = compTargets.map((pt) => solveScara21IK(pt.x, pt.y, 0));
+  const minMuDeg = Math.min(...compIKs.map((k) => k.muMinDeg));
+  const allSafe = compIKs.every((k) => k.safe);
+
+  // 严格对齐固件 arm_scara_task.c SET_ZOFF：
+  // 实测 FK(theta_cmd + d) = actual  =>  需要把当前软件零偏 zoff_cur 平移至 zoff_cur + d
+  const suggestedZoffLDeg = motor.valid ? Number((curZoffL + motor.dLDeg).toFixed(2)) : curZoffL;
+  const suggestedZoffRDeg = motor.valid ? Number((curZoffR + motor.dRDeg).toFixed(2)) : curZoffR;
+
+  return {
+    nominal,
+    actual,
+    rigid,
+    sim,
+    motor,
+    verdict,
+    activeModelKey,
+    rawScores,
+    rawTotalScore,
+    compErrors,
+    compScores,
+    compTotalScore,
+    compTargets,
+    compIKs,
+    minMuDeg,
+    allSafe,
+    suggestedMmPx: sim.scale > 1e-6 ? curMmPx / sim.scale : curMmPx,
+    suggestedZoffLDeg,
+    suggestedZoffRDeg,
+  };
+}
+
+export interface HandEyePoint {
+  id: number;
+  u: number;
+  v: number;
+  x: number;
+  y: number;
+}
+
+export interface HandEyeOpts {
+  imageCx?: number;
+  imageCy?: number;
+  flipY?: boolean;
+  endYawDeg?: number;
+}
+
+export interface HandEyeFitResult {
+  valid: boolean;
+  error?: string;
+  mm_per_px: number;
+  cam_rot_deg: number;
+  cam_offset_x_mm: number;
+  cam_offset_y_mm: number;
+  rms: number;
+  maxErr: number;
+  residuals: PointResidual[];
+  dstLocal: Array<{ x: number; y: number }>;
+}
+
+/**
+ * 模式 2：多点像素 (u, v) <-> 机械臂坐标 (x, y) 手眼相似外参拟合
+ * 严格对齐 gc_scara_toolkit.py DualHeightMapper.pixel_to_arm_mm
+ */
+export function solveMultiPointHandEye(
+  points: ReadonlyArray<HandEyePoint>,
+  opts: HandEyeOpts = {}
+): HandEyeFitResult {
+  const imageCx = opts.imageCx ?? 320;
+  const imageCy = opts.imageCy ?? 240;
+  const flipY = opts.flipY ?? true;
+  const endYawDeg = opts.endYawDeg ?? 0;
+
+  if (points.length < 3) {
+    return {
+      valid: false,
+      error: '至少需要 3 组不共线标定点',
+      mm_per_px: 0,
+      cam_rot_deg: 0,
+      cam_offset_x_mm: 0,
+      cam_offset_y_mm: 0,
+      rms: Infinity,
+      maxErr: Infinity,
+      residuals: [],
+      dstLocal: [],
+    };
+  }
+
+  const dySign = flipY ? -1.0 : 1.0;
+  const srcPx = points.map((pt) => ({
+    x: pt.u - imageCx,
+    y: (pt.v - imageCy) * dySign,
+  }));
+
+  const invRad = -endYawDeg * DEG_TO_RAD;
+  const cInv = Math.cos(invRad);
+  const sInv = Math.sin(invRad);
+  const dstLocal = points.map((pt) => ({
+    x: pt.x * cInv - pt.y * sInv,
+    y: pt.x * sInv + pt.y * cInv,
+  }));
+
+  const fit = fitSimilarity2D(srcPx, dstLocal, true);
+  if (!Number.isFinite(fit.scale) || fit.scale <= 1e-6) {
+    return {
+      valid: false,
+      error: '标定点像素坐标退化（重合），请分散采集',
+      mm_per_px: 0,
+      cam_rot_deg: 0,
+      cam_offset_x_mm: 0,
+      cam_offset_y_mm: 0,
+      rms: Infinity,
+      maxErr: Infinity,
+      residuals: [],
+      dstLocal,
+    };
+  }
+
+  return {
+    valid: true,
+    mm_per_px: fit.scale,
+    cam_rot_deg: fit.thetaDeg,
+    cam_offset_x_mm: fit.tx,
+    cam_offset_y_mm: fit.ty,
+    rms: fit.rms,
+    maxErr: fit.maxErr,
+    residuals: fit.residuals,
+    dstLocal,
+  };
+}
+
+export interface CalibExportContext {
+  activeSubMode: 'rings' | 'handeye';
+  ringAnalysis: ThreeRingAnalysisResult;
+  highFit: HandEyeFitResult;
+  lowFit: HandEyeFitResult;
+  imageCx?: number;
+  imageCy?: number;
+  flipY?: boolean;
+  curMmPx?: number;
+}
+
+export function generateCalibrationExportCode(
+  format: 'python' | 'yaml' | 'c',
+  ctx: CalibExportContext
+): string {
+  const { activeSubMode, ringAnalysis: a, highFit, lowFit } = ctx;
+  const cx = ctx.imageCx ?? 320;
+  const cy = ctx.imageCy ?? 240;
+  const flipY = ctx.flipY ?? true;
+  const curMmPx = ctx.curMmPx ?? 0.28;
+
+  if (format === 'python') {
+    if (activeSubMode === 'handeye') {
+      return (
+        `# gc_scara_toolkit.py // DualHeightMapper 双高度外参\n` +
+        `from gc_scara_toolkit import DualHeightMapper, HeightExtrinsic\n\n` +
+        `mapper = DualHeightMapper(\n` +
+        `    high=HeightExtrinsic(\n` +
+        `        mm_per_px=${highFit.valid ? highFit.mm_per_px.toFixed(5) : '0.65000'},\n` +
+        `        cam_offset_x_mm=${highFit.valid ? highFit.cam_offset_x_mm.toFixed(2) : '0.00'},\n` +
+        `        cam_offset_y_mm=${highFit.valid ? highFit.cam_offset_y_mm.toFixed(2) : '0.00'},\n` +
+        `        cam_rot_deg=${highFit.valid ? highFit.cam_rot_deg.toFixed(2) : '0.00'},\n` +
+        `        image_cx=${cx}.0, image_cy=${cy}.0, flip_y=${flipY ? 'True' : 'False'},\n` +
+        `    ),\n` +
+        `    low=HeightExtrinsic(\n` +
+        `        mm_per_px=${lowFit.valid ? lowFit.mm_per_px.toFixed(5) : '0.28000'},\n` +
+        `        cam_offset_x_mm=${lowFit.valid ? lowFit.cam_offset_x_mm.toFixed(2) : '0.00'},\n` +
+        `        cam_offset_y_mm=${lowFit.valid ? lowFit.cam_offset_y_mm.toFixed(2) : '0.00'},\n` +
+        `        cam_rot_deg=${lowFit.valid ? lowFit.cam_rot_deg.toFixed(2) : '0.00'},\n` +
+        `        image_cx=${cx}.0, image_cy=${cy}.0, flip_y=${flipY ? 'True' : 'False'},\n` +
+        `    ),\n` +
+        `)`
+      );
+    }
+    return (
+      `# gc_scara_toolkit.py // ThreeRingAligner 三环反向补偿建议\n` +
+      `from gc_scara_toolkit import ThreeRingAligner\n\n` +
+      `aligner = ThreeRingAligner(pitch_mm=${(150 / (a.sim.scale || 1)).toFixed(2)})\n` +
+      `# 实测偏置: dx=${a.rigid.tx.toFixed(2)}mm, dy=${a.rigid.ty.toFixed(2)}mm, yaw=${a.rigid.thetaDeg.toFixed(2)}deg\n` +
+      `comp_dx_mm = ${(-a.rigid.tx).toFixed(2)}\n` +
+      `comp_dy_mm = ${(-a.rigid.ty).toFixed(2)}\n` +
+      `comp_yaw_deg = ${(-a.rigid.thetaDeg).toFixed(2)}\n` +
+      `slots = aligner.compute_three_slots(comp_dx_mm, comp_dy_mm, delta_theta_deg=comp_yaw_deg)\n` +
+      `# 低位建议修正 mm_per_px = ${a.suggestedMmPx.toFixed(5)} (原 ${curMmPx})`
+    );
+  }
+
+  if (format === 'yaml') {
+    const lowScale = activeSubMode === 'handeye' && lowFit.valid ? lowFit.mm_per_px : a.suggestedMmPx;
+    const lowOx = activeSubMode === 'handeye' && lowFit.valid ? lowFit.cam_offset_x_mm : -a.rigid.tx;
+    const lowOy = activeSubMode === 'handeye' && lowFit.valid ? lowFit.cam_offset_y_mm : -a.rigid.ty;
+    const lowRot = activeSubMode === 'handeye' && lowFit.valid ? lowFit.cam_rot_deg : -a.rigid.thetaDeg;
+    return (
+      `scara_handeye:\n` +
+      `  geometry: { l0_mm: ${SCARA_21_CFG.l0}, l1_mm: ${SCARA_21_CFG.l1}, l2_mm: ${SCARA_21_CFG.l2} }\n` +
+      `  low:\n` +
+      `    mm_per_px: ${lowScale.toFixed(5)}\n` +
+      `    cam_offset_x_mm: ${lowOx.toFixed(2)}\n` +
+      `    cam_offset_y_mm: ${lowOy.toFixed(2)}\n` +
+      `    cam_rot_deg: ${lowRot.toFixed(2)}\n` +
+      `  high:\n` +
+      `    mm_per_px: ${(highFit.valid ? highFit.mm_per_px : 0.65).toFixed(5)}\n` +
+      `    cam_offset_x_mm: ${(highFit.valid ? highFit.cam_offset_x_mm : 0).toFixed(2)}\n` +
+      `    cam_offset_y_mm: ${(highFit.valid ? highFit.cam_offset_y_mm : 0).toFixed(2)}\n` +
+      `    cam_rot_deg: ${(highFit.valid ? highFit.cam_rot_deg : 0).toFixed(2)}`
+    );
+  }
+
+  if (!a.motor.valid) {
+    return `/* 当前三环坐标超出五连杆可达范围，无法计算电机零点补偿 */`;
+  }
+  return (
+    `/* STM32H7 // SCARA 2.1 主动电机零偏核验 (${a.verdict.badge}) */\n` +
+    `#define SCARA_ZERO_ERR_L_DEG   (${a.motor.dLDeg.toFixed(3)}f)\n` +
+    `#define SCARA_ZERO_ERR_R_DEG   (${a.motor.dRDeg.toFixed(3)}f)\n` +
+    `#define SCARA_NEW_ZOFF_L_DEG   (${a.suggestedZoffLDeg.toFixed(2)}f)  /* SET_ZOFF 直发 */\n` +
+    `#define SCARA_NEW_ZOFF_R_DEG   (${a.suggestedZoffRDeg.toFixed(2)}f)\n` +
+    `/* RMS=${a.motor.rms.toFixed(3)}mm | min_mu=${a.minMuDeg.toFixed(1)}deg | safe=${a.allSafe ? 'YES' : 'NO'} */`
+  );
+}

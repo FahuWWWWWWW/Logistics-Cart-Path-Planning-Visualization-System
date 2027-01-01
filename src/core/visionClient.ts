@@ -58,6 +58,7 @@ export interface VisionHealthResponse {
   fps: number;
   active_streams: number;
   encode_count: number;
+  encoder?: string;
   frame_size: [number, number];
   fsm_state: string;
   preview_mode: VisionPreviewMode;
@@ -461,5 +462,41 @@ export function captureVisionToPi(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tag }),
+  });
+}
+
+export interface HeightExtrinsicDto {
+  mm_per_px: number;
+  cam_offset_x_mm: number;
+  cam_offset_y_mm: number;
+  cam_rot_deg: number;
+  image_cx: number;
+  image_cy: number;
+  flip_y: boolean;
+}
+
+export interface VisionMapperResponse {
+  ok: boolean;
+  height_mode: VisionHeightMode;
+  high: HeightExtrinsicDto;
+  low: HeightExtrinsicDto;
+}
+
+export function fetchVisionMapper(baseUrl: string): Promise<VisionMapperResponse> {
+  return reqJson<VisionMapperResponse>(`${baseUrl.replace(/\/+$/, '')}/api/vision/mapper`);
+}
+
+export function updateVisionMapper(
+  baseUrl: string,
+  patch: {
+    height_mode?: VisionHeightMode;
+    high?: Partial<HeightExtrinsicDto>;
+    low?: Partial<HeightExtrinsicDto>;
+  }
+): Promise<VisionMapperResponse> {
+  return reqJson<VisionMapperResponse>(`${baseUrl.replace(/\/+$/, '')}/api/vision/mapper`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
   });
 }

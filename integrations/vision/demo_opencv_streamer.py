@@ -157,6 +157,9 @@ def main() -> None:
             print(f"[GC-Vision] 暂未检测到可用摄像头 (req={args.cam})，将持续后台重试热插拔…", flush=True)
 
     mapper = DualHeightMapper()
+    mapper_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vision_mapper.json")
+    if mapper.load_json(mapper_path):
+        print(f"[GC-Vision] 已加载手眼外参: {mapper_path}", flush=True)
     tracker = TurntableTracker()
     aligner = ThreeRingAligner(pitch_mm=150.0)
 
@@ -177,12 +180,20 @@ def main() -> None:
             tracker.reset()
         return {"accepted": True}
 
+    def on_mapper_change(patch: dict) -> dict:
+        res = mapper.update_from_dict(patch)
+        mapper.save_json(mapper_path)
+        print(f"[GC-Vision] 已热更新并保存手眼外参 -> {mapper_path}", flush=True)
+        return res
+
     streamer = VisionStreamer(
         port=args.port,
         on_params_change=on_params_change,
         on_isp_change=on_isp_change,
         on_sim_task=on_sim_task,
         pixel_to_mm=lambda u, v: mapper.pixel_to_arm_mm(u, v),
+        get_mapper=mapper.to_dict,
+        on_mapper_change=on_mapper_change,
     ).start()
     h7 = H7BridgeClient(args.bridge, timeout=0.15)
 
