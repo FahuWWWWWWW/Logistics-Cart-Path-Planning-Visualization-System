@@ -2,14 +2,19 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Crosshair,
   Download,
   Eye,
   HardDriveDownload,
+  Image as ImageIcon,
   Link2,
   Pipette,
   Radar,
   RefreshCw,
+  Trash2,
+  Upload,
   Video,
   Wifi,
   X,
@@ -18,10 +23,13 @@ import ConSelect from '../../components/ui/ConSelect';
 import {
   DiscoveredLanDevice,
   getVisionStreamUrl,
+  LabColorRange,
+  SampleLabResponse,
   VisionHealthResponse,
   VisionPreviewMode,
   VisionViewType,
 } from '../../core/visionClient';
+import { getColorDisplayName, rgbToHex, rgbToOpenCvLab } from '../../core/visionTuningTools';
 
 const SOURCE_LABELS: Record<string, string> = {
   'udp-beacon': 'UDP信标',
@@ -38,7 +46,12 @@ interface CameraDevice {
   label: string;
 }
 
-export type VideoSourceMode = 'remote' | 'local';
+export type VideoSourceMode = 'remote' | 'local' | 'offline';
+
+interface OfflineImageItem {
+  name: string;
+  url: string;
+}
 
 interface VisionStreamStageProps {
   sourceMode: VideoSourceMode;
@@ -68,6 +81,9 @@ interface VisionStreamStageProps {
   onImageClick: (e: React.MouseEvent<HTMLImageElement>) => void;
   onCaptureToPi: () => void;
   onDownloadSnapshot: () => void;
+  activeLabRange?: LabColorRange;
+  selectedColor?: string;
+  onOfflineSampled?: (sample: SampleLabResponse) => void;
 }
 
 /**
@@ -102,6 +118,9 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
   onImageClick,
   onCaptureToPi,
   onDownloadSnapshot,
+  activeLabRange,
+  selectedColor = 'red_cube',
+  onOfflineSampled,
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -110,6 +129,206 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
   const [localError, setLocalError] = useState('');
   const [cameras, setCameras] = useState<CameraDevice[]>([]);
   const [selectedCamera, setSelectedCamera] = useState('');
+
+  // 离线静态图回放调参状态（一次性缓存缩放至 <=640px 的 ImageData，保障滑块 60fps 实时掩膜）
+  const offlineFileRef = useRef<HTMLInputElement>(null);
+  const offlineCanvasRef = useRef<HTMLCanvasElement>(null);
+  const offlineSourceRef = useRef<{ w: number; h: number; data: Uint8ClampedArray; lab: Uint8Array } | null>(null);
+  const [offlineImages, setOfflineImages] = useState<OfflineImageItem[]>([]);
+  const [offlineIdx, setOfflineIdx] = useState(0);
+  const [offlineReadyNonce, setOfflineReadyNonce] = useState(0);
+  const [offlineStats, setOfflineStats] = useState<{ hitRatio: number; cx: number | null; cy: number | null }>({
+    hitRatio: 0,
+    cx: null,
+    cy: null,
+  });
+
+  useEffect(() => {
+    return () => {
+      offlineImages.forEach((it) => URL.revokeObjectURL(it.url));
+    };
+    // 仅在组件卸载时释放 ObjectURL
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const currentOfflineImg = offlineImages[offlineIdx] ?? null;
+
+  // 载入选中图片并一次性预计算 OpenCV-LAB 缓冲，拖动滑块仅做 uint8 区间比对 (<1ms/帧)
+  useEffect(() => {
+    if (sourceMode !== 'offline' || !currentOfflineImg) {
+      offlineSourceRef.current = null;
+      return;
+    }
+    let alive = true;
+    const img = new window.Image();
+    img.onload = () => {
+      if (!alive) return;
+      const maxW = 640;
+      const scale = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
+      const w = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = Math.max(1, Math.round(img.naturalHeight * scale));
+      const off = document.createElement('canvas');
+      off.width = w;
+      off.height = h;
+      const ctx = off.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0, w, h);
+      const idata = ctx.getImageData(0, 0, w, h);
+      const lab = new Uint8Array(w * h * 3);
+      for (let i = 0, j = 0; i < idata.data.length; i += 4, j += 3) {
+        const [l, a, b] = rgbToOpenCvLab(idata.data[i], idata.data[i + 1], idata.data[i + 2]);
+        lab[j] = l;
+        lab[j + 1] = a;
+        lab[j + 2] = b;
+      }
+      offlineSourceRef.current = { w, h, data: idata.data, lab };
+      setOfflineReadyNonce((n) => n + 1);
+    };
+    img.src = currentOfflineImg.url;
+    return () => {
+      alive = false;
+    };
+  }, [sourceMode, currentOfflineImg]);
+
+  // 实时渲染离线原图 / 掩膜 / 金色高亮叠加 + 红十字质心
+  useEffect(() => {
+    if (sourceMode !== 'offline') return;
+    const canvas = offlineCanvasRef.current;
+    const src = offlineSourceRef.current;
+    if (!canvas || !src) return;
+    canvas.width = src.w;
+    canvas.height = src.h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    if (viewType === 'raw' || !activeLabRange) {
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(src.data), src.w, src.h), 0, 0);
+      setOfflineStats({ hitRatio: 0, cx: null, cy: null });
+      return;
+    }
+
+    const out = new Uint8ClampedArray(src.data.length);
+    const [l0, a0, b0] = activeLabRange.lower;
+    const [l1, a1, b1] = activeLabRange.upper;
+    let hitCount = 0;
+    let sumX = 0;
+    let sumY = 0;
+    const total = src.w * src.h;
+
+    for (let p = 0; p < total; p++) {
+      const i = p * 4;
+      const j = p * 3;
+      const L = src.lab[j];
+      const A = src.lab[j + 1];
+      const B = src.lab[j + 2];
+      const hit = L >= l0 && L <= l1 && A >= a0 && A <= a1 && B >= b0 && B <= b1;
+      if (hit) {
+        hitCount++;
+        const x = p % src.w;
+        const y = (p - x) / src.w;
+        sumX += x;
+        sumY += y;
+        if (viewType === 'mask') {
+          out[i] = 242;
+          out[i + 1] = 232;
+          out[i + 2] = 213;
+          out[i + 3] = 255;
+        } else {
+          // 构成主义工业金高亮叠加
+          out[i] = Math.round(src.data[i] * 0.45 + 212 * 0.55);
+          out[i + 1] = Math.round(src.data[i + 1] * 0.45 + 168 * 0.55);
+          out[i + 2] = Math.round(src.data[i + 2] * 0.45 + 67 * 0.55);
+          out[i + 3] = 255;
+        }
+      } else if (viewType === 'mask') {
+        out[i] = 20;
+        out[i + 1] = 20;
+        out[i + 2] = 20;
+        out[i + 3] = 255;
+      } else {
+        out[i] = src.data[i];
+        out[i + 1] = src.data[i + 1];
+        out[i + 2] = src.data[i + 2];
+        out[i + 3] = 255;
+      }
+    }
+
+    ctx.putImageData(new ImageData(out, src.w, src.h), 0, 0);
+    const cx = hitCount > 20 ? sumX / hitCount : null;
+    const cy = hitCount > 20 ? sumY / hitCount : null;
+    if (viewType === 'annotated' && cx !== null && cy !== null) {
+      ctx.strokeStyle = '#cc0000';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 14, cy);
+      ctx.lineTo(cx + 14, cy);
+      ctx.moveTo(cx, cy - 14);
+      ctx.lineTo(cx, cy + 14);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    setOfflineStats({ hitRatio: (hitCount / Math.max(1, total)) * 100, cx, cy });
+  }, [sourceMode, viewType, activeLabRange, offlineReadyNonce]);
+
+  const handleOfflineFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    const added = files.map((f) => ({ name: f.name, url: URL.createObjectURL(f) }));
+    setOfflineImages((prev) => {
+      const startIdx = prev.length;
+      setOfflineIdx(startIdx);
+      return [...prev, ...added];
+    });
+  };
+
+  const handleOfflineCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = offlineCanvasRef.current;
+    const src = offlineSourceRef.current;
+    if (!canvas || !src || !onOfflineSampled) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const scale = Math.min(rect.width / src.w, rect.height / src.h);
+    const drawW = src.w * scale;
+    const drawH = src.h * scale;
+    const offX = (rect.width - drawW) * 0.5;
+    const offY = (rect.height - drawH) * 0.5;
+    const px = Math.floor((e.clientX - rect.left - offX) / scale);
+    const py = Math.floor((e.clientY - rect.top - offY) / scale);
+    if (px < 0 || px >= src.w || py < 0 || py >= src.h) return;
+
+    let sr = 0;
+    let sg = 0;
+    let sb = 0;
+    let cnt = 0;
+    const rad = 2;
+    for (let dy = -rad; dy <= rad; dy++) {
+      for (let dx = -rad; dx <= rad; dx++) {
+        const nx = Math.max(0, Math.min(src.w - 1, px + dx));
+        const ny = Math.max(0, Math.min(src.h - 1, py + dy));
+        const i = (ny * src.w + nx) * 4;
+        sr += src.data[i];
+        sg += src.data[i + 1];
+        sb += src.data[i + 2];
+        cnt++;
+      }
+    }
+    const r = Math.round(sr / cnt);
+    const g = Math.round(sg / cnt);
+    const b = Math.round(sb / cnt);
+    const lab = rgbToOpenCvLab(r, g, b);
+    onOfflineSampled({
+      ok: true,
+      u: px,
+      v: py,
+      lab,
+      hex: rgbToHex(r, g, b),
+      phys_x_mm: null,
+      phys_y_mm: null,
+    });
+  };
 
   const stopLocalCamera = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -210,6 +429,13 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
             >
               <Camera className="w-3 h-3" />
               <span>本机摄像头</span>
+            </button>
+            <button
+              onClick={() => onSourceModeChange('offline')}
+              className={`wb-seg-btn !py-0.5 !px-2 !text-[10px] ${sourceMode === 'offline' ? 'active' : ''}`}
+            >
+              <ImageIcon className="w-3 h-3" />
+              <span>离线调图</span>
             </button>
           </div>
         </div>
@@ -495,6 +721,14 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
                     <Camera className="w-3.5 h-3.5" />
                     <span>改用本机摄像头</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => onSourceModeChange('offline')}
+                    className="wb-btn text-[11px] !py-1 !px-3"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                    <span>导入现场图离线调参</span>
+                  </button>
                 </div>
               </div>
             )}
@@ -614,6 +848,147 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
             </div>
           </div>
         </>
+      ) : sourceMode === 'offline' ? (
+        /* 离线静态图回放调参视图（离车也能实时吸管取色与拖滑块看 LAB 掩膜） */
+        <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
+          <input
+            ref={offlineFileRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={handleOfflineFiles}
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => offlineFileRef.current?.click()}
+                className="wb-btn wb-btn-primary text-[11px] !py-1 !px-2.5"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>导入现场图</span>
+              </button>
+              {offlineImages.length > 0 && (
+                <>
+                  <div className="con-tool-strip !shadow-none !border-2">
+                    <button
+                      type="button"
+                      onClick={() => setOfflineIdx((i) => (i - 1 + offlineImages.length) % offlineImages.length)}
+                      className="con-tool-cell !h-[24px] !min-w-[24px]"
+                      title="上一张"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="px-2 text-[10px] font-mono-num font-black flex items-center" style={{ color: 'var(--text-primary)' }}>
+                      {offlineIdx + 1}/{offlineImages.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setOfflineIdx((i) => (i + 1) % offlineImages.length)}
+                      className="con-tool-cell !h-[24px] !min-w-[24px]"
+                      title="下一张"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      offlineImages.forEach((it) => URL.revokeObjectURL(it.url));
+                      setOfflineImages([]);
+                      setOfflineIdx(0);
+                    }}
+                    className="wb-btn !py-1 !px-2 text-[10px]"
+                    title="清空导入的图片"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>清空</span>
+                  </button>
+                </>
+              )}
+            </div>
+
+            <div className="wb-segmented shrink-0">
+              {(
+                [
+                  { id: 'raw', label: '原图' },
+                  { id: 'annotated', label: '高亮叠加' },
+                  { id: 'mask', label: '掩膜图' },
+                ] as const
+              ).map((v) => (
+                <button
+                  key={v.id}
+                  onClick={() => onViewTypeChange(v.id)}
+                  className={`wb-seg-btn !py-0.5 !px-2 !text-[10px] ${viewType === v.id ? 'active' : ''}`}
+                >
+                  <Eye className="w-3 h-3" />
+                  <span>{v.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div
+            className="relative flex-1 min-h-0 overflow-hidden border-[3px] flex items-center justify-center"
+            style={{
+              backgroundColor: '#141414',
+              borderColor: 'var(--border-strong)',
+              boxShadow: '3px 3px 0 var(--border-strong)',
+            }}
+          >
+            {currentOfflineImg ? (
+              <>
+                <canvas
+                  ref={offlineCanvasRef}
+                  onClick={handleOfflineCanvasClick}
+                  className="w-full h-full object-contain cursor-crosshair"
+                  title="点击任意物料位置做 5×5 邻域 RGB→OpenCV-LAB 离线吸管采样"
+                />
+                <div className="pointer-events-none absolute top-2.5 left-2.5 hud-pill px-2.5 py-1 text-[10px] font-mono-num flex items-center gap-1.5">
+                  <Pipette className="w-3 h-3" style={{ color: 'var(--accent)' }} />
+                  <span>离线调参 · 点击画面采样 LAB · {getColorDisplayName(selectedColor)}</span>
+                </div>
+              </>
+            ) : (
+              <div
+                className="p-4 border-[3px] max-w-md mx-4 space-y-2 text-center"
+                style={{
+                  backgroundColor: '#1a1a1a',
+                  borderColor: 'var(--color-gold)',
+                  boxShadow: '5px 5px 0 var(--color-poster-red)',
+                }}
+              >
+                <div className="text-xs font-black" style={{ color: 'var(--color-aged-paper)' }}>
+                  离线静态图回放调参（支持批量 PNG / JPG）
+                </div>
+                <p className="text-[10.5px] leading-relaxed" style={{ color: 'var(--color-gold)' }}>
+                  把赛场拍的转盘 / 三环照片拖入这里，离车即可实时吸管取色、拖动 LAB 滑块看掩膜与串扰体检；上车后切回树莓派流一键全量同步。
+                </p>
+                <button
+                  type="button"
+                  onClick={() => offlineFileRef.current?.click()}
+                  className="wb-btn wb-btn-primary text-[11px] !py-1.5 !px-4"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>选择现场图片</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="h-[30px] flex items-center justify-between gap-2 px-1 text-[10.5px] font-mono-num shrink-0">
+            <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+              {currentOfflineImg ? currentOfflineImg.name : '未载入静态图片'}
+            </span>
+            <span className="shrink-0 font-bold" style={{ color: 'var(--accent-text)' }}>
+              命中 {offlineStats.hitRatio.toFixed(1)}%
+              {offlineStats.cx !== null && offlineStats.cy !== null
+                ? ` · 质心 (${Math.round(offlineStats.cx)}, ${Math.round(offlineStats.cy)})`
+                : ''}
+            </span>
+          </div>
+        </div>
       ) : (
         /* 本机摄像头兼容视图 */
         <div className="flex-1 min-h-0 flex flex-col gap-2.5">

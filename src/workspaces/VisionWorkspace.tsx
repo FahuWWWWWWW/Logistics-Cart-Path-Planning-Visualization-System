@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, Pipette, Save, Sliders, SunMedium } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, Pipette, Save, Sliders, SunMedium, Trash2, UploadCloud } from 'lucide-react';
 import {
   CameraIspParams,
   captureVisionToPi,
@@ -23,10 +23,20 @@ import {
   VisionSimTaskKind,
   VisionViewType,
 } from '../core/visionClient';
+import {
+  BUILTIN_VISION_PRESETS,
+  cloneLabColors,
+  createVisionPreset,
+  DEFAULT_SIX_COLORS_LAB,
+  loadCustomVisionPresets,
+  saveCustomVisionPresets,
+  VisionScenePreset,
+} from '../core/visionTuningTools';
 import { SCARA_FSM_LABELS } from '../types';
 import { telemetryStore, useScaraState } from '../core/telemetryStore';
 import { useComm } from '../contexts/CommContext';
 import { useAppToast } from '../contexts/AppToastContext';
+import ConSelect from '../components/ui/ConSelect';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
 import { VideoSourceMode, VisionStreamStage } from './vision/VisionStreamStage';
 import { LabColorTunerTab } from './vision/LabColorTunerTab';
@@ -75,8 +85,25 @@ const VisionWorkspace: React.FC<VisionWorkspaceProps> = ({ onJumpToScara }) => {
   const [rightTab, setRightTab] = useState<VisionSubTab>('color');
   const [health, setHealth] = useState<VisionHealthResponse | null>(null);
 
-  const [colors, setColors] = useState<Record<string, LabColorRange>>({});
+  const [colors, setColors] = useState<Record<string, LabColorRange>>(() =>
+    cloneLabColors(DEFAULT_SIX_COLORS_LAB)
+  );
   const [selectedColor, setSelectedColor] = useState<string>('red_cube');
+  const [customPresets, setCustomPresets] = useState<VisionScenePreset[]>(() =>
+    loadCustomVisionPresets()
+  );
+  const [activePresetId, setActivePresetId] = useState<string>(BUILTIN_VISION_PRESETS[0].id);
+  const [savingPresetMode, setSavingPresetMode] = useState(false);
+  const [presetNameInput, setPresetNameInput] = useState('');
+  const [syncingAll, setSyncingAll] = useState(false);
+  const allPresets = useMemo(
+    () => [...BUILTIN_VISION_PRESETS, ...customPresets],
+    [customPresets]
+  );
+  const activePreset = useMemo(
+    () => allPresets.find((p) => p.id === activePresetId) ?? allPresets[0],
+    [allPresets, activePresetId]
+  );
   const [ringParams, setRingParams] = useState<RingDetectorParams>({
     block_size: 25,
     c_val: -3,
@@ -183,7 +210,10 @@ const VisionWorkspace: React.FC<VisionWorkspaceProps> = ({ onJumpToScara }) => {
   );
 
   const handleImmediatePatch = async (patch: Parameters<typeof updateVisionParams>[1], toastMsg?: string) => {
-    if (!connected) return;
+    if (!connected) {
+      if (toastMsg) pushToast(`${toastMsg}（离线暂存，连上树莓派后点全量同步）`, 'info');
+      return;
+    }
     try {
       const res = await updateVisionParams(visionUrl, patch);
       setColors(res.colors || {});
@@ -194,6 +224,82 @@ const VisionWorkspace: React.FC<VisionWorkspaceProps> = ({ onJumpToScara }) => {
       if (toastMsg) pushToast(toastMsg, 'success');
     } catch (err: any) {
       pushToast(`视觉参数更新失败: ${err?.message ?? err}`, 'error');
+    }
+  };
+
+  const handleApplyPreset = async (presetId: string) => {
+    const preset = allPresets.find((p) => p.id === presetId);
+    if (!preset) return;
+    setActivePresetId(preset.id);
+    const nextColors = cloneLabColors(preset.colors);
+    setColors(nextColors);
+    setIspParams({ ...preset.isp });
+    setRingParams({ ...preset.ring });
+    setHeightMode(preset.height_mode);
+    setTLeadMs(preset.t_lead_ms);
+    if (!nextColors[selectedColor]) {
+      setSelectedColor(Object.keys(nextColors)[0] || 'red_cube');
+    }
+    if (connected) {
+      await handleImmediatePatch(
+        {
+          colors: nextColors,
+          isp: preset.isp,
+          ring: preset.ring,
+          height_mode: preset.height_mode,
+          t_lead_ms: preset.t_lead_ms,
+        },
+        `已切换并热推光照预设：${preset.name}`
+      );
+    } else {
+      pushToast(`已切换本地光照预设：${preset.name}（连上树莓派后可一键全量同步）`, 'info');
+    }
+  };
+
+  const handleConfirmSavePreset = () => {
+    const name = presetNameInput.trim() || `现场预设_${customPresets.length + 1}`;
+    const created = createVisionPreset(name, {
+      isp: ispParams,
+      colors,
+      ring: ringParams,
+      height_mode: heightMode,
+      t_lead_ms: tLeadMs,
+    });
+    const nextList = [...customPresets, created];
+    setCustomPresets(nextList);
+    saveCustomVisionPresets(nextList);
+    setActivePresetId(created.id);
+    setSavingPresetMode(false);
+    setPresetNameInput('');
+    pushToast(`已保存光照预设「${created.name}」至本地`, 'success');
+  };
+
+  const handleDeleteActivePreset = () => {
+    if (!activePreset || activePreset.builtin) return;
+    const nextList = customPresets.filter((p) => p.id !== activePreset.id);
+    setCustomPresets(nextList);
+    saveCustomVisionPresets(nextList);
+    setActivePresetId(BUILTIN_VISION_PRESETS[0].id);
+    pushToast(`已删除预设「${activePreset.name}」`, 'info');
+  };
+
+  const handleSyncAllToPi = async () => {
+    if (!connected) return;
+    setSyncingAll(true);
+    try {
+      await updateVisionParams(visionUrl, {
+        colors,
+        selected_color: selectedColor,
+        ring: ringParams,
+        isp: ispParams,
+        height_mode: heightMode,
+        t_lead_ms: tLeadMs,
+      });
+      pushToast('已将当前整套 6色LAB / 圆环 / ISP 全量同步至树莓派', 'success');
+    } catch (err: any) {
+      pushToast(`全量同步失败: ${err?.message ?? err}`, 'error');
+    } finally {
+      setSyncingAll(false);
     }
   };
 
@@ -291,6 +397,8 @@ const VisionWorkspace: React.FC<VisionWorkspaceProps> = ({ onJumpToScara }) => {
           upper: [clampByte(sampled.lab[0] + tolL), clampByte(sampled.lab[1] + tolA), clampByte(sampled.lab[2] + tolB)],
         }
       : { lower: [0, 110, 110], upper: [255, 160, 160] };
+    setColors((prev) => ({ ...prev, [cleanName]: baseRange }));
+    setSelectedColor(cleanName);
     handleImmediatePatch({ colors: { [cleanName]: baseRange }, selected_color: cleanName }, `已新增颜色配置: ${cleanName}`);
   };
 
@@ -442,6 +550,12 @@ const VisionWorkspace: React.FC<VisionWorkspaceProps> = ({ onJumpToScara }) => {
               onImageClick={handleImageClick}
               onCaptureToPi={handleCaptureToPi}
               onDownloadSnapshot={handleDownloadSnapshot}
+              activeLabRange={colors[selectedColor]}
+              selectedColor={selectedColor}
+              onOfflineSampled={(s) => {
+                setSampled(s);
+                setRightTab('color');
+              }}
             />
           </SectionErrorBoundary>
         </div>
@@ -547,6 +661,58 @@ const VisionWorkspace: React.FC<VisionWorkspaceProps> = ({ onJumpToScara }) => {
           </span>
         </div>
 
+        {/* 多场景光照预设档案条（1 秒热切 / 调崩秒回退） */}
+        <div className="shrink-0 space-y-1">
+          <div className="flex items-center gap-1">
+            <ConSelect
+              value={activePresetId}
+              onChange={(id) => void handleApplyPreset(id)}
+              size="sm"
+              className="flex-1 min-w-0"
+              ariaLabel="选择光照预设档案"
+              options={allPresets.map((p) => ({
+                value: p.id,
+                badge: p.builtin ? '内置' : '自定',
+                label: p.name,
+              }))}
+            />
+            <button
+              type="button"
+              onClick={() => setSavingPresetMode((v) => !v)}
+              className={`wb-btn !py-1 !px-2 text-[10px] shrink-0 ${savingPresetMode ? 'wb-btn-active' : ''}`}
+              title="将当前整套 ISP + 6色LAB + 圆环 保存为新的光照预设"
+            >
+              存预设
+            </button>
+            {activePreset && !activePreset.builtin && (
+              <button
+                type="button"
+                onClick={handleDeleteActivePreset}
+                className="wb-btn !p-1 shrink-0"
+                style={{ color: 'var(--danger)' }}
+                title="删除当前自定义预设"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+          {savingPresetMode && (
+            <div className="flex items-center gap-1">
+              <input
+                type="text"
+                value={presetNameInput}
+                onChange={(e) => setPresetNameInput(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleConfirmSavePreset()}
+                placeholder="输入场地名 (如 决赛南馆)"
+                className="wb-input text-[10px] !py-0.5 flex-1 min-w-0"
+              />
+              <button type="button" onClick={handleConfirmSavePreset} className="wb-btn wb-btn-primary !py-0.5 !px-2 text-[10px] shrink-0">
+                确定
+              </button>
+            </div>
+          )}
+        </div>
+
         <div className="wb-segmented grid grid-cols-3 w-full shrink-0">
           <button
             onClick={() => {
@@ -581,7 +747,7 @@ const VisionWorkspace: React.FC<VisionWorkspaceProps> = ({ onJumpToScara }) => {
           {rightTab === 'color' && (
             <SectionErrorBoundary name="6色LAB调参" compact>
               <LabColorTunerTab
-                connected={connected}
+                canEdit={connected || sourceMode === 'offline'}
                 colors={colors}
                 selectedColor={selectedColor}
                 sampled={sampled}
@@ -595,15 +761,24 @@ const VisionWorkspace: React.FC<VisionWorkspaceProps> = ({ onJumpToScara }) => {
                 }}
                 onSelectColor={(c) => {
                   setSelectedColor(c);
-                  handleImmediatePatch({ selected_color: c, preview_mode: 'color' });
+                  if (connected) handleImmediatePatch({ selected_color: c, preview_mode: 'color' });
                 }}
-                onEnsureSixColors={() =>
+                onEnsureSixColors={() => {
+                  const merged = { ...cloneLabColors(DEFAULT_SIX_COLORS_LAB), ...colors };
+                  setColors(merged);
                   handleImmediatePatch(
                     { ensure_2027_six_colors: true },
                     '已补齐 2027 六色默认 LAB 模板（红/黄/蓝/绿/黑/浅蓝）'
-                  )
-                }
-                onDeleteColor={(c) => handleImmediatePatch({ delete_color: c }, `已删除 ${c}`)}
+                  );
+                }}
+                onDeleteColor={(c) => {
+                  const next = { ...colors };
+                  delete next[c];
+                  setColors(next);
+                  const fallback = Object.keys(next)[0] || 'red_cube';
+                  if (selectedColor === c) setSelectedColor(fallback);
+                  handleImmediatePatch({ delete_color: c }, `已删除 ${c}`);
+                }}
                 onApplySampledTolerance={applySampledTolerance}
                 onLabChannelChange={handleLabChannelChange}
                 onAddColor={handleAddColor}
@@ -644,7 +819,16 @@ const VisionWorkspace: React.FC<VisionWorkspaceProps> = ({ onJumpToScara }) => {
           )}
         </div>
 
-        <div className="pt-2 border-t shrink-0" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div className="pt-2 border-t shrink-0 space-y-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <button
+            disabled={!connected || syncingAll}
+            onClick={() => void handleSyncAllToPi()}
+            className="wb-btn wb-btn-cyan w-full text-[11px] py-1.5"
+            title="将当前本地整套 6色LAB / 圆环 / ISP / 高低位 批量推送到树莓派内存"
+          >
+            <UploadCloud className="w-3.5 h-3.5" />
+            <span>{syncingAll ? '同步中…' : '全量同步当前参数至树莓派'}</span>
+          </button>
           <button
             disabled={!connected || saving}
             onClick={handleSaveToPi}
