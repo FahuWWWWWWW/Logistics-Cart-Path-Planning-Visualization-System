@@ -22,6 +22,8 @@ import {
 import { usePlannerContext } from '../../contexts/PlannerContext';
 import { useComm } from '../../contexts/CommContext';
 import { useScaraState } from '../../core/telemetryStore';
+import { ScaraXzFrontCard } from './ScaraXzFrontCard';
+import { ScaraPidScopeCard } from './ScaraPidScopeCard';
 
 export const BLOCK_COLOR_STYLE: Record<ScaraBlockColor, { fill: string; stroke: string; tag: string }> = {
   red: { fill: '#e02424', stroke: '#ffd1d1', tag: '红' },
@@ -973,17 +975,20 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
         </div>
       </div>
 
-      {/* 主体三段精密双视图：左(俯视五连杆+旋转储物盘) | 中(Z升降舵机标尺) | 右(等宽4DOF读数+步进序列) */}
-      <div className="flex-1 min-h-0 p-2.5 grid grid-cols-12 gap-2.5 overflow-hidden">
-        {/* 1. 左 5 列：2.1 SCARA 2D 精密俯视蓝图（含旋转三托杯储物盘） */}
-        <div
-          className="col-span-5 min-h-0 border-[3px] relative overflow-hidden flex items-center justify-center"
-          style={{
-            backgroundColor: '#141414',
-            borderColor: ik.safe ? 'var(--border-strong)' : 'var(--color-poster-red)',
-            boxShadow: '3px 3px 0 var(--border-strong)',
-          }}
-        >
+      {/* 主体上下黄金双层（58% 俯视+Z尺+正视 | 42% 宽屏PID示波器+紧凑步进表） */}
+      <div className="flex-1 min-h-0 p-2 flex flex-col gap-2 overflow-hidden">
+        {/* 上层 58%：左上(俯视五连杆 + 紧贴 w-[68px] 紧凑 Z 尺) | 右上(常驻 XZ 正视实高视图) */}
+        <div className="flex-[58] min-h-0 grid grid-cols-12 gap-2 overflow-hidden">
+          <div className="col-span-7 min-h-0 flex gap-2 overflow-hidden">
+            {/* 2.1 SCARA 2D 精密俯视蓝图（铺满横比，消除上下大黑边） */}
+            <div
+              className="flex-1 min-w-0 min-h-0 border-[3px] relative overflow-hidden flex items-center justify-center"
+              style={{
+                backgroundColor: '#141414',
+                borderColor: ik.safe ? 'var(--border-strong)' : 'var(--color-poster-red)',
+                boxShadow: '3px 3px 0 var(--border-strong)',
+              }}
+            >
           <svg
             viewBox={`0 0 ${SVG_W} ${SVG_H}`}
             className={`w-full h-full block ${pickMode ? 'cursor-crosshair' : ''}`}
@@ -1309,161 +1314,195 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
           </div>
         </div>
 
-        {/* 2. 中 2 列：Z 轴升降舵机标尺 + 夹爪硬章 */}
-        <div
-          className="col-span-2 min-h-0 border-[3px] p-2 flex flex-col justify-between font-mono-num"
-          style={{
-            backgroundColor: 'var(--bg-elevated)',
-            borderColor: 'var(--border-strong)',
-            boxShadow: '3px 3px 0 var(--border-strong)',
-          }}
-        >
-          <div className="flex items-center justify-between text-[9.5px] font-black border-b-2 pb-1" style={{ borderColor: 'var(--border-strong)' }}>
-            <span>Z 升降</span>
-            <span style={{ color: 'var(--accent-text)' }}>{Math.round(animPose.liftServoDeg)}°</span>
-          </div>
+        {/* 紧贴俯视图的极紧凑 Z 轴升降标尺 (w-[68px]，消除大空白竖柱) */}
+            <div
+              className="w-[68px] shrink-0 min-h-0 border-[3px] p-1 flex flex-col justify-between font-mono-num"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-strong)',
+                boxShadow: '3px 3px 0 var(--border-strong)',
+              }}
+            >
+              <div className="flex items-center justify-between text-[8.5px] font-black border-b pb-0.5" style={{ borderColor: 'var(--border-strong)' }}>
+                <span>Z轴</span>
+                <span style={{ color: 'var(--accent-text)' }}>{Math.round(animPose.liftServoDeg)}°</span>
+              </div>
 
-          <div className="relative flex-1 my-1.5 flex items-stretch gap-2">
-            {/* 轨道（60fps rAF 直接驱动，取消 CSS 延迟拖影） */}
-            <div className="relative w-3 border-2 shrink-0" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}>
+              <div className="relative flex-1 my-1 flex items-stretch gap-1">
+                <div className="relative w-2 border shrink-0" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}>
+                  <div
+                    className="absolute left-0 right-0 h-2 -translate-y-1/2"
+                    style={{
+                      top: `${Math.max(8, Math.min(92, liftRatio * 100))}%`,
+                      backgroundColor: 'var(--color-poster-red)',
+                      borderTop: '1px solid var(--color-ink)',
+                      borderBottom: '1px solid var(--color-ink)',
+                    }}
+                  />
+                </div>
+                <div className="flex-1 flex flex-col justify-between text-[8px] leading-none py-0.5 min-w-0">
+                  {(() => {
+                    const closestDeg = LIFT_MARKS.reduce((best, item) =>
+                      Math.abs(item.deg - animPose.liftServoDeg) < Math.abs(best.deg - animPose.liftServoDeg)
+                        ? item
+                        : best
+                    ).deg;
+                    return LIFT_MARKS.map((m) => {
+                      const active = m.deg === closestDeg;
+                      return (
+                        <div
+                          key={m.deg}
+                          className="px-0.5 py-px truncate text-center"
+                          style={
+                            active
+                              ? { backgroundColor: 'var(--color-ink)', color: 'var(--color-gold)' }
+                              : { color: 'var(--text-muted)' }
+                          }
+                          title={`${m.tag} ${m.deg}°`}
+                        >
+                          <span className="font-sans font-black">{m.tag}</span>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              </div>
+
               <div
-                className="absolute left-0 right-0 h-2.5 -translate-y-1/2"
-                style={{
-                  top: `${Math.max(8, Math.min(92, liftRatio * 100))}%`,
-                  backgroundColor: 'var(--color-poster-red)',
-                  borderTop: '1.5px solid var(--color-ink)',
-                  borderBottom: '1.5px solid var(--color-ink)',
-                }}
-              />
-            </div>
-
-            {/* 5 档高度刻度（随实时升降角度平滑切换高亮） */}
-            <div className="flex-1 flex flex-col justify-between text-[9px] leading-none py-0.5">
-              {(() => {
-                const closestDeg = LIFT_MARKS.reduce((best, item) =>
-                  Math.abs(item.deg - animPose.liftServoDeg) < Math.abs(best.deg - animPose.liftServoDeg)
-                    ? item
-                    : best
-                ).deg;
-                return LIFT_MARKS.map((m) => {
-                  const active = m.deg === closestDeg;
-                  return (
-                    <div
-                      key={m.deg}
-                      className="flex items-center justify-between px-1 py-0.5"
-                      style={
-                        active
-                          ? { backgroundColor: 'var(--color-ink)', color: 'var(--color-gold)' }
-                          : { color: 'var(--text-muted)' }
-                      }
-                    >
-                      <span className="font-sans font-black">{m.tag}</span>
-                      <span>{m.deg}°</span>
-                    </div>
-                  );
-                });
-              })()}
+                className={`py-0.5 text-center text-[8.5px] font-black border transition-colors ${motionPhase === 'dwell' ? 'animate-pulse' : ''}`}
+                style={
+                  animPose.gripperRatio > 0.72
+                    ? { backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)', borderColor: 'var(--border-strong)' }
+                    : animPose.gripperRatio < 0.25
+                      ? { backgroundColor: 'var(--color-gold)', color: 'var(--color-ink)', borderColor: 'var(--border-strong)' }
+                      : { backgroundColor: 'var(--bg-surface)', color: 'var(--text-muted)', borderColor: 'var(--border-strong)' }
+                }
+              >
+                {animPose.gripperRatio > 0.72 ? '抓紧' : animPose.gripperRatio < 0.25 ? '释放' : '巡航'}
+              </div>
             </div>
           </div>
 
-          {/* 夹爪实时硬章（带作业脉冲态） */}
-          <div
-            className={`py-1 text-center text-[10px] font-black border-2 transition-colors ${motionPhase === 'dwell' ? 'animate-pulse' : ''}`}
-            style={
-              animPose.gripperRatio > 0.72
-                ? { backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)', borderColor: 'var(--border-strong)' }
-                : animPose.gripperRatio < 0.25
-                  ? { backgroundColor: 'var(--color-gold)', color: 'var(--color-ink)', borderColor: 'var(--border-strong)' }
-                  : { backgroundColor: 'var(--bg-surface)', color: 'var(--text-muted)', borderColor: 'var(--border-strong)' }
-            }
-          >
-            {animPose.gripperRatio > 0.72 ? '夹爪 · 抓取' : animPose.gripperRatio < 0.25 ? '夹爪 · 释放' : '夹爪 · 巡航'}
+          {/* 右上：常驻 2.1 XZ 工作区正面实高视图 + 7 键快捷工位预览条 */}
+          <div className="col-span-5 min-h-0 overflow-hidden">
+            <ScaraXzFrontCard
+              pose={displayPose}
+              phase={isLiveMode ? (liveScara?.busy ? 'move' : 'idle') : motionPhase}
+              branch={activeBranch}
+              sceneKind={activeSceneKind}
+              label={
+                isLiveMode && liveScara
+                  ? `LIVE M1=${liveScara.j1Deg.toFixed(1)}° M2=${liveScara.j2Deg.toFixed(1)}°`
+                  : activeGoalLabel
+              }
+              blocks={liveBlocks}
+              trail={isLiveMode ? [] : trail}
+              onPreviewTarget={(pose, label, sceneKind, blocks) => {
+                setPlaying(false);
+                setLiveFollow(false);
+                setOverrideTarget({
+                  pose,
+                  label,
+                  sceneKind,
+                  blocks,
+                  nonce: Date.now() + Math.random(),
+                });
+                onPickXy?.(Number(pose.x_mm.toFixed(1)), Number(pose.y_mm.toFixed(1)));
+              }}
+            />
           </div>
         </div>
 
-        {/* 3. 右 5 列：等宽 4DOF 读数舱 + 动作组步进矩阵 */}
-        <div className="col-span-5 min-h-0 flex flex-col gap-2 overflow-hidden">
-          {/* 顶部 3 格等宽 4DOF 实时读数 */}
-          <div className="con-meter-deck w-full shrink-0 font-mono-num">
-            <div className="con-meter-cell flex-1 min-w-0">
-              <span className="text-[8.5px] uppercase" style={{ color: 'var(--text-muted)' }}>EE XYZ (MM)</span>
-              <strong className="text-[11px] font-black truncate" style={{ color: 'var(--text-primary)' }}>
-                {Math.round(animPose.x_mm)}, {Math.round(animPose.y_mm)}, {Math.round(animPose.z_mm)}
-              </strong>
-            </div>
-            <div className="con-meter-cell w-[86px] shrink-0">
-              <span className="text-[8.5px] uppercase" style={{ color: 'var(--text-muted)' }}>θL / θR</span>
-              <strong className="text-[11px] font-black whitespace-nowrap" style={{ color: 'var(--accent-text)' }}>
-                {ik.reachable ? `${ik.thetaLDeg.toFixed(0)}°/${ik.thetaRDeg.toFixed(0)}°` : '--'}
-              </strong>
-            </div>
-            <div className="con-meter-cell w-[76px] shrink-0 text-right">
-              <span className="text-[8.5px] uppercase" style={{ color: 'var(--text-muted)' }}>
-                {overrideTarget ? 'PREVIEW' : 'STEP'}
-              </span>
-              <strong className="text-[11px] font-black whitespace-nowrap" style={{ color: overrideTarget ? 'var(--accent-text)' : 'var(--text-primary)' }}>
-                {overrideTarget ? '工位验收' : `${safeStepIdx + 1}/${activeAction?.steps.length ?? 0}`}
-              </strong>
-            </div>
+        {/* 下层 42%：左下(宽屏双轴 PID 实时示波器) | 右下(读数舱 + 紧凑步进清单) */}
+        <div className="flex-[42] min-h-0 grid grid-cols-12 gap-2 overflow-hidden">
+          <div className="col-span-7 min-h-0 overflow-hidden">
+            <ScaraPidScopeCard />
           </div>
 
-          {/* 动作组步进序列清单（点击任意步即刻联动五连杆、储物盘与 Z 升降） */}
-          <div
-            className="flex-1 min-h-0 border-[3px] overflow-y-auto p-1.5 space-y-1"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-strong)',
-              boxShadow: '3px 3px 0 var(--border-strong)',
-            }}
-          >
-            {activeAction?.steps.map((st, idx) => {
-              const isAct = !overrideTarget && idx === safeStepIdx;
-              return (
-                <button
-                  key={`${st.step}-${idx}`}
-                  ref={(el) => {
-                    stepBtnRefs.current[idx] = el;
-                  }}
-                  type="button"
-                  onClick={() => {
-                    setOverrideTarget(null);
-                    setPlaying(false);
-                    setStepIdx(idx);
-                  }}
-                  className="w-full px-2 py-1 border-2 flex items-center justify-between gap-2 text-[10.5px] font-mono-num cursor-pointer transition-colors"
-                  style={
-                    isAct
-                      ? {
-                          backgroundColor: 'var(--color-poster-red)',
-                          color: 'var(--color-aged-paper)',
-                          borderColor: 'var(--border-strong)',
+          <div className="col-span-5 min-h-0 flex flex-col gap-1.5 overflow-hidden">
+            {/* 顶部 3 格等宽 4DOF 实时读数 */}
+            <div className="con-meter-deck w-full shrink-0 font-mono-num">
+              <div className="con-meter-cell flex-1 min-w-0 !py-1">
+                <span className="text-[8px] uppercase" style={{ color: 'var(--text-muted)' }}>EE XYZ (MM)</span>
+                <strong className="text-[10.5px] font-black truncate" style={{ color: 'var(--text-primary)' }}>
+                  {Math.round(displayPose.x_mm)}, {Math.round(displayPose.y_mm)}, {Math.round(displayPose.z_mm)}
+                </strong>
+              </div>
+              <div className="con-meter-cell w-[78px] shrink-0 !py-1">
+                <span className="text-[8px] uppercase" style={{ color: 'var(--text-muted)' }}>θL / θR</span>
+                <strong className="text-[10.5px] font-black whitespace-nowrap" style={{ color: 'var(--accent-text)' }}>
+                  {ik.reachable ? `${ik.thetaLDeg.toFixed(0)}°/${ik.thetaRDeg.toFixed(0)}°` : '--'}
+                </strong>
+              </div>
+              <div className="con-meter-cell w-[68px] shrink-0 text-right !py-1">
+                <span className="text-[8px] uppercase" style={{ color: 'var(--text-muted)' }}>
+                  {overrideTarget ? 'PREVIEW' : 'STEP'}
+                </span>
+                <strong className="text-[10.5px] font-black whitespace-nowrap" style={{ color: overrideTarget ? 'var(--accent-text)' : 'var(--text-primary)' }}>
+                  {overrideTarget ? '工位' : `${safeStepIdx + 1}/${activeAction?.steps.length ?? 0}`}
+                </strong>
+              </div>
+            </div>
+
+            {/* 动作组步进序列清单 */}
+            <div
+              className="flex-1 min-h-0 border-[3px] overflow-y-auto p-1 space-y-1"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-strong)',
+                boxShadow: '3px 3px 0 var(--border-strong)',
+              }}
+            >
+              {activeAction?.steps.map((st, idx) => {
+                const isAct = !overrideTarget && idx === safeStepIdx;
+                return (
+                  <button
+                    key={`${st.step}-${idx}`}
+                    ref={(el) => {
+                      stepBtnRefs.current[idx] = el;
+                    }}
+                    type="button"
+                    onClick={() => {
+                      setOverrideTarget(null);
+                      setLiveFollow(false);
+                      setPlaying(false);
+                      setStepIdx(idx);
+                    }}
+                    className="w-full px-1.5 py-0.5 border-2 flex items-center justify-between gap-1.5 text-[10px] font-mono-num cursor-pointer transition-colors"
+                    style={
+                      isAct
+                        ? {
+                            backgroundColor: 'var(--color-poster-red)',
+                            color: 'var(--color-aged-paper)',
+                            borderColor: 'var(--border-strong)',
+                          }
+                        : {
+                            backgroundColor: 'var(--bg-surface)',
+                            color: 'var(--text-primary)',
+                            borderColor: 'var(--border-strong)',
+                          }
+                    }
+                  >
+                    <span className="flex items-center gap-1 min-w-0 truncate">
+                      <span
+                        className="px-1 text-[9px] font-black shrink-0"
+                        style={
+                          isAct
+                            ? { backgroundColor: 'var(--color-gold)', color: 'var(--color-ink)' }
+                            : { backgroundColor: 'var(--color-ink)', color: 'var(--color-aged-paper)' }
                         }
-                      : {
-                          backgroundColor: 'var(--bg-surface)',
-                          color: 'var(--text-primary)',
-                          borderColor: 'var(--border-strong)',
-                        }
-                  }
-                >
-                  <span className="flex items-center gap-1.5 min-w-0 truncate">
-                    <span
-                      className="px-1 text-[9.5px] font-black shrink-0"
-                      style={
-                        isAct
-                          ? { backgroundColor: 'var(--color-gold)', color: 'var(--color-ink)' }
-                          : { backgroundColor: 'var(--color-ink)', color: 'var(--color-aged-paper)' }
-                      }
-                    >
-                      #{String(st.step).padStart(2, '0')}
+                      >
+                        #{String(st.step).padStart(2, '0')}
+                      </span>
+                      <span className="font-sans font-black truncate">{st.label}</span>
                     </span>
-                    <span className="font-sans font-black truncate">{st.label}</span>
-                  </span>
-                  <span className="shrink-0 text-[9.5px] opacity-90">
-                    ({Math.round(st.x_mm)},{Math.round(st.y_mm)}) · {st.traySlot === 0 ? '0°' : `S${st.traySlot}`}
-                  </span>
-                </button>
-              );
-            })}
+                    <span className="shrink-0 text-[9px] opacity-90">
+                      ({Math.round(st.x_mm)},{Math.round(st.y_mm)})·{st.traySlot === 0 ? '0°' : `S${st.traySlot}`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>

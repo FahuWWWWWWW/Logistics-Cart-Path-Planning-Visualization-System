@@ -1,9 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   AlertTriangle,
-  ChevronDown,
-  ChevronUp,
   Cpu,
   Crosshair,
   FolderClosed,
@@ -16,7 +13,6 @@ import {
   ShieldCheck,
   Sliders,
   Square,
-  Trash2,
   UnfoldVertical,
 } from 'lucide-react';
 import {
@@ -52,15 +48,6 @@ export interface ScaraLiveControlPanelProps {
   pickedXy?: { x: number; y: number; nonce: number } | null;
 }
 
-interface WaveSample {
-  errL: number;
-  errR: number;
-  tauL: number;
-  tauR: number;
-}
-
-const MAX_WAVE_SAMPLES = 75; // 5Hz * 15s
-
 /**
  * 2.1 并联 SCARA 双达妙 DM-J4310-2EC & 270° 储物盘实机统一 JSON 直控面板
  * - 所有运动与标定按钮在 RC_MANUAL / RC_ESTOP 下自动禁用；卸力/清错/停轨/查态始终放行
@@ -89,40 +76,15 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
   const [kdInput, setKdInput] = useState(1.0);
   const [kiInput, setKiInput] = useState(0.8);
   const [confirmSaveZero, setConfirmSaveZero] = useState(false);
-  const [waveOpen, setWaveOpen] = useState(true);
-  const [waveMode, setWaveMode] = useState<'err' | 'tau'>('err');
-  const [waveSamples, setWaveSamples] = useState<WaveSample[]>([]);
   const lastPickNonceRef = useRef<number>(0);
 
-  // 接收左侧 2D 蓝图点图选点结果（仅预填输入框 + 提示安全性，不自动发运动指令）
+  // 接收左侧 2D 蓝图点图选点 / 工位预览结果（仅预填输入框 + 提示安全性，不自动发运动指令）
   useEffect(() => {
     if (!pickedXy || pickedXy.nonce === lastPickNonceRef.current) return;
     lastPickNonceRef.current = pickedXy.nonce;
     setXyX(pickedXy.x);
     setXyY(pickedXy.y);
   }, [pickedXy]);
-
-  // 订阅 5Hz SCARA_STATE 更新双轴实时误差/力矩环形缓冲（15s）
-  useEffect(() => {
-    if (!scara) return;
-    setWaveSamples((prev) => {
-      const next = [
-        ...prev,
-        { errL: scara.errL, errR: scara.errR, tauL: scara.tauL, tauR: scara.tauR },
-      ];
-      return next.length > MAX_WAVE_SAMPLES ? next.slice(next.length - MAX_WAVE_SAMPLES) : next;
-    });
-  }, [scara]);
-
-  const waveStats = useMemo(() => {
-    let maxErr = 0;
-    let maxTau = 0;
-    for (const s of waveSamples) {
-      maxErr = Math.max(maxErr, Math.abs(s.errL), Math.abs(s.errR));
-      maxTau = Math.max(maxTau, Math.abs(s.tauL), Math.abs(s.tauR));
-    }
-    return { maxErr, maxTau };
-  }, [waveSamples]);
 
   const isConnected = serial.isConnected;
   const isRcLocked = serial.isRcOverride;
@@ -484,7 +446,7 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
             step={0.1}
             value={jogDurS}
             onChange={(e) => setJogDurS(Math.max(0.1, Number(e.target.value) || 0.6))}
-            className="wb-input !w-[40px] !py-0.5 !px-1 text-[9.5px] font-mono-num text-center shrink-0"
+            className="wb-input !w-[48px] !py-0.5 !px-1 text-[9.5px] font-mono-num text-center shrink-0"
             title="点动平滑插值时长 dur_s (秒)"
           />
         </div>
@@ -641,107 +603,6 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
               下发
             </button>
           </div>
-        </div>
-
-        {/* 双轴实时误差 / 力矩波形示波器 (15s @ 5Hz) */}
-        <div className="pt-1 border-t space-y-1" style={{ borderColor: 'var(--border-subtle)' }}>
-          <div className="flex items-center justify-between gap-1 text-[9.5px]">
-            <button
-              type="button"
-              onClick={() => setWaveOpen((v) => !v)}
-              className="inline-flex items-center gap-1 font-semibold cursor-pointer"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <Activity className="w-2.5 h-2.5" style={{ color: 'var(--cyan)' }} />
-              <span>双轴实时波形 (15s)</span>
-              {waveOpen ? <ChevronUp className="w-2.5 h-2.5" /> : <ChevronDown className="w-2.5 h-2.5" />}
-            </button>
-            <div className="flex items-center gap-1">
-              <div className="wb-segmented !shadow-none !border">
-                <button
-                  type="button"
-                  onClick={() => setWaveMode('err')}
-                  className={`wb-seg-btn !py-0 !px-1.5 text-[8.5px] ${waveMode === 'err' ? 'active' : ''}`}
-                >
-                  误差°
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setWaveMode('tau')}
-                  className={`wb-seg-btn !py-0 !px-1.5 text-[8.5px] ${waveMode === 'tau' ? 'active' : ''}`}
-                >
-                  力矩Nm
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => setWaveSamples([])}
-                className="p-0.5 cursor-pointer opacity-75 hover:opacity-100"
-                title="清空波形缓冲"
-              >
-                <Trash2 className="w-2.5 h-2.5" />
-              </button>
-            </div>
-          </div>
-
-          {waveOpen && (() => {
-            const w = 260;
-            const h = 58;
-            const rawMax = waveMode === 'err' ? waveStats.maxErr : waveStats.maxTau;
-            const yLimit = Math.max(waveMode === 'err' ? 1.0 : 0.25, rawMax * 1.15);
-            const toPts = (sel: (s: WaveSample) => number) =>
-              waveSamples
-                .map((s, idx) => {
-                  const px = waveSamples.length > 1 ? (idx / (MAX_WAVE_SAMPLES - 1)) * w : w;
-                  const val = Math.max(-yLimit, Math.min(yLimit, sel(s)));
-                  const py = h * 0.5 - (val / yLimit) * (h * 0.44);
-                  return `${px.toFixed(1)},${py.toFixed(1)}`;
-                })
-                .join(' ');
-            return (
-              <div
-                className="p-1 border space-y-0.5"
-                style={{ backgroundColor: '#141414', borderColor: 'var(--border-strong)' }}
-              >
-                <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-[54px] block">
-                  <line x1={0} y1={h * 0.5} x2={w} y2={h * 0.5} stroke="rgba(242,232,213,0.22)" strokeDasharray="3 3" strokeWidth={1} />
-                  <line x1={0} y1={h * 0.06} x2={w} y2={h * 0.06} stroke="rgba(242,232,213,0.08)" strokeWidth={1} />
-                  <line x1={0} y1={h * 0.94} x2={w} y2={h * 0.94} stroke="rgba(242,232,213,0.08)" strokeWidth={1} />
-                  {waveSamples.length >= 2 && (
-                    <>
-                      <polyline
-                        fill="none"
-                        stroke="#4ade80"
-                        strokeWidth={1.5}
-                        points={toPts((s) => (waveMode === 'err' ? s.errL : s.tauL))}
-                      />
-                      <polyline
-                        fill="none"
-                        stroke="#ffd166"
-                        strokeWidth={1.5}
-                        points={toPts((s) => (waveMode === 'err' ? s.errR : s.tauR))}
-                      />
-                    </>
-                  )}
-                  <text x={3} y={9} fill="rgba(242,232,213,0.55)" fontSize={7.5} fontFamily="monospace">
-                    +{yLimit.toFixed(2)}
-                  </text>
-                  <text x={3} y={h - 3} fill="rgba(242,232,213,0.55)" fontSize={7.5} fontFamily="monospace">
-                    -{yLimit.toFixed(2)}
-                  </text>
-                </svg>
-                <div className="flex items-center justify-between text-[8.5px] font-mono-num tabular-nums px-0.5" style={{ color: 'var(--color-aged-paper)' }}>
-                  <span className="inline-flex items-center gap-2">
-                    <span style={{ color: '#4ade80' }}>━ M1(L)</span>
-                    <span style={{ color: '#ffd166' }}>━ M2(R)</span>
-                  </span>
-                  <span>
-                    Max|err| <strong>{waveStats.maxErr.toFixed(2)}°</strong> · Max|τ| <strong>{waveStats.maxTau.toFixed(2)}Nm</strong>
-                  </span>
-                </div>
-              </div>
-            );
-          })()}
         </div>
       </div>
 

@@ -5,7 +5,6 @@ import {
   Eye,
   EyeOff,
   RefreshCw,
-  ShieldCheck,
   Target,
   Wrench,
 } from 'lucide-react';
@@ -24,18 +23,12 @@ import {
 import { telemetryStore, useScaraState, useVisionSnapshot } from '../core/telemetryStore';
 import { useComm } from '../contexts/CommContext';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
-import {
-  Scara4DofStageDeck,
-  ScaraExternalTarget,
-  ScaraLiveFrame,
-} from './vision/Scara4DofStageDeck';
-import { Scara4DofPose, ScaraWorldBlocksState } from '../core/scaraMotion';
+import { Scara4DofStageDeck } from './vision/Scara4DofStageDeck';
 import { ScaraLiveControlPanel } from './vision/ScaraLiveControlPanel';
-import { ScaraAcceptanceTab } from './vision/ScaraAcceptanceTab';
 import { ScaraCalibStage } from './vision/ScaraCalibStage';
 import { ScaraCalibPanel, CalibHandEyeCfg, CalibRingGeometryCfg } from './vision/ScaraCalibPanel';
 
-type ScaraRightTab = 'live' | 'calib' | 'acceptance';
+type ScaraRightTab = 'live' | 'calib';
 
 interface ScaraWorkspaceProps {
   onJumpToVision?: () => void;
@@ -53,8 +46,6 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
   const visionSnap = useVisionSnapshot();
 
   const [rightTab, setRightTab] = useState<ScaraRightTab>('live');
-  const [liveScaraFrame, setLiveScaraFrame] = useState<ScaraLiveFrame | null>(null);
-  const [acceptancePreviewTarget, setAcceptancePreviewTarget] = useState<ScaraExternalTarget | null>(null);
   const [pickedXy, setPickedXy] = useState<{ x: number; y: number; nonce: number } | null>(null);
   const [showVisionPip, setShowVisionPip] = useState(false);
   const [pipView, setPipView] = useState<VisionViewType>('annotated');
@@ -133,24 +124,6 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
       window.clearInterval(id);
     };
   }, [visionUrl]);
-
-  const handlePreviewScaraTarget = useCallback(
-    (
-      pose: Scara4DofPose,
-      label: string,
-      sceneKind: 'turntable' | 'rings',
-      blocks: ScaraWorldBlocksState
-    ) => {
-      setAcceptancePreviewTarget({
-        pose,
-        label,
-        sceneKind,
-        blocks,
-        nonce: Date.now() + Math.random(),
-      });
-    },
-    []
-  );
 
   const health = visionSnap.health;
   const target = visionSnap.online ? health?.target : undefined;
@@ -266,12 +239,8 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
               />
             </SectionErrorBoundary>
           ) : (
-            <SectionErrorBoundary name="2.1 SCARA 4DOF 双视图与实机孪生台" compact>
-              <Scara4DofStageDeck
-                externalTarget={acceptancePreviewTarget}
-                onLiveFrame={setLiveScaraFrame}
-                onPickXy={handlePickXy}
-              />
+            <SectionErrorBoundary name="2.1 SCARA 4DOF 四象限黄金舞台" compact>
+              <Scara4DofStageDeck onPickXy={handlePickXy} />
             </SectionErrorBoundary>
           )}
         </div>
@@ -378,12 +347,12 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
           </span>
         </div>
 
-        <div className="wb-segmented grid grid-cols-3 w-full shrink-0">
+        <div className="wb-segmented grid grid-cols-2 w-full shrink-0">
           <button
             onClick={() => setRightTab('live')}
-            className={`wb-seg-btn !py-1.5 !px-1.5 text-[10px] ${rightTab === 'live' ? 'active' : ''}`}
+            className={`wb-seg-btn !py-1.5 !px-2 text-[10.5px] ${rightTab === 'live' ? 'active' : ''}`}
           >
-            <Wrench className="w-3 h-3" />
+            <Wrench className="w-3.5 h-3.5" />
             <span>实机直控</span>
             {serial.isConnected && scaraState && (
               <span
@@ -394,17 +363,10 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
           </button>
           <button
             onClick={() => setRightTab('calib')}
-            className={`wb-seg-btn !py-1.5 !px-1.5 text-[10px] ${rightTab === 'calib' ? 'active' : ''}`}
+            className={`wb-seg-btn !py-1.5 !px-2 text-[10.5px] ${rightTab === 'calib' ? 'active' : ''}`}
           >
-            <Target className="w-3 h-3" />
+            <Target className="w-3.5 h-3.5" />
             <span>标定归因</span>
-          </button>
-          <button
-            onClick={() => setRightTab('acceptance')}
-            className={`wb-seg-btn !py-1.5 !px-1.5 text-[10px] ${rightTab === 'acceptance' ? 'active' : ''}`}
-          >
-            <ShieldCheck className="w-3 h-3" />
-            <span>正视验收</span>
           </button>
         </div>
 
@@ -413,7 +375,7 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
             <SectionErrorBoundary name="2.1 并联 SCARA 双达妙实机直控" compact>
               <ScaraLiveControlPanel pickedXy={pickedXy} />
             </SectionErrorBoundary>
-          ) : rightTab === 'calib' ? (
+          ) : (
             <SectionErrorBoundary name="2.1 SCARA 标定归因控制栏" compact>
               <ScaraCalibPanel
                 subMode={calibSubMode}
@@ -447,15 +409,6 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
                   if (d.lowPoints) setHandEyeLowPoints(d.lowPoints);
                   if (d.calibCfg) setCalibCfg((prev) => ({ ...prev, ...d.calibCfg }));
                 }}
-              />
-            </SectionErrorBoundary>
-          ) : (
-            <SectionErrorBoundary name="2.1 SCARA XZ 工作区正视与偏置验收" compact>
-              <ScaraAcceptanceTab
-                visionHealth={health}
-                visionOnline={visionSnap.online}
-                liveFrame={liveScaraFrame}
-                onPreviewTarget={handlePreviewScaraTarget}
               />
             </SectionErrorBoundary>
           )}
