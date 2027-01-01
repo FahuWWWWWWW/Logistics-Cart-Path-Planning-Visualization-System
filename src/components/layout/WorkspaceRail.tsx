@@ -6,8 +6,9 @@ import {
   ConRcIcon,
   ConRouteIcon,
 } from '../icons/ConstructivismIcons';
+import ScaraArmIcon from '../icons/ScaraArmIcon';
 
-export type PcWorkspaceId = 'planner' | 'vision_scara' | 'fsm_diag' | 'manual_rc';
+export type PcWorkspaceId = 'planner' | 'vision' | 'scara' | 'fsm_diag' | 'manual_rc';
 
 interface WorkspaceRailProps {
   activeWorkspace: PcWorkspaceId;
@@ -56,12 +57,20 @@ const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
       title: '01 · 底盘路径规划、物理仿真、实车联调与固件导出',
     },
     {
-      id: 'vision_scara',
-      label: '视觉与 SCARA 联调台',
-      short: 'SCARA',
+      id: 'vision',
+      label: '视觉矫正流与调参',
+      short: '视觉',
       icon: ConCameraIcon,
       dotColor: visionOnline ? 'var(--success)' : undefined,
-      title: '02 · 并联 SCARA 机械臂示教、视觉偏置 (ARM_OFFSET) 与串流调参（Phase 3 插槽）',
+      title: '02 · 树莓派高清视觉流、LAB 吸管取色、圆环阈值与相机 ISP 调参',
+    },
+    {
+      id: 'scara',
+      label: '2.1 并联 SCARA 联调台',
+      short: 'SCARA',
+      icon: ScaraArmIcon,
+      dotColor: isSerialConnected ? 'var(--success)' : undefined,
+      title: '03 · 2.1 并联 SCARA 双达妙实机直控、孪生摆臂、视觉偏置闭环与正视验收',
     },
     {
       id: 'fsm_diag',
@@ -69,7 +78,7 @@ const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
       short: '诊断',
       icon: ConDiagIcon,
       dotColor: isSerialConnected ? 'var(--cyan)' : undefined,
-      title: '03 · 整车赛场状态机联锁监控 (FSM_STATE) 与硬件传感器诊断 (HW_DIAG)（Phase 4 插槽）',
+      title: '04 · 整车赛场状态机联锁监控 (FSM_STATE) 与硬件传感器诊断 (HW_DIAG)',
     },
     {
       id: 'manual_rc',
@@ -77,7 +86,7 @@ const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
       short: 'SBUS',
       icon: ConRcIcon,
       dotColor: isSerialConnected ? 'var(--cyan)' : undefined,
-      title: '04 · 键盘遥控挪车 (WASD / MANUAL_VEL) 与 HT-10A SBUS 10 通道监视',
+      title: '05 · 键盘遥控挪车 (WASD / MANUAL_VEL) 与 HT-10A SBUS 10 通道监视',
     },
   ];
 

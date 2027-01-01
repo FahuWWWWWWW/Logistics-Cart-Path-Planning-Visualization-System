@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pipette, Save, ShieldCheck, Sliders, SunMedium, Wrench } from 'lucide-react';
+import { ArrowRight, Pipette, Save, Sliders, SunMedium } from 'lucide-react';
 import {
   CameraIspParams,
   captureVisionToPi,
@@ -23,24 +23,17 @@ import {
   VisionSimTaskKind,
   VisionViewType,
 } from '../core/visionClient';
+import { SCARA_FSM_LABELS } from '../types';
+import { telemetryStore, useScaraState } from '../core/telemetryStore';
 import { useComm } from '../contexts/CommContext';
 import { useAppToast } from '../contexts/AppToastContext';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
 import { VideoSourceMode, VisionStreamStage } from './vision/VisionStreamStage';
-import {
-  Scara4DofStageDeck,
-  ScaraExternalTarget,
-  ScaraLiveFrame,
-} from './vision/Scara4DofStageDeck';
-import { Scara4DofPose, ScaraWorldBlocksState } from '../core/scaraMotion';
 import { LabColorTunerTab } from './vision/LabColorTunerTab';
 import { RingTunerTab } from './vision/RingTunerTab';
 import { IspScaraConfigTab } from './vision/IspScaraConfigTab';
-import { ScaraAcceptanceTab } from './vision/ScaraAcceptanceTab';
-import { ScaraLiveControlPanel } from './vision/ScaraLiveControlPanel';
-import { useScaraState } from '../core/telemetryStore';
 
-type RightSubTab = 'color' | 'ring' | 'isp' | 'live' | 'acceptance';
+type VisionSubTab = 'color' | 'ring' | 'isp';
 
 const DEFAULT_ISP_STATE: CameraIspParams = {
   auto_exposure: true,
@@ -53,12 +46,17 @@ const DEFAULT_ISP_STATE: CameraIspParams = {
 
 const clampByte = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
 
+interface VisionWorkspaceProps {
+  onJumpToScara?: () => void;
+}
+
 /**
- * 独立懒加载子工作台 · 02 视觉调参 & 2.1 并联 SCARA 执行验收台（Phase 3）
- * - 左侧 100% 留给高清视觉画面与点击吸管取色
- * - 右侧 4 个紧凑子页：① 6色LAB / ② 圆环4参 / ③ ISP与高低位 / ④ 2.1 SCARA 落点可达性与执行验收
+ * 独立工作台 · 02 视觉矫正流与调参台
+ * - 左侧 100% 满血高度给高清 MJPEG 视觉流与吸管取色
+ * - 底部常驻「SCARA 实机状态联动条」，实时读取 telemetryStore.scaraCell，支持一键带偏置跳转 SCARA 微调
+ * - 实时将 /api/vision/health 识别快照同步进 telemetryStore.visionSnapshotCell 供 SCARA 板块零负担消费
  */
-const VisionScaraWorkspace: React.FC = () => {
+const VisionWorkspace: React.FC<VisionWorkspaceProps> = ({ onJumpToScara }) => {
   const { serial, visionUrl, setVisionUrl } = useComm();
   const { pushToast } = useAppToast();
   const scaraState = useScaraState();
@@ -74,7 +72,7 @@ const VisionScaraWorkspace: React.FC = () => {
   const [viewType, setViewType] = useState<VisionViewType>('annotated');
   const [previewMode, setPreviewMode] = useState<VisionPreviewMode>('color');
   const [showCrosshair, setShowCrosshair] = useState(true);
-  const [rightTab, setRightTab] = useState<RightSubTab>('acceptance');
+  const [rightTab, setRightTab] = useState<VisionSubTab>('color');
   const [health, setHealth] = useState<VisionHealthResponse | null>(null);
 
   const [colors, setColors] = useState<Record<string, LabColorRange>>({});
@@ -96,33 +94,14 @@ const VisionScaraWorkspace: React.FC = () => {
   const [tolB, setTolB] = useState(20);
   const [saving, setSaving] = useState(false);
   const [capturing, setCapturing] = useState(false);
-  const [liveScaraFrame, setLiveScaraFrame] = useState<ScaraLiveFrame | null>(null);
-  const [acceptancePreviewTarget, setAcceptancePreviewTarget] = useState<ScaraExternalTarget | null>(null);
-  // 矮屏自适应（如树莓派 7 寸 1024×600）：默认全高显示视觉流，绝不压成 60px 黑细缝；常规屏保持上下分屏
-  const [leftPaneMode, setLeftPaneMode] = useState<'split' | 'vision' | 'scara'>(() =>
-    typeof window !== 'undefined' && window.innerHeight <= 700 ? 'vision' : 'split'
-  );
-
-  const handlePreviewScaraTarget = useCallback(
-    (
-      pose: Scara4DofPose,
-      label: string,
-      sceneKind: 'turntable' | 'rings',
-      blocks: ScaraWorldBlocksState
-    ) => {
-      setAcceptancePreviewTarget({
-        pose,
-        label,
-        sceneKind,
-        blocks,
-        nonce: Date.now() + Math.random(),
-      });
-    },
-    []
-  );
 
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const didAutoConnectRef = useRef(false);
+
+  // 将实时健康与目标偏置写入全局跨工作台状态槽，供 SCARA 板块零耦合共享
+  useEffect(() => {
+    telemetryStore.setVisionSnapshot({ online: connected, health });
+  }, [connected, health]);
 
   const connectRemote = useCallback(
     async (targetUrl?: string) => {
@@ -153,7 +132,6 @@ const VisionScaraWorkspace: React.FC = () => {
     [visionUrl, setVisionUrl]
   );
 
-  // 首次进入工作台自动尝试静默探测一次远端视觉服务，同时 0ms 感知局域网 UDP 广播信标
   useEffect(() => {
     if (sourceMode === 'remote' && !didAutoConnectRef.current) {
       didAutoConnectRef.current = true;
@@ -166,7 +144,7 @@ const VisionScaraWorkspace: React.FC = () => {
     }
   }, [sourceMode, connectRemote]);
 
-  // 远端在线时每 1s 轮询轻量 /api/vision/health
+  // 远端在线时每 1s 轮询轻量 /api/vision/health 并同步全局状态槽
   useEffect(() => {
     if (sourceMode !== 'remote' || !connected) return;
     let alive = true;
@@ -386,7 +364,6 @@ const VisionScaraWorkspace: React.FC = () => {
           'success'
         );
         await connectRemote(best.visionUrl!);
-        // 若没有额外的串口桥联动需求且只有 1 台设备，自动收起清单保持画面清爽
         if (res.devices.length === 1 && (!best.bridgeOnline || best.bridgeUrl === serial.bridgeUrl)) {
           setDiscoveredDevices([]);
         }
@@ -398,7 +375,6 @@ const VisionScaraWorkspace: React.FC = () => {
         return;
       }
 
-      // 发现了树莓派 :8899 串口桥但 :8080 视觉未开
       const first = res.devices[0];
       const msg = `发现树莓派 ${first.hostname || first.host} 的串口桥 (:${first.bridgePort})，但 :8080 视觉服务未启动；可先一键同步远程串口桥`;
       setRemoteError(msg);
@@ -418,101 +394,125 @@ const VisionScaraWorkspace: React.FC = () => {
     a.click();
   };
 
+  const scaraFsmLabel = scaraState
+    ? SCARA_FSM_LABELS[scaraState.fsm]?.label ?? `FSM_${scaraState.fsm}`
+    : '未连接';
+  const hasVisionTarget =
+    connected &&
+    Boolean(health?.target?.found) &&
+    health?.target?.phys_x_mm !== null &&
+    health?.target?.phys_x_mm !== undefined &&
+    health?.target?.phys_y_mm !== null &&
+    health?.target?.phys_y_mm !== undefined;
+
   return (
     <div
       className="flex-1 min-w-0 min-h-0 flex flex-col lg:flex-row overflow-hidden"
       style={{ backgroundColor: 'var(--bg-app)', color: 'var(--text-primary)' }}
     >
-      {/* 左侧主舞台：常规屏上下分屏；矮屏 (<=700px) 默认全高视觉并支持一键切换 4DOF 演练/分屏 */}
+      {/* 左侧全高视觉矫正流主视口 + 底部 SCARA 实机状态联动条 */}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <SectionErrorBoundary name="视觉主视口">
+            <VisionStreamStage
+              sourceMode={sourceMode}
+              onSourceModeChange={setSourceMode}
+              visionUrl={visionUrl}
+              onVisionUrlChange={setVisionUrl}
+              connected={connected}
+              connecting={connecting}
+              discovering={discovering}
+              remoteError={remoteError}
+              streamNonce={streamNonce}
+              viewType={viewType}
+              onViewTypeChange={setViewType}
+              previewMode={previewMode}
+              onPreviewModeChange={(m) => handleImmediatePatch({ preview_mode: m })}
+              showCrosshair={showCrosshair}
+              onToggleCrosshair={() => handleImmediatePatch({ show_crosshair: !showCrosshair })}
+              health={health}
+              capturing={capturing}
+              onConnectRemote={() => connectRemote()}
+              onDiscoverRemote={handleDiscoverRemote}
+              discoveredDevices={discoveredDevices}
+              currentBridgeUrl={serial.bridgeUrl}
+              onSelectDeviceVision={handleSelectDeviceVision}
+              onApplyDeviceBridge={handleApplyDeviceBridge}
+              onDismissDiscovered={() => setDiscoveredDevices([])}
+              onImageClick={handleImageClick}
+              onCaptureToPi={handleCaptureToPi}
+              onDownloadSnapshot={handleDownloadSnapshot}
+            />
+          </SectionErrorBoundary>
+        </div>
+
+        {/* SCARA 跨板块实时联动状态条 */}
         <div
-          className="h-7 px-2.5 border-b-2 flex items-center justify-between gap-2 shrink-0 select-none"
+          className="h-9 px-3 border-t-[3px] flex items-center justify-between gap-2 shrink-0 text-[10.5px] font-mono-num tabular-nums"
           style={{
-            backgroundColor: 'var(--bg-elevated)',
+            backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-strong)',
           }}
         >
-          <span className="text-[10px] font-black font-mono-num uppercase tracking-wider truncate" style={{ color: 'var(--text-muted)' }}>
-            STAGE VIEW · {leftPaneMode === 'vision' ? '视觉全高' : leftPaneMode === 'scara' ? '4DOF 演练全高' : '双视分屏'}
-          </span>
-          <div className="wb-segmented !border-2 !shadow-none shrink-0">
-            {(
-              [
-                { id: 'vision', label: '视觉流' },
-                { id: 'scara', label: '4DOF演练' },
-                { id: 'split', label: '上下分屏' },
-              ] as const
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setLeftPaneMode(item.id)}
-                className={`wb-seg-btn !py-0 !px-2 !text-[10px] ${leftPaneMode === item.id ? 'active' : ''}`}
-              >
-                {item.label}
-              </button>
-            ))}
+          <div className="flex items-center gap-2 min-w-0 truncate">
+            <span
+              className="px-1.5 py-px font-display text-[9.5px] font-black tracking-wider shrink-0"
+              style={{ backgroundColor: 'var(--color-ink)', color: 'var(--color-gold)' }}
+            >
+              SCARA
+            </span>
+            <span
+              className="px-1.5 py-px border text-[9.5px] font-black shrink-0"
+              style={{
+                borderColor: scaraState?.faultCode ? 'var(--danger)' : 'var(--border-subtle)',
+                color: scaraState?.faultCode
+                  ? 'var(--danger)'
+                  : serial.isConnected && scaraState
+                    ? 'var(--success)'
+                    : 'var(--text-muted)',
+              }}
+            >
+              {serial.isConnected ? scaraFsmLabel : 'OFFLINE'}
+            </span>
+            {scaraState && serial.isConnected ? (
+              <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                EE <strong>({scaraState.xMm.toFixed(1)}, {scaraState.yMm.toFixed(1)})mm</strong>
+                <span className="mx-1.5 opacity-40">|</span>
+                M1 {scaraState.j1Deg.toFixed(1)}° · M2 {scaraState.j2Deg.toFixed(1)}°
+                <span className="mx-1.5 opacity-40">|</span>
+                盘 {Math.round(scaraState.trayDeg)}°
+                {scaraState.foldedSafe ? ' · 300×300 SAFE' : ''}
+              </span>
+            ) : (
+              <span className="truncate font-sans" style={{ color: 'var(--text-muted)' }}>
+                未连接 H7 机械臂遥测（连接后可同步显示 EE 坐标与关节角）
+              </span>
+            )}
           </div>
+
+          {onJumpToScara && (
+            <button
+              type="button"
+              onClick={onJumpToScara}
+              className={`wb-btn !py-1 !px-2 text-[10px] shrink-0 whitespace-nowrap ${
+                hasVisionTarget ? 'wb-btn-primary' : ''
+              }`}
+              title="带着当前实时识别偏差跳转到 SCARA 板块进行闭环微调"
+            >
+              <span>
+                {hasVisionTarget
+                  ? `带 (${health!.target.phys_x_mm!.toFixed(1)}, ${health!.target.phys_y_mm!.toFixed(1)})mm 去 SCARA 微调`
+                  : '前往 SCARA 微调台'}
+              </span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
+          )}
         </div>
-
-        {leftPaneMode !== 'scara' && (
-          <div className={leftPaneMode === 'vision' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : 'basis-[54%] min-h-[260px] flex flex-col overflow-hidden'}>
-            <SectionErrorBoundary name="视觉主视口">
-              <VisionStreamStage
-                sourceMode={sourceMode}
-                onSourceModeChange={setSourceMode}
-                visionUrl={visionUrl}
-                onVisionUrlChange={setVisionUrl}
-                connected={connected}
-                connecting={connecting}
-                discovering={discovering}
-                remoteError={remoteError}
-                streamNonce={streamNonce}
-                viewType={viewType}
-                onViewTypeChange={setViewType}
-                previewMode={previewMode}
-                onPreviewModeChange={(m) => handleImmediatePatch({ preview_mode: m })}
-                showCrosshair={showCrosshair}
-                onToggleCrosshair={() => handleImmediatePatch({ show_crosshair: !showCrosshair })}
-                health={health}
-                capturing={capturing}
-                onConnectRemote={() => connectRemote()}
-                onDiscoverRemote={handleDiscoverRemote}
-                discoveredDevices={discoveredDevices}
-                currentBridgeUrl={serial.bridgeUrl}
-                onSelectDeviceVision={handleSelectDeviceVision}
-                onApplyDeviceBridge={handleApplyDeviceBridge}
-                onDismissDiscovered={() => setDiscoveredDevices([])}
-                onImageClick={handleImageClick}
-                onCaptureToPi={handleCaptureToPi}
-                onDownloadSnapshot={handleDownloadSnapshot}
-              />
-            </SectionErrorBoundary>
-          </div>
-        )}
-
-        {leftPaneMode !== 'vision' && (
-          <div
-            className={
-              leftPaneMode === 'scara'
-                ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
-                : 'basis-[46%] min-h-[235px] border-t-4 flex flex-col overflow-hidden'
-            }
-            style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}
-          >
-            <SectionErrorBoundary name="2.1 SCARA 4DOF 双视图与动作组演练台" compact>
-              <Scara4DofStageDeck
-                externalTarget={acceptancePreviewTarget}
-                onLiveFrame={setLiveScaraFrame}
-              />
-            </SectionErrorBoundary>
-          </div>
-        )}
       </div>
 
-      {/* 右侧调参栏（1024px 小屏自动收窄为 304px，宽屏保留 348px） */}
+      {/* 右侧视觉专属调参栏（LAB / 圆环 / ISP） */}
       <aside
-        className="w-full lg:w-[304px] xl:w-[348px] shrink-0 border-t-4 lg:border-t-0 lg:border-l-4 p-2.5 xl:p-3 flex flex-col gap-2 overflow-hidden text-xs"
+        className="w-full lg:w-[304px] xl:w-[344px] shrink-0 border-t-4 lg:border-t-0 lg:border-l-4 p-2.5 xl:p-3 flex flex-col gap-2 overflow-hidden text-xs"
         style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-surface)' }}
       >
         <div
@@ -529,10 +529,10 @@ const VisionScaraWorkspace: React.FC = () => {
               className="px-1.5 py-0.5 font-display text-[10px] font-black tracking-wider con-angle-neg3 shrink-0"
               style={{ backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)' }}
             >
-              TUNER
+              VISION
             </span>
             <span className="font-display font-black text-xs tracking-wide truncate">
-              调参 &amp; 执行验收
+              视觉矫正 &amp; 参数整定
             </span>
           </div>
           <span
@@ -547,13 +547,13 @@ const VisionScaraWorkspace: React.FC = () => {
           </span>
         </div>
 
-        <div className="wb-segmented grid grid-cols-5 w-full shrink-0">
+        <div className="wb-segmented grid grid-cols-3 w-full shrink-0">
           <button
             onClick={() => {
               setRightTab('color');
               if (connected) handleImmediatePatch({ preview_mode: 'color' });
             }}
-            className={`wb-seg-btn !py-1 !px-0.5 text-[9.5px] ${rightTab === 'color' ? 'active' : ''}`}
+            className={`wb-seg-btn !py-1 !px-1 text-[10px] ${rightTab === 'color' ? 'active' : ''}`}
           >
             <Pipette className="w-3 h-3" />
             <span>LAB</span>
@@ -563,38 +563,17 @@ const VisionScaraWorkspace: React.FC = () => {
               setRightTab('ring');
               if (connected) handleImmediatePatch({ preview_mode: 'ring' });
             }}
-            className={`wb-seg-btn !py-1 !px-0.5 text-[9.5px] ${rightTab === 'ring' ? 'active' : ''}`}
+            className={`wb-seg-btn !py-1 !px-1 text-[10px] ${rightTab === 'ring' ? 'active' : ''}`}
           >
             <Sliders className="w-3 h-3" />
             <span>圆环</span>
           </button>
           <button
             onClick={() => setRightTab('isp')}
-            className={`wb-seg-btn !py-1 !px-0.5 text-[9.5px] ${rightTab === 'isp' ? 'active' : ''}`}
+            className={`wb-seg-btn !py-1 !px-1 text-[10px] ${rightTab === 'isp' ? 'active' : ''}`}
           >
             <SunMedium className="w-3 h-3" />
             <span>ISP</span>
-          </button>
-          <button
-            onClick={() => setRightTab('live')}
-            className={`wb-seg-btn !py-1 !px-0.5 text-[9.5px] relative ${rightTab === 'live' ? 'active' : ''}`}
-            title="双达妙 DM-J4310-2EC & 270° 储物盘实机统一 JSON 直控"
-          >
-            <Wrench className="w-3 h-3" />
-            <span>直控</span>
-            {serial.isConnected && scaraState && (
-              <span
-                className="w-1.5 h-1.5 rounded-full inline-block shrink-0"
-                style={{ backgroundColor: scaraState.faultCode ? 'var(--danger)' : 'var(--success)' }}
-              />
-            )}
-          </button>
-          <button
-            onClick={() => setRightTab('acceptance')}
-            className={`wb-seg-btn !py-1 !px-0.5 text-[9.5px] ${rightTab === 'acceptance' ? 'active' : ''}`}
-          >
-            <ShieldCheck className="w-3 h-3" />
-            <span>验收</span>
           </button>
         </div>
 
@@ -663,41 +642,21 @@ const VisionScaraWorkspace: React.FC = () => {
               />
             </SectionErrorBoundary>
           )}
-
-          {rightTab === 'live' && (
-            <SectionErrorBoundary name="2.1 并联 SCARA 双达妙实机直控" compact>
-              <ScaraLiveControlPanel />
-            </SectionErrorBoundary>
-          )}
-
-          {rightTab === 'acceptance' && (
-            <SectionErrorBoundary name="2.1 SCARA YZ 侧视剖面与执行验收" compact>
-              <ScaraAcceptanceTab
-                visionHealth={health}
-                visionOnline={connected}
-                liveFrame={liveScaraFrame}
-                onPreviewTarget={handlePreviewScaraTarget}
-              />
-            </SectionErrorBoundary>
-          )}
         </div>
 
-        {/* 视觉参数持久化按钮（仅在视觉调参 3 页显示，直控/验收页释放完整高度） */}
-        {rightTab !== 'acceptance' && rightTab !== 'live' && (
-          <div className="pt-2 border-t shrink-0" style={{ borderColor: 'var(--border-subtle)' }}>
-            <button
-              disabled={!connected || saving}
-              onClick={handleSaveToPi}
-              className="wb-btn wb-btn-primary w-full text-xs py-2"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>{saving ? '写入中…' : '保存参数至树莓派 YAML'}</span>
-            </button>
-          </div>
-        )}
+        <div className="pt-2 border-t shrink-0" style={{ borderColor: 'var(--border-subtle)' }}>
+          <button
+            disabled={!connected || saving}
+            onClick={handleSaveToPi}
+            className="wb-btn wb-btn-primary w-full text-xs py-2"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>{saving ? '写入中…' : '保存参数至树莓派 YAML'}</span>
+          </button>
+        </div>
       </aside>
     </div>
   );
 };
 
-export default VisionScaraWorkspace;
+export default VisionWorkspace;

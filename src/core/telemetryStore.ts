@@ -10,6 +10,19 @@ import {
 } from '../types';
 import { dist2d } from './coords';
 import { appendDiagSample, DiagSamplePoint } from './hardwareDiagnostics';
+import type { VisionHealthResponse } from './visionClient';
+
+export interface VisionBridgeSnapshot {
+  online: boolean;
+  health: VisionHealthResponse | null;
+  updatedAtMs: number;
+}
+
+const INITIAL_VISION_SNAPSHOT: VisionBridgeSnapshot = {
+  online: false,
+  health: null,
+  updatedAtMs: 0,
+};
 
 export interface RcAuthoritySnapshot {
   online: boolean;
@@ -83,6 +96,18 @@ class TelemetryStore {
   readonly rcStateCell = new SubscribableCell<RcStateData | null>(null);
   /** 仅在遥控器在线/接管模式真正变化时通知订阅者，彻底隔离 10Hz 遥测重渲染 */
   readonly rcAuthorityCell = new SubscribableCell<RcAuthoritySnapshot>(INITIAL_RC_AUTHORITY);
+  /** 视觉 ↔ SCARA 跨工作台共享实时识别快照（目标偏差 mm / 转盘 ω·ETA / 低位 Δθ） */
+  readonly visionSnapshotCell = new SubscribableCell<VisionBridgeSnapshot>(INITIAL_VISION_SNAPSHOT);
+
+  setVisionSnapshot(next: { online: boolean; health: VisionHealthResponse | null }): void {
+    const prev = this.visionSnapshotCell.get();
+    if (prev.online === next.online && prev.health === next.health) return;
+    this.visionSnapshotCell.set({
+      online: next.online,
+      health: next.health,
+      updatedAtMs: Date.now(),
+    });
+  }
 
   private syncRcAuthority(online: boolean, mode: RcControlMode): void {
     const prev = this.rcAuthorityCell.get();
@@ -220,5 +245,13 @@ export function useRcAuthority(): RcAuthoritySnapshot {
     telemetryStore.rcAuthorityCell.subscribe,
     telemetryStore.rcAuthorityCell.get,
     telemetryStore.rcAuthorityCell.get
+  );
+}
+
+export function useVisionSnapshot(): VisionBridgeSnapshot {
+  return useSyncExternalStore(
+    telemetryStore.visionSnapshotCell.subscribe,
+    telemetryStore.visionSnapshotCell.get,
+    telemetryStore.visionSnapshotCell.get
   );
 }

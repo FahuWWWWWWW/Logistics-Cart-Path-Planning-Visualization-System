@@ -71,7 +71,8 @@ import CommandPalette, { CommandItem } from '../components/modals/CommandPalette
 import { useLidarScanUi } from '../hooks/useLidarScanUi';
 
 // 扩展子工作台按需懒加载：切到哪个才挂载哪个，互不干扰
-const VisionScaraWorkspace = React.lazy(() => import('../workspaces/VisionScaraWorkspace'));
+const VisionWorkspace = React.lazy(() => import('../workspaces/VisionWorkspace'));
+const ScaraWorkspace = React.lazy(() => import('../workspaces/ScaraWorkspace'));
 const FsmHardwareWorkspace = React.lazy(() => import('../workspaces/FsmHardwareWorkspace'));
 const ManualRcWorkspace = React.lazy(() => import('../workspaces/ManualRcWorkspace'));
 
@@ -953,19 +954,29 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
         action: () => setActiveWorkspace('planner'),
       },
       {
-        id: 'ws-scara',
+        id: 'ws-vision',
         category: 'WS',
-        title: '切换工作台：02 视觉与 SCARA 联调台',
-        keywords: 'workspace scara vision 机械臂 视觉',
+        title: '切换工作台：02 视觉矫正流与调参台',
+        keywords: 'workspace vision camera lab ring isp 视觉',
         action: () => {
           setMonitorMode(false);
-          setActiveWorkspace('vision_scara');
+          setActiveWorkspace('vision');
+        },
+      },
+      {
+        id: 'ws-scara',
+        category: 'WS',
+        title: '切换工作台：03 2.1 并联 SCARA 直控与闭环验收台',
+        keywords: 'workspace scara arm pid 机械臂 直控',
+        action: () => {
+          setMonitorMode(false);
+          setActiveWorkspace('scara');
         },
       },
       {
         id: 'ws-diag',
         category: 'WS',
-        title: '切换工作台：03 整车状态机与硬件诊断台',
+        title: '切换工作台：04 整车状态机与硬件诊断台',
         keywords: 'workspace fsm diag hardware 状态机 诊断',
         action: () => {
           setMonitorMode(false);
@@ -975,7 +986,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
       {
         id: 'ws-manual-rc',
         category: 'WS',
-        title: '切换工作台：04 手动遥控与 SBUS 10 通道监视台',
+        title: '切换工作台：05 手动遥控与 SBUS 10 通道监视台',
         keywords: 'workspace sbus rc manual wasd 遥控 手动',
         action: () => {
           setMonitorMode(false);
@@ -1067,12 +1078,12 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
       {
         id: 'vision-panel',
         category: 'VIS',
-        title: activeWorkspace === 'vision_scara' ? '返回底盘路径规划工作台' : '打开视觉调参与 2.1 SCARA 验收工作台',
+        title: activeWorkspace === 'vision' ? '返回底盘路径规划工作台' : '打开视觉矫正流与调参工作台',
         subtitle: `连接树莓派 ${visionUrl}`,
-        keywords: 'vision video camera lab ring scara 视觉 验收',
+        keywords: 'vision video camera lab ring 视觉',
         action: () => {
           setMonitorMode(false);
-          setActiveWorkspace((ws) => (ws === 'vision_scara' ? 'planner' : 'vision_scara'));
+          setActiveWorkspace((ws) => (ws === 'vision' ? 'planner' : 'vision'));
         },
       },
       {
@@ -1200,7 +1211,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
             theme={theme}
             onCycleTheme={cycleTheme}
             showLogs={showLogs}
-            showVideo={activeWorkspace === 'vision_scara'}
+            showVideo={activeWorkspace === 'vision'}
             logCount={serial.logs.length}
             onToggleLogs={() => setShowLogs((v) => !v)}
             onOpenCommandPalette={() => setShowCommandPalette(true)}
@@ -1210,7 +1221,7 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
             }}
             onOpenTaskScore={() => setShowTaskScore(true)}
             onOpenVideo={() =>
-              setActiveWorkspace((ws) => (ws === 'vision_scara' ? 'planner' : 'vision_scara'))
+              setActiveWorkspace((ws) => (ws === 'vision' ? 'planner' : 'vision'))
             }
             onOpenProtocol={() => setShowProtocol(true)}
             onOpenPreflight={() => setPreflightModalTab('preflight')}
@@ -1248,17 +1259,31 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
           />
         )}
 
-        {activeWorkspace === 'vision_scara' && !monitorMode ? (
-          <div key="ws-vision-scara" className="lucian-fade-in flex-1 min-w-0 flex overflow-hidden">
-            <SectionErrorBoundary name="视觉与 SCARA 联调台">
+        {activeWorkspace === 'vision' && !monitorMode ? (
+          <div key="ws-vision" className="lucian-fade-in flex-1 min-w-0 flex overflow-hidden">
+            <SectionErrorBoundary name="视觉矫正流与调参台">
               <Suspense
                 fallback={
                   <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                    正在加载视觉与 SCARA 工作台…
+                    正在加载视觉矫正流与调参工作台…
                   </div>
                 }
               >
-                <VisionScaraWorkspace />
+                <VisionWorkspace onJumpToScara={() => setActiveWorkspace('scara')} />
+              </Suspense>
+            </SectionErrorBoundary>
+          </div>
+        ) : activeWorkspace === 'scara' && !monitorMode ? (
+          <div key="ws-scara" className="lucian-fade-in flex-1 min-w-0 flex overflow-hidden">
+            <SectionErrorBoundary name="2.1 并联 SCARA 联调台">
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                    正在加载 2.1 并联 SCARA 直控工作台…
+                  </div>
+                }
+              >
+                <ScaraWorkspace onJumpToVision={() => setActiveWorkspace('vision')} />
               </Suspense>
             </SectionErrorBoundary>
           </div>

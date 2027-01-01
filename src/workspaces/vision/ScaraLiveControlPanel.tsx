@@ -24,7 +24,7 @@ import {
 } from '../../types';
 import { SCARA_PID_LIMITS } from '../../core/protocolSchema';
 import { solveScara21IK } from '../../core/scaraKinematics';
-import { useScaraState } from '../../core/telemetryStore';
+import { useScaraState, useVisionSnapshot } from '../../core/telemetryStore';
 import { useComm } from '../../contexts/CommContext';
 import { useAppToast } from '../../contexts/AppToastContext';
 
@@ -53,6 +53,15 @@ export const ScaraLiveControlPanel: React.FC = () => {
   const { serial } = useComm();
   const { pushToast } = useAppToast();
   const scara = useScaraState();
+  const visionSnap = useVisionSnapshot();
+
+  const visionTarget = visionSnap.online ? visionSnap.health?.target : undefined;
+  const hasVisionOffset =
+    Boolean(visionTarget?.found) &&
+    visionTarget?.phys_x_mm !== null &&
+    visionTarget?.phys_x_mm !== undefined &&
+    visionTarget?.phys_y_mm !== null &&
+    visionTarget?.phys_y_mm !== undefined;
 
   const [axis, setAxis] = useState<ScaraCtrlAxis>('B');
   const [jogDurS, setJogDurS] = useState(0.6);
@@ -120,6 +129,28 @@ export const ScaraLiveControlPanel: React.FC = () => {
     if (ok) {
       pushToast(`已请求写入 ${axis === 'B' ? '双轴' : axis} 2EC 掉电零点 (confirm=1)`, 'success');
     }
+  };
+
+  const handleApplyVisionOffsetToXy = () => {
+    if (!hasVisionOffset || !visionTarget) return;
+    const baseX = scara ? scara.xMm : xyX;
+    const baseY = scara ? scara.yMm : xyY;
+    const nx = Number((baseX + visionTarget.phys_x_mm!).toFixed(1));
+    const ny = Number((baseY + visionTarget.phys_y_mm!).toFixed(1));
+    setXyX(nx);
+    setXyY(ny);
+    const ik = solveScara21IK(nx, ny, 0);
+    pushToast(
+      ik.safe
+        ? `已将视觉偏置叠加至当前 EE → (${nx}, ${ny})mm，确认后点「下发XY」执行`
+        : `已填入 (${nx}, ${ny})mm，但 IK 预警：${ik.reason}`,
+      ik.safe ? 'info' : 'warning'
+    );
+  };
+
+  const handleSendDirectArmOffset = async () => {
+    if (!hasVisionOffset || !visionTarget) return;
+    await serial.sendArmOffset(visionTarget.phys_x_mm!, visionTarget.phys_y_mm!, true);
   };
 
   const axisBadgeLabel = axis === 'L' ? 'M1 左' : axis === 'R' ? 'M2 右' : '双轴';
@@ -586,6 +617,48 @@ export const ScaraLiveControlPanel: React.FC = () => {
           >
             下发XY
           </button>
+        </div>
+
+        {/* 来自『视觉』板块的闭环偏置快捷衔接条 */}
+        <div
+          className="px-1.5 py-1 border flex flex-col gap-1"
+          style={{
+            backgroundColor: hasVisionOffset ? 'rgba(34,160,107,0.08)' : 'var(--bg-surface)',
+            borderColor: hasVisionOffset ? '#22a06b' : 'var(--border-subtle)',
+          }}
+        >
+          <div className="flex items-center justify-between gap-1 text-[9.5px] font-mono-num tabular-nums">
+            <span className="font-sans font-semibold" style={{ color: 'var(--text-secondary)' }}>
+              视觉闭环偏置
+            </span>
+            <span style={{ color: hasVisionOffset ? 'var(--success)' : 'var(--text-muted)' }}>
+              {hasVisionOffset
+                ? `${visionTarget!.phys_x_mm! >= 0 ? '+' : ''}${visionTarget!.phys_x_mm!.toFixed(1)}, ${visionTarget!.phys_y_mm! >= 0 ? '+' : ''}${visionTarget!.phys_y_mm!.toFixed(1)} mm`
+                : visionSnap.online
+                  ? '搜索目标中…'
+                  : '视觉离线'}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            <button
+              type="button"
+              disabled={!hasVisionOffset}
+              onClick={handleApplyVisionOffsetToXy}
+              className="wb-btn !py-0.5 !px-1 text-[9.5px] justify-center"
+              title="将实时视觉 (dx, dy) 叠加到当前实机 EE 坐标填入上方 XY 框（经 IK 预检后手动下发）"
+            >
+              叠加EE填入XY
+            </button>
+            <button
+              type="button"
+              disabled={!canMotion || !hasVisionOffset}
+              onClick={handleSendDirectArmOffset}
+              className="wb-btn wb-btn-cyan !py-0.5 !px-1 text-[9.5px] justify-center"
+              title="将实时视觉物理偏差直接通过 ARM_OFFSET 帧下发给 STM32H7"
+            >
+              直发ARM_OFFSET
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-1">
