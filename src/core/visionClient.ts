@@ -473,6 +473,7 @@ export interface HeightExtrinsicDto {
   image_cx: number;
   image_cy: number;
   flip_y: boolean;
+  homography?: number[] | null;
 }
 
 export interface VisionMapperResponse {

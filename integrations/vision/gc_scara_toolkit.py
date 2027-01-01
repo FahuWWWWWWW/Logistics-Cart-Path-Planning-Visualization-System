@@ -433,8 +433,14 @@ class HeightExtrinsic:
     image_cx: float = 320.0
     image_cy: float = 240.0
     flip_y: bool = True           # 图像 +v 向下 -> 机械臂 +Y 向上时取 True
+    homography: Optional[List[float]] = None  # 可选 3×3 单应性透视矩阵（行优先 9 元素，兼容镜头倾斜补偿）
 
     def to_dict(self) -> Dict[str, Any]:
+        h_out = (
+            [round(float(x), 8) for x in self.homography]
+            if isinstance(self.homography, list) and len(self.homography) == 9
+            else None
+        )
         return {
             "mm_per_px": round(float(self.mm_per_px), 6),
             "cam_offset_x_mm": round(float(self.cam_offset_x_mm), 3),
@@ -443,6 +449,7 @@ class HeightExtrinsic:
             "image_cx": round(float(self.image_cx), 2),
             "image_cy": round(float(self.image_cy), 2),
             "flip_y": bool(self.flip_y),
+            "homography": h_out,
         }
 
     def update(self, patch: Dict[str, Any]) -> "HeightExtrinsic":
@@ -457,6 +464,14 @@ class HeightExtrinsic:
                     setattr(self, k, val)
         if "flip_y" in patch:
             self.flip_y = bool(patch["flip_y"])
+        if "homography" in patch:
+            hv = patch["homography"]
+            if hv is None:
+                self.homography = None
+            elif isinstance(hv, (list, tuple)) and len(hv) == 9:
+                vals = [float(x) for x in hv]
+                if all(math.isfinite(x) for x in vals) and abs(vals[8]) > 1e-6:
+                    self.homography = [x / vals[8] for x in vals]
         return self
 
 
@@ -530,6 +545,20 @@ class DualHeightMapper:
         2. 按末端姿态角 end_yaw_deg（保姿态连杆直接传 0.0）旋转到机械臂基座平面坐标系。
         """
         ext = self.active_extrinsic(mode)
+        # 优先使用 3×3 单应性透视矩阵（兼容支架倾斜梯形畸变），奇异或缺失时自动回落至 4DOF 相似变换
+        if isinstance(ext.homography, list) and len(ext.homography) == 9:
+            h = ext.homography
+            w = h[6] * float(u) + h[7] * float(v) + h[8]
+            if math.isfinite(w) and abs(w) > 1e-6:
+                lx = (h[0] * float(u) + h[1] * float(v) + h[2]) / w
+                ly = (h[3] * float(u) + h[4] * float(v) + h[5]) / w
+                if math.isfinite(lx) and math.isfinite(ly):
+                    if abs(end_yaw_deg) < 1e-6:
+                        return round(lx, 2), round(ly, 2)
+                    rad = math.radians(end_yaw_deg)
+                    c, s = math.cos(rad), math.sin(rad)
+                    return round(lx * c - ly * s, 2), round(lx * s + ly * c, 2)
+
         px = float(u) - ext.image_cx
         dy_sign = -1.0 if ext.flip_y else 1.0
         py = (float(v) - ext.image_cy) * dy_sign

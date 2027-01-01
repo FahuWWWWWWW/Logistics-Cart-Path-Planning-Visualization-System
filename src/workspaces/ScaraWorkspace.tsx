@@ -67,6 +67,7 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
   ]);
   const [applyModelPref, setApplyModelPref] = useState<'auto' | CalibModelKey>('auto');
   const [calibHeightMode, setCalibHeightMode] = useState<'high' | 'low'>('low');
+  const [handEyeModelMode, setHandEyeModelMode] = useState<'similarity' | 'homography'>('similarity');
   const [handEyeCfgMap, setHandEyeCfgMap] = useState<{ high: CalibHandEyeCfg; low: CalibHandEyeCfg }>({
     high: { imageCx: 320, imageCy: 240, endYawDeg: 0, flipY: true },
     low: { imageCx: 320, imageCy: 240, endYawDeg: 0, flipY: true },
@@ -236,6 +237,7 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
                 imageCy={handEyeCfgMap[calibHeightMode].imageCy}
                 handEyePoints={calibHeightMode === 'high' ? handEyeHighPoints : handEyeLowPoints}
                 handEyeFit={calibHeightMode === 'high' ? highFit : lowFit}
+                handEyeModelMode={handEyeModelMode}
               />
             </SectionErrorBoundary>
           ) : (
@@ -403,6 +405,8 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
                 }
                 highFit={highFit}
                 lowFit={lowFit}
+                handEyeModelMode={handEyeModelMode}
+                onChangeHandEyeModelMode={setHandEyeModelMode}
                 onImportArchive={(d) => {
                   if (d.ringErrors && d.ringErrors.length >= 3) setRingErrors(d.ringErrors.slice(0, 3));
                   if (d.highPoints) setHandEyeHighPoints(d.highPoints);

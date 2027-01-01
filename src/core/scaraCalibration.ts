@@ -384,7 +384,7 @@ export function analyzeThreeRingErrors(
     key: 'nominal',
     recommendedModel: 'rigid',
     severity: 'ok',
-    badge: 'NOMINAL // 达标',
+    badge: '达标 · 满分区间',
     title: '三环落点全部落入 1 环 (±1.5mm) 满分区间',
     desc: '当前机械零点与视觉外参均处于高精度区间（45/45 分），无需大改参数。',
   };
@@ -404,7 +404,7 @@ export function analyzeThreeRingErrors(
         key: 'motor_zero',
         recommendedModel: 'motor',
         severity: 'err',
-        badge: 'MOTOR ZERO // 电机零点偏移',
+        badge: '电机零点偏移',
         title: '确诊：并联五连杆主动电机零点偏移',
         desc: `仅 2 自由度 (ΔθL=${motor.dLDeg >= 0 ? '+' : ''}${motor.dLDeg.toFixed(2)}°, ΔθR=${motor.dRDeg >= 0 ? '+' : ''}${motor.dRDeg.toFixed(2)}°) 即把三环残差压至 ${motor.rms.toFixed(2)}mm，优于刚体手眼 (${rigid.rms.toFixed(2)}mm)。切勿硬改视觉偏置，请修正软件零偏 ZOFF。`,
       };
@@ -413,7 +413,7 @@ export function analyzeThreeRingErrors(
         key: 'vision_rigid',
         recommendedModel: 'rigid',
         severity: 'info',
-        badge: 'HAND-EYE // 平移与偏航误差',
+        badge: '平移 / 偏航偏差',
         title: '确诊：底盘/相机刚体平移与偏航角 Δθ 偏差',
         desc: `中环偏置 (${rigid.tx >= 0 ? '+' : ''}${rigid.tx.toFixed(2)}, ${rigid.ty >= 0 ? '+' : ''}${rigid.ty.toFixed(2)})mm，偏航 Δθ=${rigid.thetaDeg >= 0 ? '+' : ''}${rigid.thetaDeg.toFixed(2)}°（150mm 侧环杠杆误差 ≈${Math.abs(Math.sin(rigid.thetaRad) * pitch).toFixed(2)}mm），补偿后残差 ${rigid.rms.toFixed(2)}mm。`,
       };
@@ -423,7 +423,7 @@ export function analyzeThreeRingErrors(
         key: 'vision_scale',
         recommendedModel: 'sim',
         severity: 'warn',
-        badge: 'SCALE DRIFT // 比例尺偏差',
+        badge: '比例尺失配',
         title: '确诊：手眼缩放比例（mm_per_px / 环距）失配',
         desc: `实测三环跨度偏移 ${scaleDriftPct >= 0 ? '+' : ''}${scaleDriftPct.toFixed(2)}%（等效环距 ${(pitch * sim.scale).toFixed(2)}mm）。建议将低位 mm_per_px 从 ${curMmPx.toFixed(4)} 修正为 ${nextMmPx.toFixed(4)}。`,
       };
@@ -436,7 +436,7 @@ export function analyzeThreeRingErrors(
         key: 'mechanical_backlash',
         recommendedModel: sim.rms <= motor.rms ? 'sim' : 'motor',
         severity: 'warn',
-        badge: 'BACKLASH // 复合误差或背隙',
+        badge: '复合 / 背隙异常',
         title: `告警：存在非线性残差（${nominal[worstIdx].label} 异常最大）`,
         desc: `相似模型残差 ${sim.rms.toFixed(2)}mm 与电机模型残差 ${motor.valid ? motor.rms.toFixed(2) : 'N/A'}mm 均偏高，疑似复合误差或机械背隙/碳管弹性形变。`,
       };
@@ -519,6 +519,15 @@ export interface HandEyeOpts {
   endYawDeg?: number;
 }
 
+export interface HomographyFitResult {
+  valid: boolean;
+  error?: string;
+  matrix: number[]; // 行优先 3×3 矩阵 [h00..h22], h22=1
+  rms: number;
+  maxErr: number;
+  residuals: PointResidual[];
+}
+
 export interface HandEyeFitResult {
   valid: boolean;
   error?: string;
@@ -530,10 +539,205 @@ export interface HandEyeFitResult {
   maxErr: number;
   residuals: PointResidual[];
   dstLocal: Array<{ x: number; y: number }>;
+  homography: HomographyFitResult;
+  recommendedMode: 'similarity' | 'homography';
+  outlierIndices: number[];
+}
+
+/** 将 3×3 单应性透视矩阵应用于像素点 (u, v) */
+export function applyHomography2D(
+  matrix: ReadonlyArray<number>,
+  u: number,
+  v: number
+): { x: number; y: number } | null {
+  if (matrix.length !== 9) return null;
+  const w = matrix[6] * u + matrix[7] * v + matrix[8];
+  if (!Number.isFinite(w) || Math.abs(w) < 1e-6) return null;
+  const x = (matrix[0] * u + matrix[1] * v + matrix[2]) / w;
+  const y = (matrix[3] * u + matrix[4] * v + matrix[5]) / w;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return { x, y };
+}
+
+function solveLinear8x8(A: number[][], b: number[]): number[] | null {
+  const n = 8;
+  const M = A.map((row, i) => [...row, b[i]]);
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    let maxVal = Math.abs(M[col][col]);
+    for (let r = col + 1; r < n; r++) {
+      const v = Math.abs(M[r][col]);
+      if (v > maxVal) {
+        maxVal = v;
+        pivot = r;
+      }
+    }
+    if (maxVal < 1e-12) return null;
+    if (pivot !== col) {
+      const tmp = M[col];
+      M[col] = M[pivot];
+      M[pivot] = tmp;
+    }
+    const diag = M[col][col];
+    for (let c = col; c <= n; c++) M[col][c] /= diag;
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const f = M[r][col];
+      if (Math.abs(f) < 1e-15) continue;
+      for (let c = col; c <= n; c++) M[r][c] -= f * M[col][c];
+    }
+  }
+  return M.map((row) => row[n]);
+}
+
+function buildNormMatrix(pts: ReadonlyArray<{ x: number; y: number }>): {
+  normPts: Array<{ x: number; y: number }>;
+  T: number[]; // [s, 0, -s*mx, 0, s, -s*my, 0, 0, 1]
+  invT: number[]; // [1/s, 0, mx, 0, 1/s, my, 0, 0, 1]
+} | null {
+  const n = pts.length;
+  let mx = 0;
+  let my = 0;
+  for (let i = 0; i < n; i++) {
+    mx += pts[i].x;
+    my += pts[i].y;
+  }
+  mx /= n;
+  my /= n;
+  let meanDist = 0;
+  for (let i = 0; i < n; i++) {
+    meanDist += Math.hypot(pts[i].x - mx, pts[i].y - my);
+  }
+  meanDist /= n;
+  if (!Number.isFinite(meanDist) || meanDist < 1e-6) return null;
+  const s = Math.SQRT2 / meanDist;
+  const normPts = pts.map((p) => ({ x: s * (p.x - mx), y: s * (p.y - my) }));
+  return {
+    normPts,
+    T: [s, 0, -s * mx, 0, s, -s * my, 0, 0, 1],
+    invT: [1 / s, 0, mx, 0, 1 / s, my, 0, 0, 1],
+  };
+}
+
+function mulMat3(a: ReadonlyArray<number>, b: ReadonlyArray<number>): number[] {
+  const out = new Array<number>(9).fill(0);
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      out[r * 3 + c] =
+        a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
+    }
+  }
+  return out;
 }
 
 /**
- * 模式 2：多点像素 (u, v) <-> 机械臂坐标 (x, y) 手眼相似外参拟合
+ * 3×3 单应性透视变换拟合（Hartley 归一化 + DLT 正规方程 8×8 高斯消元）
+ * 专治 3D 打印相机支架倾斜造成的梯形近大远小误差（需 ≥4 组不共线点）
+ */
+export function fitHomography2D(
+  src: ReadonlyArray<{ x: number; y: number }>,
+  dst: ReadonlyArray<{ x: number; y: number }>
+): HomographyFitResult {
+  const empty = (error: string): HomographyFitResult => ({
+    valid: false,
+    error,
+    matrix: [],
+    rms: Infinity,
+    maxErr: Infinity,
+    residuals: [],
+  });
+  const n = Math.min(src.length, dst.length);
+  if (n < 4) return empty('单应性透视至少需要 4 组不共线点');
+
+  const ns = buildNormMatrix(src.slice(0, n));
+  const nd = buildNormMatrix(dst.slice(0, n));
+  if (!ns || !nd) return empty('标定点分布退化（重合），无法求解透视矩阵');
+
+  // 最小二乘正规方程: (J^T J) h = J^T y，固定 h22 = 1
+  const jtj: number[][] = Array.from({ length: 8 }, () => new Array<number>(8).fill(0));
+  const jty: number[] = new Array<number>(8).fill(0);
+
+  for (let i = 0; i < n; i++) {
+    const x = ns.normPts[i].x;
+    const y = ns.normPts[i].y;
+    const xp = nd.normPts[i].x;
+    const yp = nd.normPts[i].y;
+    const row1 = [x, y, 1, 0, 0, 0, -x * xp, -y * xp];
+    const row2 = [0, 0, 0, x, y, 1, -x * yp, -y * yp];
+    for (let r = 0; r < 8; r++) {
+      jty[r] += row1[r] * xp + row2[r] * yp;
+      for (let c = 0; c < 8; c++) {
+        jtj[r][c] += row1[r] * row1[c] + row2[r] * row2[c];
+      }
+    }
+  }
+  // 极小岭正则提高数值稳定性
+  for (let i = 0; i < 8; i++) jtj[i][i] += 1e-10;
+
+  const hNorm = solveLinear8x8(jtj, jty);
+  if (!hNorm) return empty('标定点疑似共线，透视矩阵不可逆');
+
+  const Hnorm = [...hNorm, 1];
+  const rawH = mulMat3(nd.invT, mulMat3(Hnorm, ns.T));
+  if (Math.abs(rawH[8]) < 1e-9 || !rawH.every(Number.isFinite)) {
+    return empty('透视矩阵归一化失败');
+  }
+  const matrix = rawH.map((v) => v / rawH[8]);
+
+  const residuals: PointResidual[] = [];
+  let sumSq = 0;
+  let maxErr = 0;
+  for (let i = 0; i < n; i++) {
+    const pred = applyHomography2D(matrix, src[i].x, src[i].y);
+    if (!pred) return empty('透视投影出现奇异分母，请检查离群坏点');
+    const rx = dst[i].x - pred.x;
+    const ry = dst[i].y - pred.y;
+    const err = Math.hypot(rx, ry);
+    residuals.push({ rx, ry, err, predX: pred.x, predY: pred.y });
+    sumSq += rx * rx + ry * ry;
+    if (err > maxErr) maxErr = err;
+  }
+
+  return {
+    valid: true,
+    matrix,
+    rms: Math.sqrt(sumSq / n),
+    maxErr,
+    residuals,
+  };
+}
+
+function detectOutliersLOO(
+  srcPx: ReadonlyArray<{ x: number; y: number }>,
+  dstLocal: ReadonlyArray<{ x: number; y: number }>,
+  baseFit: SimilarityFitResult
+): number[] {
+  const n = srcPx.length;
+  if (n < 4) return [];
+  const errs = baseFit.residuals.map((r) => r.err);
+  const sorted = [...errs].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) * 0.5 : sorted[mid];
+  const medFloor = Math.max(0.35, median);
+
+  const flagged: Array<{ idx: number; err: number }> = [];
+  for (let i = 0; i < n; i++) {
+    const err = errs[i];
+    const subSrc = srcPx.filter((_, j) => j !== i);
+    const subDst = dstLocal.filter((_, j) => j !== i);
+    const subFit = fitSimilarity2D(subSrc, subDst, true);
+    const isStrongSpike = err > Math.max(1.5, 2.5 * medFloor);
+    const isLeverOutlier = err > 1.8 && subFit.rms < baseFit.rms * 0.55;
+    if (isStrongSpike || isLeverOutlier) {
+      flagged.push({ idx: i, err });
+    }
+  }
+  return flagged.sort((a, b) => b.err - a.err).map((f) => f.idx);
+}
+
+/**
+ * 模式 2：多点像素 (u, v) <-> 机械臂坐标 (x, y) 手眼外参拟合
+ * 同步输出：4DOF 相似变换 + 3×3 单应性透视变换 + 留一法坏点自动检出
  * 严格对齐 gc_scara_toolkit.py DualHeightMapper.pixel_to_arm_mm
  */
 export function solveMultiPointHandEye(
@@ -544,6 +748,15 @@ export function solveMultiPointHandEye(
   const imageCy = opts.imageCy ?? 240;
   const flipY = opts.flipY ?? true;
   const endYawDeg = opts.endYawDeg ?? 0;
+
+  const emptyH: HomographyFitResult = {
+    valid: false,
+    error: '单应性透视至少需要 4 组不共线点',
+    matrix: [],
+    rms: Infinity,
+    maxErr: Infinity,
+    residuals: [],
+  };
 
   if (points.length < 3) {
     return {
@@ -557,6 +770,9 @@ export function solveMultiPointHandEye(
       maxErr: Infinity,
       residuals: [],
       dstLocal: [],
+      homography: emptyH,
+      recommendedMode: 'similarity',
+      outlierIndices: [],
     };
   }
 
@@ -587,8 +803,22 @@ export function solveMultiPointHandEye(
       maxErr: Infinity,
       residuals: [],
       dstLocal,
+      homography: emptyH,
+      recommendedMode: 'similarity',
+      outlierIndices: [],
     };
   }
+
+  const rawUv = points.map((pt) => ({ x: pt.u, y: pt.v }));
+  const homography = points.length >= 4 ? fitHomography2D(rawUv, dstLocal) : emptyH;
+  const outlierIndices = detectOutliersLOO(srcPx, dstLocal, fit);
+  const recommendedMode: 'similarity' | 'homography' =
+    homography.valid &&
+    points.length >= 5 &&
+    homography.rms < fit.rms * 0.72 &&
+    fit.rms - homography.rms >= 0.25
+      ? 'homography'
+      : 'similarity';
 
   return {
     valid: true,
@@ -600,6 +830,9 @@ export function solveMultiPointHandEye(
     maxErr: fit.maxErr,
     residuals: fit.residuals,
     dstLocal,
+    homography,
+    recommendedMode,
+    outlierIndices,
   };
 }
 
@@ -615,6 +848,7 @@ export interface CalibExportContext {
   curMmPx?: number;
   pitchMm?: number;
   ringYMm?: number;
+  useHomography?: boolean;
 }
 
 export function generateCalibrationExportCode(
@@ -629,6 +863,11 @@ export function generateCalibrationExportCode(
   const pitchMm = ctx.pitchMm ?? 150;
   const ringYMm = ctx.ringYMm ?? 245;
   const endYawDeg = ctx.endYawDeg ?? 0;
+  const useH = Boolean(ctx.useHomography);
+  const fmtH = (f: HandEyeFitResult) =>
+    useH && f.homography.valid
+      ? `[${f.homography.matrix.map((v) => v.toFixed(7)).join(', ')}]`
+      : 'None';
 
   if (format === 'python') {
     if (activeSubMode === 'handeye') {
@@ -642,6 +881,7 @@ export function generateCalibrationExportCode(
         `        cam_offset_y_mm=${highFit.valid ? highFit.cam_offset_y_mm.toFixed(2) : '0.00'},\n` +
         `        cam_rot_deg=${highFit.valid ? highFit.cam_rot_deg.toFixed(2) : '0.00'},\n` +
         `        image_cx=${cx}.0, image_cy=${cy}.0, flip_y=${flipY ? 'True' : 'False'},\n` +
+        `        homography=${fmtH(highFit)},\n` +
         `    ),\n` +
         `    low=HeightExtrinsic(\n` +
         `        mm_per_px=${lowFit.valid ? lowFit.mm_per_px.toFixed(5) : '0.28000'},\n` +
@@ -649,6 +889,7 @@ export function generateCalibrationExportCode(
         `        cam_offset_y_mm=${lowFit.valid ? lowFit.cam_offset_y_mm.toFixed(2) : '0.00'},\n` +
         `        cam_rot_deg=${lowFit.valid ? lowFit.cam_rot_deg.toFixed(2) : '0.00'},\n` +
         `        image_cx=${cx}.0, image_cy=${cy}.0, flip_y=${flipY ? 'True' : 'False'},\n` +
+        `        homography=${fmtH(lowFit)},\n` +
         `    ),\n` +
         `)`
       );
@@ -671,6 +912,15 @@ export function generateCalibrationExportCode(
     const lowOx = activeSubMode === 'handeye' && lowFit.valid ? lowFit.cam_offset_x_mm : -a.rigid.tx;
     const lowOy = activeSubMode === 'handeye' && lowFit.valid ? lowFit.cam_offset_y_mm : -a.rigid.ty;
     const lowRot = activeSubMode === 'handeye' && lowFit.valid ? lowFit.cam_rot_deg : -a.rigid.thetaDeg;
+    const activeFitForYaml = activeSubMode === 'handeye' ? lowFit : null;
+    const hLowYaml =
+      useH && activeFitForYaml?.homography.valid
+        ? `\n    homography: [${activeFitForYaml.homography.matrix.map((v) => v.toFixed(7)).join(', ')}]`
+        : '';
+    const hHighYaml =
+      useH && highFit.homography.valid
+        ? `\n    homography: [${highFit.homography.matrix.map((v) => v.toFixed(7)).join(', ')}]`
+        : '';
     return (
       `scara_handeye:\n` +
       `  geometry: { l0_mm: ${SCARA_21_CFG.l0}, l1_mm: ${SCARA_21_CFG.l1}, l2_mm: ${SCARA_21_CFG.l2}, pitch_mm: ${pitchMm}, ring_y_mm: ${ringYMm} }\n` +
@@ -678,12 +928,12 @@ export function generateCalibrationExportCode(
       `    mm_per_px: ${lowScale.toFixed(5)}\n` +
       `    cam_offset_x_mm: ${lowOx.toFixed(2)}\n` +
       `    cam_offset_y_mm: ${lowOy.toFixed(2)}\n` +
-      `    cam_rot_deg: ${lowRot.toFixed(2)}\n` +
+      `    cam_rot_deg: ${lowRot.toFixed(2)}${hLowYaml}\n` +
       `  high:\n` +
       `    mm_per_px: ${(highFit.valid ? highFit.mm_per_px : 0.65).toFixed(5)}\n` +
       `    cam_offset_x_mm: ${(highFit.valid ? highFit.cam_offset_x_mm : 0).toFixed(2)}\n` +
       `    cam_offset_y_mm: ${(highFit.valid ? highFit.cam_offset_y_mm : 0).toFixed(2)}\n` +
-      `    cam_rot_deg: ${(highFit.valid ? highFit.cam_rot_deg : 0).toFixed(2)}`
+      `    cam_rot_deg: ${(highFit.valid ? highFit.cam_rot_deg : 0).toFixed(2)}${hHighYaml}`
     );
   }
 

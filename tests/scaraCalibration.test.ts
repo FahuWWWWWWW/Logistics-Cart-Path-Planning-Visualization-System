@@ -119,5 +119,61 @@ describe('scaraCalibration: 三环双模型归因与多点手眼标定', () => {
     expect(fit.cam_offset_x_mm).toBeCloseTo(trueOx, 2);
     expect(fit.cam_offset_y_mm).toBeCloseTo(trueOy, 2);
     expect(fit.rms).toBeLessThan(0.01);
+    expect(fit.homography.valid).toBe(true);
+    expect(fit.homography.rms).toBeLessThan(0.05);
+    expect(fit.outlierIndices).toHaveLength(0);
+    expect(fit.recommendedMode).toBe('similarity');
+  });
+
+  it('3×3 单应性透视变换在相机支架倾斜场景下显著优于 4DOF 相似变换', () => {
+    // 真实透视投影矩阵（非零 h6/h7 模拟约 4°~6° 支架俯仰/横滚倾斜）
+    const Htrue = [0.28, 0.012, -89.6, -0.008, -0.275, 66.0, 0.00028, -0.00022, 1.0];
+    const uvList = [
+      [120, 100],
+      [520, 100],
+      [540, 380],
+      [100, 380],
+      [320, 240],
+      [320, 110],
+    ];
+    const points = uvList.map(([u, v], idx) => {
+      const w = Htrue[6] * u + Htrue[7] * v + Htrue[8];
+      return {
+        id: idx + 1,
+        u,
+        v,
+        x: (Htrue[0] * u + Htrue[1] * v + Htrue[2]) / w,
+        y: (Htrue[3] * u + Htrue[4] * v + Htrue[5]) / w,
+      };
+    });
+
+    const fit = solveMultiPointHandEye(points, { imageCx: 320, imageCy: 240, flipY: true });
+    expect(fit.valid).toBe(true);
+    expect(fit.homography.valid).toBe(true);
+    expect(fit.homography.rms).toBeLessThan(0.05);
+    expect(fit.rms).toBeGreaterThan(0.8);
+    expect(fit.recommendedMode).toBe('homography');
+  });
+
+  it('留一法 LOO 精准检出注入的 35px 离群坏点', () => {
+    const scale = 0.28;
+    const uvList: Array<[number, number]> = [
+      [140, 140],
+      [500, 140],
+      [500, 340],
+      [140, 340],
+      [320, 240],
+    ];
+    const points = uvList.map(([u, v], idx) => ({
+      id: idx + 1,
+      u: idx === 2 ? u + 35 : u, // 给第 3 个点 (#2 下标) 注入 35px 误检坏点
+      v: idx === 2 ? v - 28 : v,
+      x: (u - 320) * scale,
+      y: -(v - 240) * scale,
+    }));
+
+    const fit = solveMultiPointHandEye(points, { imageCx: 320, imageCy: 240, flipY: true });
+    expect(fit.valid).toBe(true);
+    expect(fit.outlierIndices).toContain(2);
   });
 });
