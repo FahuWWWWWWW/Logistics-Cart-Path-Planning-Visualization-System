@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Lock, Play, Square, Unlock } from 'lucide-react';
 import {
   ConPauseIcon,
   ConPlayIcon,
@@ -8,6 +8,14 @@ import {
 import ConSelect from '../../components/ui/ConSelect';
 import { SCARA_21_CFG, solveScara21FK, solveScara21IK } from '../../core/scaraKinematics';
 import { ScaraManifestAction, ScaraManifestWaypoint } from '../../core/scaraManifest';
+import {
+  BUILTIN_SCARA_ACTIONS,
+  SCARA_ACTION_GROUP_LABELS,
+  ScaraActionGroup,
+  ScaraActionStep,
+  ScaraDemoAction,
+  validateActionStepsSafety,
+} from '../../core/scaraActionLibrary';
 import {
   computeFrontTrayDocking,
   computeTransitionDurationMs,
@@ -21,7 +29,8 @@ import {
 } from '../../core/scaraMotion';
 import { usePlannerContext } from '../../contexts/PlannerContext';
 import { useComm } from '../../contexts/CommContext';
-import { useScaraState } from '../../core/telemetryStore';
+import { useAppToast } from '../../contexts/AppToastContext';
+import { telemetryStore, useScaraState } from '../../core/telemetryStore';
 import { ScaraXzFrontCard } from './ScaraXzFrontCard';
 import { ScaraPidScopeCard } from './ScaraPidScopeCard';
 
@@ -65,7 +74,7 @@ const PHASE_BADGE: Record<ScaraMotionPhase, { label: string; bg: string; fg: str
   dwell: { label: '● 到位作业', bg: '#cc0000', fg: '#ffd166' },
 };
 
-function stepToPose(st: DemoStep): Scara4DofPose {
+function stepToPose(st: ScaraActionStep): Scara4DofPose {
   return {
     x_mm: st.x_mm,
     y_mm: st.y_mm,
@@ -76,215 +85,8 @@ function stepToPose(st: DemoStep): Scara4DofPose {
   };
 }
 
-interface DemoStep {
-  step: number;
-  x_mm: number;
-  y_mm: number;
-  z_mm: number;
-  dwell_s: number;
-  gripper: 'GRAB' | 'RELEASE' | 'NONE';
-  traySlot: 0 | 1 | 2 | 3;
-  trayServoDeg: number;
-  liftServoDeg: number;
-  label: string;
-  /** 可选连续关节角目标（用于跨分支 II↔OO 错峰展开/检具框收拢，五次多项式插值避免穿电机奇异） */
-  jointTarget?: { tlDeg: number; trDeg: number };
-}
-
-interface DemoAction {
-  id: string;
-  name: string;
-  source: 'manifest' | 'builtin';
-  scene: 'turntable' | 'rings';
-  noBlocks?: boolean;
-  initialRingL1?: boolean;
-  branch: 0 | 1 | 2 | 3;
-  estDurationMs: number;
-  steps: DemoStep[];
-}
-
-function buildStaggeredFoldActions(): DemoAction[] {
-  const workIk = solveScara21IK(0, 200, 0); // SCARA_BRANCH_OO: wl≈+134.86°(连续-225.14°), wr≈+45.14°
-  const fl = -90; // 与固件 +270.0° 物理等价（双大臂垂直平行），沿 -180° 外侧向 midL=-245° 连续插值
-  const fr = -90;
-  const foldFk = solveScara21FK(fl, fr, 1);
-  const foldY = Number(foldFk.ee.y.toFixed(1));
-  const wlCont = workIk.thetaLDeg > 0 ? workIk.thetaLDeg - 360 : workIk.thetaLDeg;
-  const wr = workIk.thetaRDeg;
-  const midL = 115 - 360; // -245°: 左臂沿 -180° 外侧绕至 +115° 避奇异，右臂保持 fr
-  const midFk = solveScara21FK(midL, fr, 1);
-  const midX = Number(midFk.ee.x.toFixed(1));
-  const midY = Number(midFk.ee.y.toFixed(1));
-
-  return [
-    {
-      id: '__builtin_unfold_stagger',
-      name: 'unfold_stagger_step (2.1 错峰安全展开)',
-      source: 'builtin',
-      scene: 'rings',
-      noBlocks: true,
-      branch: 0,
-      estDurationMs: 2400,
-      steps: [
-        {
-          step: 1,
-          x_mm: 0,
-          y_mm: foldY,
-          z_mm: 90,
-          dwell_s: 0.25,
-          gripper: 'NONE',
-          traySlot: 0,
-          trayServoDeg: 0,
-          liftServoDeg: 15,
-          label: '检具收拢起点(270/-90)',
-          jointTarget: { tlDeg: fl, trDeg: fr },
-        },
-        {
-          step: 2,
-          x_mm: midX,
-          y_mm: midY,
-          z_mm: 90,
-          dwell_s: 0.2,
-          gripper: 'NONE',
-          traySlot: 0,
-          trayServoDeg: 0,
-          liftServoDeg: 15,
-          label: '左臂外绕避奇异(+115°)',
-          jointTarget: { tlDeg: midL, trDeg: fr },
-        },
-        {
-          step: 3,
-          x_mm: 0,
-          y_mm: 200,
-          z_mm: 90,
-          dwell_s: 0.35,
-          gripper: 'NONE',
-          traySlot: 0,
-          trayServoDeg: 0,
-          liftServoDeg: 15,
-          label: '作业展开到位(OO)',
-          jointTarget: { tlDeg: wlCont, trDeg: wr },
-        },
-      ],
-    },
-    {
-      id: '__builtin_fold_cage',
-      name: 'fold_cage_step (2.1 300×300 检具框收拢)',
-      source: 'builtin',
-      scene: 'rings',
-      noBlocks: true,
-      branch: 3,
-      estDurationMs: 2400,
-      steps: [
-        {
-          step: 1,
-          x_mm: 0,
-          y_mm: 200,
-          z_mm: 90,
-          dwell_s: 0.25,
-          gripper: 'NONE',
-          traySlot: 0,
-          trayServoDeg: 0,
-          liftServoDeg: 15,
-          label: '作业展开起点(OO)',
-          jointTarget: { tlDeg: wlCont, trDeg: wr },
-        },
-        {
-          step: 2,
-          x_mm: midX,
-          y_mm: midY,
-          z_mm: 90,
-          dwell_s: 0.2,
-          gripper: 'NONE',
-          traySlot: 0,
-          trayServoDeg: 0,
-          liftServoDeg: 15,
-          label: '右臂内收+左外让',
-          jointTarget: { tlDeg: midL, trDeg: fr },
-        },
-        {
-          step: 3,
-          x_mm: 0,
-          y_mm: foldY,
-          z_mm: 90,
-          dwell_s: 0.35,
-          gripper: 'NONE',
-          traySlot: 0,
-          trayServoDeg: 0,
-          liftServoDeg: 15,
-          label: '检具框收拢到位(270/-90)',
-          jointTarget: { tlDeg: fl, trDeg: fr },
-        },
-      ],
-    },
-  ];
-}
-
-const STAGGERED_FOLD_ACTIONS = buildStaggeredFoldActions();
-
-/** 内置 3 套严格对齐《物流车2.1.STEP》0°避让 + 90°/180°/270°三槽规范的参考动作组（转盘抓取 / 地面放三环 / 二层码垛） */
-const BUILTIN_STEP_ACTIONS: DemoAction[] = [
-  {
-    id: '__builtin_pick_turntable',
-    name: 'pick_turntable_step (内置参考)',
-    source: 'builtin',
-    scene: 'turntable',
-    branch: 0,
-    estDurationMs: 4650,
-    steps: [
-      { step: 1, x_mm: 0, y_mm: 145, z_mm: 90, dwell_s: 0.12, gripper: 'NONE', traySlot: 0, trayServoDeg: 0, liftServoDeg: 15, label: '0°避让待命' },
-      { step: 2, x_mm: 0, y_mm: 178, z_mm: 30, dwell_s: 0.20, gripper: 'GRAB', traySlot: 0, trayServoDeg: 0, liftServoDeg: 65, label: '无阻挡抓1' },
-      { step: 3, x_mm: 0, y_mm: 178, z_mm: 90, dwell_s: 0.12, gripper: 'NONE', traySlot: 1, trayServoDeg: 90, liftServoDeg: 15, label: '抬升旋90°' },
-      { step: 4, x_mm: 0, y_mm: 145, z_mm: 40, dwell_s: 0.15, gripper: 'RELEASE', traySlot: 1, trayServoDeg: 90, liftServoDeg: 55, label: '存槽S1' },
-      { step: 5, x_mm: 86.6, y_mm: 328, z_mm: 30, dwell_s: 0.20, gripper: 'GRAB', traySlot: 1, trayServoDeg: 90, liftServoDeg: 65, label: '转盘抓2' },
-      { step: 6, x_mm: 86.6, y_mm: 328, z_mm: 90, dwell_s: 0.12, gripper: 'NONE', traySlot: 2, trayServoDeg: 180, liftServoDeg: 15, label: '抬升旋180°' },
-      { step: 7, x_mm: 0, y_mm: 145, z_mm: 40, dwell_s: 0.15, gripper: 'RELEASE', traySlot: 2, trayServoDeg: 180, liftServoDeg: 55, label: '存槽S2' },
-      { step: 8, x_mm: -86.6, y_mm: 328, z_mm: 30, dwell_s: 0.20, gripper: 'GRAB', traySlot: 2, trayServoDeg: 180, liftServoDeg: 65, label: '转盘抓3' },
-      { step: 9, x_mm: -86.6, y_mm: 328, z_mm: 90, dwell_s: 0.12, gripper: 'NONE', traySlot: 3, trayServoDeg: 270, liftServoDeg: 15, label: '抬升旋270°' },
-      { step: 10, x_mm: 0, y_mm: 145, z_mm: 40, dwell_s: 0.15, gripper: 'RELEASE', traySlot: 3, trayServoDeg: 270, liftServoDeg: 55, label: '存槽S3' },
-      { step: 11, x_mm: 0, y_mm: 145, z_mm: 90, dwell_s: 0.12, gripper: 'NONE', traySlot: 0, trayServoDeg: 0, liftServoDeg: 15, label: '归0°避让' },
-    ],
-  },
-  {
-    id: '__builtin_place_rings',
-    name: 'place_rings_step (内置参考)',
-    source: 'builtin',
-    scene: 'rings',
-    branch: 0,
-    estDurationMs: 3650,
-    steps: [
-      { step: 1, x_mm: 0, y_mm: 145, z_mm: 40, dwell_s: 0.15, gripper: 'GRAB', traySlot: 1, trayServoDeg: 90, liftServoDeg: 55, label: '取槽S1(90°)' },
-      { step: 2, x_mm: -150, y_mm: 245, z_mm: 0, dwell_s: 0.20, gripper: 'RELEASE', traySlot: 1, trayServoDeg: 90, liftServoDeg: 120, label: '放左环1' },
-      { step: 3, x_mm: 0, y_mm: 145, z_mm: 40, dwell_s: 0.15, gripper: 'GRAB', traySlot: 2, trayServoDeg: 180, liftServoDeg: 55, label: '取槽S2(180°)' },
-      { step: 4, x_mm: 0, y_mm: 245, z_mm: 0, dwell_s: 0.20, gripper: 'RELEASE', traySlot: 2, trayServoDeg: 180, liftServoDeg: 120, label: '放中环2' },
-      { step: 5, x_mm: 0, y_mm: 145, z_mm: 40, dwell_s: 0.15, gripper: 'GRAB', traySlot: 3, trayServoDeg: 270, liftServoDeg: 55, label: '取槽S3(270°)' },
-      { step: 6, x_mm: 150, y_mm: 245, z_mm: 0, dwell_s: 0.20, gripper: 'RELEASE', traySlot: 3, trayServoDeg: 270, liftServoDeg: 120, label: '放右环3' },
-      { step: 7, x_mm: 0, y_mm: 145, z_mm: 90, dwell_s: 0.12, gripper: 'NONE', traySlot: 0, trayServoDeg: 0, liftServoDeg: 15, label: '回载台0°避让' },
-    ],
-  },
-  {
-    id: '__builtin_stack_l2',
-    name: 'stack_l2_step (内置二层码垛)',
-    source: 'builtin',
-    scene: 'rings',
-    initialRingL1: true,
-    branch: 0,
-    estDurationMs: 3850,
-    steps: [
-      { step: 1, x_mm: 0, y_mm: 145, z_mm: 40, dwell_s: 0.15, gripper: 'GRAB', traySlot: 1, trayServoDeg: 90, liftServoDeg: 55, label: '取槽S1(90°)' },
-      { step: 2, x_mm: -150, y_mm: 245, z_mm: 70, dwell_s: 0.22, gripper: 'RELEASE', traySlot: 1, trayServoDeg: 90, liftServoDeg: 85, label: '码垛左环L2' },
-      { step: 3, x_mm: 0, y_mm: 145, z_mm: 40, dwell_s: 0.15, gripper: 'GRAB', traySlot: 2, trayServoDeg: 180, liftServoDeg: 55, label: '取槽S2(180°)' },
-      { step: 4, x_mm: 0, y_mm: 245, z_mm: 70, dwell_s: 0.22, gripper: 'RELEASE', traySlot: 2, trayServoDeg: 180, liftServoDeg: 85, label: '码垛中环L2' },
-      { step: 5, x_mm: 0, y_mm: 145, z_mm: 40, dwell_s: 0.15, gripper: 'GRAB', traySlot: 3, trayServoDeg: 270, liftServoDeg: 55, label: '取槽S3(270°)' },
-      { step: 6, x_mm: 150, y_mm: 245, z_mm: 70, dwell_s: 0.22, gripper: 'RELEASE', traySlot: 3, trayServoDeg: 270, liftServoDeg: 85, label: '码垛右环L2' },
-      { step: 7, x_mm: 0, y_mm: 145, z_mm: 90, dwell_s: 0.12, gripper: 'NONE', traySlot: 0, trayServoDeg: 0, liftServoDeg: 15, label: '回载台0°避让' },
-    ],
-  },
-  ...STAGGERED_FOLD_ACTIONS,
-];
-
 function computeWorldBlocksForStep(
-  action: DemoAction | undefined,
+  action: ScaraDemoAction | undefined,
   stepIdx: number,
   includeCurrentAction: boolean
 ): ScaraWorldBlocksState {
@@ -371,7 +173,7 @@ function inferLiftDegFromZ(zMm: number): number {
   return 120;
 }
 
-function mapManifestActionToDemo(a: ScaraManifestAction): DemoAction {
+function mapManifestActionToDemo(a: ScaraManifestAction): ScaraDemoAction {
   const branchMap: Record<string, 0 | 1 | 2 | 3> = {
     SCARA_BRANCH_OO: 0,
     SCARA_BRANCH_OI: 1,
@@ -384,11 +186,13 @@ function mapManifestActionToDemo(a: ScaraManifestAction): DemoAction {
   return {
     id: `mf-${a.index}-${a.name}`,
     name: a.name,
+    group: 'mission',
     source: 'manifest',
     scene: isTurntable ? 'turntable' : 'rings',
     initialRingL1: isStack,
     branch: branchMap[a.branch] ?? 0,
     estDurationMs: a.estDurationMs,
+    nativeExec: a.index >= 0 && a.index <= 3 ? { kind: 'run_action', actionId: a.index as 0 | 1 | 2 | 3 } : undefined,
     steps: a.waypoints.map((w: ScaraManifestWaypoint, idx: number) => {
       const atTray = Math.hypot(w.x_mm, w.y_mm - 145) < 25;
       if (atTray && w.gripper !== 'NONE') {
@@ -445,15 +249,22 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
   onPickXy,
 }) => {
   const { scaraManifest } = usePlannerContext();
+  const { pushToast } = useAppToast();
 
-  const actions = useMemo<DemoAction[]>(() => {
+  const actions = useMemo<ScaraDemoAction[]>(() => {
     if (scaraManifest && scaraManifest.actions.length > 0) {
       const mapped = scaraManifest.actions.map(mapManifestActionToDemo);
-      const hasFold = mapped.some((a) => /fold|unfold|cage/i.test(a.name));
-      return hasFold ? mapped : [...mapped, ...STAGGERED_FOLD_ACTIONS];
+      const nonMission = BUILTIN_SCARA_ACTIONS.filter((a) => a.group !== 'mission');
+      return [...mapped, ...nonMission];
     }
-    return BUILTIN_STEP_ACTIONS;
+    return BUILTIN_SCARA_ACTIONS;
   }, [scaraManifest]);
+
+  const [groupFilter, setGroupFilter] = useState<'all' | ScaraActionGroup>('all');
+  const filteredActions = useMemo(
+    () => (groupFilter === 'all' ? actions : actions.filter((a) => a.group === groupFilter)),
+    [actions, groupFilter]
+  );
 
   const [selectedActionId, setSelectedActionId] = useState<string>(actions[0]?.id ?? '');
   const [stepIdx, setStepIdx] = useState<number>(0);
@@ -462,13 +273,42 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
   const [overrideTarget, setOverrideTarget] = useState<ScaraExternalTarget | null>(null);
   const [pickMode, setPickMode] = useState<boolean>(false);
   const [pickedMarker, setPickedMarker] = useState<{ x: number; y: number; safe: boolean } | null>(null);
+  const [singleStepUnlocked, setSingleStepUnlocked] = useState<boolean>(false);
+  const [realRunState, setRealRunState] = useState<{ running: boolean; stepIdx: number }>({
+    running: false,
+    stepIdx: -1,
+  });
+  const realRunAbortRef = useRef<boolean>(false);
 
   // 实机 SCARA_STATE 实时跟随开关（连线并收到首个在线状态时自动切入，点选演练/步进/仿真工位时自动退回仿真态）
   const { serial } = useComm();
   const liveScara = useScaraState();
   const hasLiveScara = Boolean(serial.isConnected && liveScara);
+  const canRealExec = serial.isConnected && !serial.isRcOverride;
   const [liveFollow, setLiveFollow] = useState<boolean>(false);
   const autoEnteredLiveRef = useRef<boolean>(false);
+
+  // 卸载时自动中止序列运行
+  useEffect(() => {
+    return () => {
+      realRunAbortRef.current = true;
+    };
+  }, []);
+
+  // 断线或遥控接管时自动上锁单步直发防误触
+  useEffect(() => {
+    if (!canRealExec) setSingleStepUnlocked(false);
+  }, [canRealExec]);
+
+  // 切换分类快筛时自动切到当前分类首项
+  useEffect(() => {
+    if (filteredActions.length > 0 && !filteredActions.some((a) => a.id === selectedActionId)) {
+      setSelectedActionId(filteredActions[0].id);
+      setStepIdx(0);
+      setPlaying(false);
+      setOverrideTarget(null);
+    }
+  }, [filteredActions, selectedActionId]);
 
   useEffect(() => {
     if (!hasLiveScara) {
@@ -482,9 +322,152 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
     }
   }, [hasLiveScara, playing, overrideTarget]);
 
-  const activeAction = actions.find((a) => a.id === selectedActionId) ?? actions[0];
+  const activeAction =
+    filteredActions.find((a) => a.id === selectedActionId) ??
+    actions.find((a) => a.id === selectedActionId) ??
+    actions[0];
   const safeStepIdx = Math.min(stepIdx, Math.max(0, (activeAction?.steps.length ?? 1) - 1));
-  const curStep = activeAction?.steps[safeStepIdx] ?? BUILTIN_STEP_ACTIONS[0].steps[0];
+  const curStep = activeAction?.steps[safeStepIdx] ?? BUILTIN_SCARA_ACTIONS[0].steps[0];
+
+  const stopRealRun = useCallback(
+    async (sendStopFrame = true) => {
+      realRunAbortRef.current = true;
+      setRealRunState({ running: false, stepIdx: -1 });
+      if (sendStopFrame && serial.isConnected) {
+        await serial.sendScaraCtrl({ action: 'stop' });
+      }
+    },
+    [serial.isConnected, serial.sendScaraCtrl]
+  );
+
+  const handleRunActionReal = useCallback(async () => {
+    if (!activeAction) return;
+    if (realRunState.running) {
+      await stopRealRun(true);
+      pushToast('已中止实机序列并发送停轨指令', 'warning');
+      return;
+    }
+    if (!canRealExec) {
+      pushToast(serial.isRcOverride ? '航模遥控接管中，已禁止实机运行' : '请先连接 H7（或启动虚拟车）', 'warning');
+      return;
+    }
+    const safety = validateActionStepsSafety(activeAction);
+    if (!safety.ok) {
+      const b0 = safety.badSteps[0];
+      pushToast(`全段预检拦截：第 ${b0.step} 步(${b0.label}) ${b0.reason}`, 'error');
+      return;
+    }
+
+    setPlaying(false);
+    setOverrideTarget(null);
+    setLiveFollow(true);
+
+    if (activeAction.nativeExec) {
+      const ne = activeAction.nativeExec;
+      const ok =
+        ne.kind === 'run_action'
+          ? await serial.sendScaraCtrl({ action: 'run_action', actionId: ne.actionId })
+          : await serial.sendScaraCtrl({ action: ne.kind });
+      if (ok) {
+        pushToast(`已触发板载原生指令：${activeAction.name}`, 'success');
+      }
+      return;
+    }
+
+    // 10 组单点基础动作：上位机步进直推实机（XY 平面 + 270° 储物盘联控）
+    realRunAbortRef.current = false;
+    setRealRunState({ running: true, stepIdx: 0 });
+    pushToast(`开始实机序列：${activeAction.name}（${activeAction.steps.length} 步，仅 XY+储物盘）`, 'info');
+
+    let prevTrayDeg: number | null = null;
+    let prevX: number | null = null;
+    let prevY: number | null = null;
+
+    for (let i = 0; i < activeAction.steps.length; i++) {
+      if (realRunAbortRef.current) break;
+      const snapBefore = telemetryStore.scaraCell.get();
+      if (snapBefore && (snapBefore.faultCode !== 0 || snapBefore.guardHit)) {
+        pushToast(`检测到异常 (fault=${snapBefore.faultCode}, guard=${snapBefore.guardHit})，已中止序列`, 'error');
+        await stopRealRun(true);
+        return;
+      }
+      if (!serial.isConnected || serial.isRcOverride) {
+        pushToast('连接断开或进入遥控接管，序列已自动中止', 'warning');
+        await stopRealRun(false);
+        return;
+      }
+
+      const st = activeAction.steps[i];
+      setRealRunState({ running: true, stepIdx: i });
+      setStepIdx(i);
+
+      if (prevTrayDeg === null || Math.abs(st.trayServoDeg - prevTrayDeg) > 1) {
+        const okTray = await serial.sendScaraCtrl({ action: 'tray', slot: st.traySlot, moveMs: 220 });
+        if (!okTray || realRunAbortRef.current) break;
+        prevTrayDeg = st.trayServoDeg;
+      }
+
+      if (prevX === null || prevY === null || Math.hypot(st.x_mm - prevX, st.y_mm - prevY) > 0.5) {
+        const okXy = await serial.sendScaraCtrl({ action: 'xy', xMm: st.x_mm, yMm: st.y_mm, durS: 0 });
+        if (!okXy || realRunAbortRef.current) break;
+        prevX = st.x_mm;
+        prevY = st.y_mm;
+      }
+
+      // 等待 H7 busy 回到 false（最长 4.5s）
+      await new Promise((r) => window.setTimeout(r, 180));
+      const waitT0 = Date.now();
+      while (!realRunAbortRef.current && Date.now() - waitT0 < 4500) {
+        const curSnap = telemetryStore.scaraCell.get();
+        if (curSnap && (curSnap.faultCode !== 0 || curSnap.guardHit)) {
+          pushToast(`运动中触发异常/软墙，已中止并停轨`, 'error');
+          await stopRealRun(true);
+          return;
+        }
+        if (!curSnap?.busy) break;
+        await new Promise((r) => window.setTimeout(r, 80));
+      }
+
+      const dwellMs = Math.max(150, Math.round((st.dwell_s || 0.15) * 1000));
+      await new Promise((r) => window.setTimeout(r, dwellMs));
+    }
+
+    if (!realRunAbortRef.current) {
+      pushToast(`实机序列完成：${activeAction.name}`, 'success');
+    }
+    setRealRunState({ running: false, stepIdx: -1 });
+  }, [activeAction, canRealExec, realRunState.running, serial, stopRealRun, pushToast]);
+
+  const handleSendSingleStep = useCallback(
+    async (st: ScaraActionStep, idx: number) => {
+      if (!activeAction || !canRealExec || !singleStepUnlocked) return;
+      if (st.jointTarget) {
+        const cmd = activeAction.nativeExec?.kind === 'fold' && idx === activeAction.steps.length - 1
+          ? 'fold'
+          : activeAction.nativeExec?.kind === 'unfold' && idx === activeAction.steps.length - 1
+            ? 'unfold'
+            : null;
+        if (cmd) {
+          await serial.sendScaraCtrl({ action: cmd });
+          pushToast(`单步直发原生指令：${cmd}`, 'info');
+          return;
+        }
+      }
+      const ikCheck = solveScara21IK(st.x_mm, st.y_mm, activeAction.branch);
+      if (!ikCheck.safe) {
+        pushToast(`单步拦截 #${st.step} (${st.label})：${ikCheck.reason}`, 'error');
+        return;
+      }
+      setLiveFollow(true);
+      await serial.sendScaraCtrl({ action: 'tray', slot: st.traySlot, moveMs: 220 });
+      const ok = await serial.sendScaraCtrl({ action: 'xy', xMm: st.x_mm, yMm: st.y_mm, durS: 0 });
+      if (ok) {
+        setStepIdx(idx);
+        pushToast(`已单步直发 #${st.step} ${st.label} → (${st.x_mm}, ${st.y_mm})mm · 盘S${st.traySlot}`, 'success');
+      }
+    },
+    [activeAction, canRealExec, singleStepUnlocked, serial, pushToast]
+  );
 
   const [animPose, setAnimPose] = useState<Scara4DofPose>(() => stepToPose(curStep));
   const [animJoints, setAnimJoints] = useState<{ tlDeg: number; trDeg: number } | null>(
@@ -903,13 +886,31 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
             preferredPlacement="top"
             className="w-[172px] font-mono-num"
             ariaLabel="选择SCARA演示动作组"
-            options={actions.map((a, i) => ({
+            options={filteredActions.map((a, i) => ({
               value: a.id,
               badge: `A${i + 1}`,
               label: a.name,
               meta: `${a.steps.length}步`,
             }))}
           />
+          <button
+            type="button"
+            disabled={!realRunState.running && !canRealExec}
+            onClick={() => void handleRunActionReal()}
+            className={`wb-btn !py-1 !px-2 text-[10px] font-black ${
+              realRunState.running ? 'wb-btn-primary' : canRealExec ? 'wb-btn-primary' : ''
+            }`}
+            title={
+              realRunState.running
+                ? '立即中止当前实机序列并发送停轨指令'
+                : activeAction?.nativeExec
+                  ? `下发板载原生指令 (${activeAction.nativeExec.kind})`
+                  : '全段预检后按步顺序向 H7 下发 XY + 270°储物盘联控'
+            }
+          >
+            {realRunState.running ? <Square className="w-2.5 h-2.5" /> : <Play className="w-2.5 h-2.5" />}
+            <span>{realRunState.running ? '中止' : '实机运行'}</span>
+          </button>
           <button
             type="button"
             onClick={() => setSpeedScale((s) => (s === 1 ? 0.5 : s === 0.5 ? 2 : 1))}
@@ -1444,6 +1445,36 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
               </div>
             </div>
 
+            {/* 动作分类快筛 + 防误触单步直发安全锁 */}
+            <div className="flex items-center justify-between gap-1 shrink-0">
+              <div className="wb-segmented !shadow-none !border flex-1 min-w-0">
+                {(['all', 'mission', 'turntable', 'rings', 'basic'] as const).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setGroupFilter(g)}
+                    className={`wb-seg-btn !py-0.5 !px-1 text-[8.5px] flex-1 ${groupFilter === g ? 'active' : ''}`}
+                  >
+                    {SCARA_ACTION_GROUP_LABELS[g]}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={!canRealExec}
+                onClick={() => setSingleStepUnlocked((v) => !v)}
+                className={`wb-btn !py-0.5 !px-1.5 text-[8.5px] shrink-0 ${singleStepUnlocked ? 'wb-btn-primary' : ''}`}
+                title={
+                  canRealExec
+                    ? '安全锁：开启后每步右侧显示「直发」按钮，可逐点控制实机 XY+储物盘'
+                    : '连接 H7 且非遥控接管态下可解锁单步直发'
+                }
+              >
+                {singleStepUnlocked ? <Unlock className="w-2.5 h-2.5" /> : <Lock className="w-2.5 h-2.5" />}
+                <span>{singleStepUnlocked ? '单步开' : '单步锁'}</span>
+              </button>
+            </div>
+
             {/* 动作组步进序列清单 */}
             <div
               className="flex-1 min-h-0 border-[3px] overflow-y-auto p-1 space-y-1"
@@ -1455,51 +1486,67 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
             >
               {activeAction?.steps.map((st, idx) => {
                 const isAct = !overrideTarget && idx === safeStepIdx;
+                const isRealStep = realRunState.running && realRunState.stepIdx === idx;
                 return (
-                  <button
+                  <div
                     key={`${st.step}-${idx}`}
-                    ref={(el) => {
-                      stepBtnRefs.current[idx] = el;
-                    }}
-                    type="button"
-                    onClick={() => {
-                      setOverrideTarget(null);
-                      setLiveFollow(false);
-                      setPlaying(false);
-                      setStepIdx(idx);
-                    }}
-                    className="w-full px-1.5 py-0.5 border-2 flex items-center justify-between gap-1.5 text-[10px] font-mono-num cursor-pointer transition-colors"
-                    style={
-                      isAct
-                        ? {
-                            backgroundColor: 'var(--color-poster-red)',
-                            color: 'var(--color-aged-paper)',
-                            borderColor: 'var(--border-strong)',
-                          }
-                        : {
-                            backgroundColor: 'var(--bg-surface)',
-                            color: 'var(--text-primary)',
-                            borderColor: 'var(--border-strong)',
-                          }
-                    }
+                    className="flex items-stretch gap-1"
                   >
-                    <span className="flex items-center gap-1 min-w-0 truncate">
-                      <span
-                        className="px-1 text-[9px] font-black shrink-0"
-                        style={
-                          isAct
-                            ? { backgroundColor: 'var(--color-gold)', color: 'var(--color-ink)' }
-                            : { backgroundColor: 'var(--color-ink)', color: 'var(--color-aged-paper)' }
-                        }
-                      >
-                        #{String(st.step).padStart(2, '0')}
+                    <button
+                      ref={(el) => {
+                        stepBtnRefs.current[idx] = el;
+                      }}
+                      type="button"
+                      onClick={() => {
+                        setOverrideTarget(null);
+                        setLiveFollow(false);
+                        setPlaying(false);
+                        setStepIdx(idx);
+                      }}
+                      className="flex-1 min-w-0 px-1.5 py-0.5 border-2 flex items-center justify-between gap-1.5 text-[10px] font-mono-num cursor-pointer transition-colors"
+                      style={
+                        isAct || isRealStep
+                          ? {
+                              backgroundColor: isRealStep ? '#166534' : 'var(--color-poster-red)',
+                              color: 'var(--color-aged-paper)',
+                              borderColor: 'var(--border-strong)',
+                            }
+                          : {
+                              backgroundColor: 'var(--bg-surface)',
+                              color: 'var(--text-primary)',
+                              borderColor: 'var(--border-strong)',
+                            }
+                      }
+                    >
+                      <span className="flex items-center gap-1 min-w-0 truncate">
+                        <span
+                          className="px-1 text-[9px] font-black shrink-0"
+                          style={
+                            isAct || isRealStep
+                              ? { backgroundColor: 'var(--color-gold)', color: 'var(--color-ink)' }
+                              : { backgroundColor: 'var(--color-ink)', color: 'var(--color-aged-paper)' }
+                          }
+                        >
+                          #{String(st.step).padStart(2, '0')}
+                        </span>
+                        <span className="font-sans font-black truncate">{st.label}</span>
                       </span>
-                      <span className="font-sans font-black truncate">{st.label}</span>
-                    </span>
-                    <span className="shrink-0 text-[9px] opacity-90">
-                      ({Math.round(st.x_mm)},{Math.round(st.y_mm)})·{st.traySlot === 0 ? '0°' : `S${st.traySlot}`}
-                    </span>
-                  </button>
+                      <span className="shrink-0 text-[9px] opacity-90">
+                        ({Math.round(st.x_mm)},{Math.round(st.y_mm)})·{st.traySlot === 0 ? '0°' : `S${st.traySlot}`}
+                      </span>
+                    </button>
+                    {singleStepUnlocked && (
+                      <button
+                        type="button"
+                        disabled={!canRealExec || realRunState.running}
+                        onClick={() => void handleSendSingleStep(st, idx)}
+                        className="wb-btn wb-btn-cyan !py-0.5 !px-1.5 text-[9px] shrink-0"
+                        title={`安全校验后单步直发 #${st.step} (${st.x_mm}, ${st.y_mm})mm · 盘S${st.traySlot}`}
+                      >
+                        直发
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>
