@@ -3,18 +3,26 @@ import { solveScara21FK, solveScara21IK } from '../src/core/scaraKinematics';
 import {
   analyzeThreeRingErrors,
   evalRingScore,
+  makeDemoRingErrors,
   solveMultiPointHandEye,
 } from '../src/core/scaraCalibration';
 
 describe('scaraCalibration: 三环双模型归因与多点手眼标定', () => {
-  it('附件5 单环 1~6 环得分判定准确', () => {
+  it('附件5 单环 1~6 环得分判定准确 (15/10/7/5/3/1/0)', () => {
     expect(evalRingScore(1.0, 1.0).score).toBe(15); // r≈1.41 <= 1.5
-    expect(evalRingScore(3.0, 0).score).toBe(12);
-    expect(evalRingScore(6.0, 0).score).toBe(9);
-    expect(evalRingScore(10.0, 0).score).toBe(6);
+    expect(evalRingScore(4.0, 0).score).toBe(10); // 2环边界 4.0mm
+    expect(evalRingScore(4.2, 0).score).toBe(7); // 超出 4.0mm 跌入 3环
+    expect(evalRingScore(6.0, 0).score).toBe(7);
+    expect(evalRingScore(10.0, 0).score).toBe(5);
     expect(evalRingScore(15.0, 0).score).toBe(3);
     expect(evalRingScore(20.0, 0).score).toBe(1);
     expect(evalRingScore(25.0, 0).score).toBe(0);
+  });
+
+  it('makeDemoRingErrors 三套示范样本分别准确归因', () => {
+    expect(analyzeThreeRingErrors(makeDemoRingErrors('yaw')).verdict.key).toBe('vision_rigid');
+    expect(analyzeThreeRingErrors(makeDemoRingErrors('motor')).verdict.key).toBe('motor_zero');
+    expect(analyzeThreeRingErrors(makeDemoRingErrors('scale')).verdict.key).toBe('vision_scale');
   });
 
   it('闭环符号铁证：精确确诊电机零点偏移并还原新 ZOFF', () => {

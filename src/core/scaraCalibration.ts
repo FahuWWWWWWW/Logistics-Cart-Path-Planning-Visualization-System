@@ -29,11 +29,66 @@ export const RING_LEVELS: ReadonlyArray<{
   label: string;
 }> = [
   { level: 1, maxErrMm: 1.5, score: 15, color: '#22a06b', label: '1环' },
-  { level: 2, maxErrMm: 4.5, score: 12, color: '#4ade80', label: '2环' },
-  { level: 3, maxErrMm: 7.5, score: 9, color: '#d4a843', label: '3环' },
-  { level: 4, maxErrMm: 12.5, score: 6, color: '#f59e0b', label: '4环' },
-  { level: 5, maxErrMm: 17.5, score: 3, color: '#f97316', label: '5环' },
+  { level: 2, maxErrMm: 4.0, score: 10, color: '#f59e0b', label: '2环' },
+  { level: 3, maxErrMm: 7.5, score: 7, color: '#fb923c', label: '3环' },
+  { level: 4, maxErrMm: 12.5, score: 5, color: '#38bdf8', label: '4环' },
+  { level: 5, maxErrMm: 17.5, score: 3, color: '#a78bfa', label: '5环' },
   { level: 6, maxErrMm: 22.5, score: 1, color: '#9ca3af', label: '6环' },
+];
+
+/** 原版 scara_calibrator 典型示范样本生成 */
+export function makeDemoRingErrors(
+  kind: 'yaw' | 'motor' | 'scale',
+  opts: { pitchMm?: number; ringYMm?: number } = {}
+): RingErrorInput[] {
+  const pitch = opts.pitchMm ?? 150;
+  const y0 = opts.ringYMm ?? 245;
+  if (kind === 'yaw') {
+    const yawRad = (1.4 * Math.PI) / 180;
+    const c = Math.cos(yawRad);
+    const s = Math.sin(yawRad);
+    return [-1, 0, 1].map((k) => {
+      const px = k * pitch;
+      return {
+        ex: Number((c * px - px + 1.2).toFixed(2)),
+        ey: Number((s * px - 0.8).toFixed(2)),
+      };
+    });
+  }
+  if (kind === 'motor') {
+    // 真实五连杆 FK 模拟左主动电机零点偏移 +1.2°
+    return [-1, 0, 1].map((k) => {
+      const x = k * pitch;
+      const ik = solveScara21IK(x, y0, 0);
+      const fk = solveScara21FK(ik.thetaLDeg + 1.2, ik.thetaRDeg, 1);
+      return {
+        ex: Number((fk.ee.x - x).toFixed(2)),
+        ey: Number((fk.ee.y - y0).toFixed(2)),
+      };
+    });
+  }
+  // 模拟 mm_per_px 比例偏差 +3%
+  return [
+    { ex: Number((-0.03 * pitch).toFixed(2)), ey: 0.4 },
+    { ex: 0.1, ey: 0.5 },
+    { ex: Number((0.03 * pitch + 0.1).toFixed(2)), ey: 0.4 },
+  ];
+}
+
+export const DEFAULT_HANDEYE_SAMPLE_LOW: HandEyePoint[] = [
+  { id: 1, u: 320, v: 240, x: 4.2, y: -12.5 },
+  { id: 2, u: 140, v: 150, x: -46.8, y: 12.1 },
+  { id: 3, u: 500, v: 150, x: 54.0, y: 13.7 },
+  { id: 4, u: 140, v: 330, x: -45.2, y: -38.3 },
+  { id: 5, u: 500, v: 330, x: 55.6, y: -36.9 },
+];
+
+export const DEFAULT_HANDEYE_SAMPLE_HIGH: HandEyePoint[] = [
+  { id: 1, u: 320, v: 240, x: 0.0, y: 278.0 },
+  { id: 2, u: 170, v: 140, x: -98.0, y: 342.5 },
+  { id: 3, u: 470, v: 140, x: 97.5, y: 343.2 },
+  { id: 4, u: 170, v: 340, x: -97.2, y: 213.4 },
+  { id: 5, u: 470, v: 340, x: 98.1, y: 212.9 },
 ];
 
 export function evalRingScore(ex: number, ey: number): RingScoreResult {
@@ -556,7 +611,10 @@ export interface CalibExportContext {
   imageCx?: number;
   imageCy?: number;
   flipY?: boolean;
+  endYawDeg?: number;
   curMmPx?: number;
+  pitchMm?: number;
+  ringYMm?: number;
 }
 
 export function generateCalibrationExportCode(
@@ -568,11 +626,14 @@ export function generateCalibrationExportCode(
   const cy = ctx.imageCy ?? 240;
   const flipY = ctx.flipY ?? true;
   const curMmPx = ctx.curMmPx ?? 0.28;
+  const pitchMm = ctx.pitchMm ?? 150;
+  const ringYMm = ctx.ringYMm ?? 245;
+  const endYawDeg = ctx.endYawDeg ?? 0;
 
   if (format === 'python') {
     if (activeSubMode === 'handeye') {
       return (
-        `# gc_scara_toolkit.py // DualHeightMapper 双高度外参\n` +
+        `# gc_scara_toolkit.py // DualHeightMapper 双高度外参 (end_yaw=${endYawDeg.toFixed(1)}°)\n` +
         `from gc_scara_toolkit import DualHeightMapper, HeightExtrinsic\n\n` +
         `mapper = DualHeightMapper(\n` +
         `    high=HeightExtrinsic(\n` +
@@ -595,7 +656,7 @@ export function generateCalibrationExportCode(
     return (
       `# gc_scara_toolkit.py // ThreeRingAligner 三环反向补偿建议\n` +
       `from gc_scara_toolkit import ThreeRingAligner\n\n` +
-      `aligner = ThreeRingAligner(pitch_mm=${(150 / (a.sim.scale || 1)).toFixed(2)})\n` +
+      `aligner = ThreeRingAligner(pitch_mm=${(pitchMm / (a.sim.scale || 1)).toFixed(2)})\n` +
       `# 实测偏置: dx=${a.rigid.tx.toFixed(2)}mm, dy=${a.rigid.ty.toFixed(2)}mm, yaw=${a.rigid.thetaDeg.toFixed(2)}deg\n` +
       `comp_dx_mm = ${(-a.rigid.tx).toFixed(2)}\n` +
       `comp_dy_mm = ${(-a.rigid.ty).toFixed(2)}\n` +
@@ -612,7 +673,7 @@ export function generateCalibrationExportCode(
     const lowRot = activeSubMode === 'handeye' && lowFit.valid ? lowFit.cam_rot_deg : -a.rigid.thetaDeg;
     return (
       `scara_handeye:\n` +
-      `  geometry: { l0_mm: ${SCARA_21_CFG.l0}, l1_mm: ${SCARA_21_CFG.l1}, l2_mm: ${SCARA_21_CFG.l2} }\n` +
+      `  geometry: { l0_mm: ${SCARA_21_CFG.l0}, l1_mm: ${SCARA_21_CFG.l1}, l2_mm: ${SCARA_21_CFG.l2}, pitch_mm: ${pitchMm}, ring_y_mm: ${ringYMm} }\n` +
       `  low:\n` +
       `    mm_per_px: ${lowScale.toFixed(5)}\n` +
       `    cam_offset_x_mm: ${lowOx.toFixed(2)}\n` +

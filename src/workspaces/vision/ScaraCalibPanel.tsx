@@ -11,9 +11,12 @@ import {
 } from 'lucide-react';
 import {
   CalibModelKey,
+  DEFAULT_HANDEYE_SAMPLE_HIGH,
+  DEFAULT_HANDEYE_SAMPLE_LOW,
   generateCalibrationExportCode,
   HandEyeFitResult,
   HandEyePoint,
+  makeDemoRingErrors,
   RingErrorInput,
   ThreeRingAnalysisResult,
 } from '../../core/scaraCalibration';
@@ -23,17 +26,36 @@ import { useComm } from '../../contexts/CommContext';
 import { useAppToast } from '../../contexts/AppToastContext';
 import { downloadTextFile } from '../../core/exporter';
 
+export interface CalibRingGeometryCfg {
+  ringYMm: number;
+  pitchMm: number;
+  curMmPx: number;
+}
+
+export interface CalibHandEyeCfg {
+  imageCx: number;
+  imageCy: number;
+  endYawDeg: number;
+  flipY: boolean;
+}
+
 interface ScaraCalibPanelProps {
   subMode: 'rings' | 'handeye';
   onChangeSubMode: (mode: 'rings' | 'handeye') => void;
+  selectedRingIdx: 0 | 1 | 2;
+  onSelectRingIdx: (idx: 0 | 1 | 2) => void;
+  calibCfg: CalibRingGeometryCfg;
+  onChangeCalibCfg: (patch: Partial<CalibRingGeometryCfg>) => void;
   ringErrors: RingErrorInput[];
+  onSetRingErrors: (next: RingErrorInput[]) => void;
   onChangeRingError: (idx: 0 | 1 | 2, ex: number, ey: number) => void;
-  onResetRingErrors: () => void;
   applyModelPref: 'auto' | CalibModelKey;
   onChangeApplyModelPref: (pref: 'auto' | CalibModelKey) => void;
   ringAnalysis: ThreeRingAnalysisResult;
   heightMode: 'high' | 'low';
   onChangeHeightMode: (mode: 'high' | 'low') => void;
+  handEyeCfg: CalibHandEyeCfg;
+  onChangeHandEyeCfg: (mode: 'high' | 'low', patch: Partial<CalibHandEyeCfg>) => void;
   handEyeHighPoints: HandEyePoint[];
   handEyeLowPoints: HandEyePoint[];
   onUpdateHandEyePoints: (mode: 'high' | 'low', next: HandEyePoint[]) => void;
@@ -43,23 +65,30 @@ interface ScaraCalibPanelProps {
     ringErrors?: RingErrorInput[];
     highPoints?: HandEyePoint[];
     lowPoints?: HandEyePoint[];
+    calibCfg?: Partial<CalibRingGeometryCfg>;
   }) => void;
 }
 
 /**
- * 右侧「标定归因」控制栏（融合 Tools/scara_calibrator 核心能力并升级为在线闭环版）
+ * 右侧「标定归因」控制栏（1:1 补齐 Tools/scara_calibrator 核心功能并保留在线闭环）
  */
 export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
   subMode,
   onChangeSubMode,
+  selectedRingIdx,
+  onSelectRingIdx,
+  calibCfg,
+  onChangeCalibCfg,
   ringErrors,
+  onSetRingErrors,
   onChangeRingError,
-  onResetRingErrors,
   applyModelPref,
   onChangeApplyModelPref,
   ringAnalysis,
   heightMode,
   onChangeHeightMode,
+  handEyeCfg,
+  onChangeHandEyeCfg,
   handEyeHighPoints,
   handEyeLowPoints,
   onUpdateHandEyePoints,
@@ -88,9 +117,15 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
         ringAnalysis,
         highFit,
         lowFit,
-        curMmPx: 0.28,
+        imageCx: handEyeCfg.imageCx,
+        imageCy: handEyeCfg.imageCy,
+        flipY: handEyeCfg.flipY,
+        endYawDeg: handEyeCfg.endYawDeg,
+        curMmPx: calibCfg.curMmPx,
+        pitchMm: calibCfg.pitchMm,
+        ringYMm: calibCfg.ringYMm,
       }),
-    [exportTab, subMode, ringAnalysis, highFit, lowFit]
+    [exportTab, subMode, ringAnalysis, highFit, lowFit, handEyeCfg, calibCfg]
   );
 
   const handleCaptureCurrentPoint = () => {
@@ -99,13 +134,7 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
       return;
     }
     const target = visionSnap.online ? visionSnap.health?.target : undefined;
-    if (
-      !target?.found ||
-      target.u === undefined ||
-      target.v === undefined ||
-      target.u === null ||
-      target.v === null
-    ) {
+    if (!target?.found || target.u == null || target.v == null) {
       pushToast('树莓派视觉尚未锁定目标 (u, v)，请先让目标入镜后再采点', 'warning');
       return;
     }
@@ -118,15 +147,24 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
       y: Number(scara.yMm.toFixed(2)),
     };
     onUpdateHandEyePoints(heightMode, [...activePoints, pt]);
-    pushToast(`已采集 ${heightMode.toUpperCase()} 点 #${activePoints.length + 1}: px(${pt.u},${pt.v}) → (${pt.x},${pt.y})mm`, 'success');
+    pushToast(
+      `已采集 ${heightMode.toUpperCase()} 点 #${activePoints.length + 1}: px(${pt.u},${pt.v}) → (${pt.x},${pt.y})mm`,
+      'success'
+    );
+  };
+
+  const handleLoadSample = () => {
+    const sample = heightMode === 'high' ? DEFAULT_HANDEYE_SAMPLE_HIGH : DEFAULT_HANDEYE_SAMPLE_LOW;
+    onUpdateHandEyePoints(
+      heightMode,
+      sample.map((p) => ({ ...p }))
+    );
+    pushToast(`已载入 ${heightMode.toUpperCase()} 标准 5 点示范数据`, 'info');
   };
 
   const handleAddBlankPoint = () => {
     const nextId = activePoints.reduce((m, p) => Math.max(m, p.id), 0) + 1;
-    onUpdateHandEyePoints(heightMode, [
-      ...activePoints,
-      { id: nextId, u: 320, v: 240, x: 0, y: 245 },
-    ]);
+    onUpdateHandEyePoints(heightMode, [...activePoints, { id: nextId, u: 320, v: 240, x: 0, y: 245 }]);
   };
 
   const handlePatchPoint = (id: number, key: 'u' | 'v' | 'x' | 'y', val: number) => {
@@ -166,9 +204,9 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
           cam_offset_x_mm: highFit.cam_offset_x_mm,
           cam_offset_y_mm: highFit.cam_offset_y_mm,
           cam_rot_deg: highFit.cam_rot_deg,
-          image_cx: 320,
-          image_cy: 240,
-          flip_y: true,
+          image_cx: handEyeCfg.imageCx,
+          image_cy: handEyeCfg.imageCy,
+          flip_y: handEyeCfg.flipY,
         };
       }
       if (lowFit.valid) {
@@ -177,9 +215,9 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
           cam_offset_x_mm: lowFit.cam_offset_x_mm,
           cam_offset_y_mm: lowFit.cam_offset_y_mm,
           cam_rot_deg: lowFit.cam_rot_deg,
-          image_cx: 320,
-          image_cy: 240,
-          flip_y: true,
+          image_cx: handEyeCfg.imageCx,
+          image_cy: handEyeCfg.imageCy,
+          flip_y: handEyeCfg.flipY,
         };
       }
       await updateVisionMapper(visionUrl, patch);
@@ -195,6 +233,7 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
     const payload = {
       schema: 'gc2027-scara-calib-v1',
       savedAt: new Date().toISOString(),
+      calibCfg,
       ringErrors,
       highPoints: handEyeHighPoints,
       lowPoints: handEyeLowPoints,
@@ -215,6 +254,7 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
           ringErrors: Array.isArray(parsed.ringErrors) ? parsed.ringErrors : undefined,
           highPoints: Array.isArray(parsed.highPoints) ? parsed.highPoints : undefined,
           lowPoints: Array.isArray(parsed.lowPoints) ? parsed.lowPoints : undefined,
+          calibCfg: parsed.calibCfg && typeof parsed.calibCfg === 'object' ? parsed.calibCfg : undefined,
         });
         pushToast('已导入标定档案', 'success');
       } catch {
@@ -274,19 +314,31 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
 
       {subMode === 'rings' ? (
         <>
-          {/* ① 实测三环偏差微调 */}
+          {/* ① 三环偏差 + 一键典型示范 */}
           <div className="p-2 border-2 space-y-1.5" style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}>
             <div className="flex items-center justify-between">
               <span className="font-bold">三环实测偏差 (ex, ey mm)</span>
-              <button type="button" onClick={onResetRingErrors} className="wb-btn !py-0.5 !px-1.5 text-[9px]">
+              <button
+                type="button"
+                onClick={() => onSetRingErrors([{ ex: 0, ey: 0 }, { ex: 0, ey: 0 }, { ex: 0, ey: 0 }])}
+                className="wb-btn !py-0.5 !px-1.5 text-[9px]"
+              >
                 <RotateCcw className="w-2.5 h-2.5" />
-                <span>清零</span>
+                <span>归零</span>
               </button>
             </div>
             <div className="space-y-1 font-mono-num">
               {([0, 1, 2] as const).map((idx) => (
-                <div key={idx} className="grid grid-cols-12 items-center gap-1">
-                  <span className="col-span-3 font-sans font-bold text-[9.5px] truncate">
+                <div
+                  key={idx}
+                  onClick={() => onSelectRingIdx(idx)}
+                  className="grid grid-cols-12 items-center gap-1 cursor-pointer"
+                >
+                  <span
+                    className={`col-span-3 font-sans text-[9.5px] truncate ${
+                      selectedRingIdx === idx ? 'font-black underline' : 'font-bold'
+                    }`}
+                  >
                     {ringAnalysis.nominal[idx].label}
                   </span>
                   <input
@@ -305,18 +357,83 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
                     className="wb-input col-span-3 !py-0.5 !px-1 text-[9.5px] text-center"
                     title="Y 偏差 (mm)"
                   />
-                  <span
-                    className="col-span-3 text-right text-[9px] font-black"
-                    style={{ color: ringAnalysis.rawScores[idx].color }}
-                  >
+                  <span className="col-span-3 text-right text-[9px] font-black" style={{ color: ringAnalysis.rawScores[idx].color }}>
                     {ringAnalysis.rawScores[idx].label} {ringAnalysis.rawScores[idx].score}
                   </span>
                 </div>
               ))}
             </div>
+            <div className="grid grid-cols-3 gap-1 pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onSetRingErrors(makeDemoRingErrors('yaw', calibCfg));
+                  pushToast('已载入示例：底盘偏航 +1.4°', 'info');
+                }}
+                className="wb-btn !py-0.5 !px-1 text-[8.5px] justify-center"
+              >
+                偏航1.4°
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSetRingErrors(makeDemoRingErrors('motor', calibCfg));
+                  pushToast('已载入示例：左电机零点偏 +1.2°', 'info');
+                }}
+                className="wb-btn !py-0.5 !px-1 text-[8.5px] justify-center"
+              >
+                左电机1.2°
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSetRingErrors(makeDemoRingErrors('scale', calibCfg));
+                  pushToast('已载入示例：比例偏差 +3%', 'info');
+                }}
+                className="wb-btn !py-0.5 !px-1 text-[8.5px] justify-center"
+              >
+                比例3%
+              </button>
+            </div>
           </div>
 
-          {/* ② 归因结论 + 双模型残差对比 + 45分前后 */}
+          {/* 折叠：工位参考几何 */}
+          <details className="p-1.5 border-2" style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}>
+            <summary className="cursor-pointer font-bold text-[9.5px] select-none">工位参考几何与比例尺</summary>
+            <div className="grid grid-cols-3 gap-1 pt-1.5 font-mono-num text-[9px]">
+              <label className="space-y-0.5">
+                <span className="font-sans" style={{ color: 'var(--text-muted)' }}>三环Y(mm)</span>
+                <input
+                  type="number"
+                  value={calibCfg.ringYMm}
+                  onChange={(e) => onChangeCalibCfg({ ringYMm: Math.max(120, Number(e.target.value) || 245) })}
+                  className="wb-input w-full !py-0.5 !px-1 text-[9px] text-center"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="font-sans" style={{ color: 'var(--text-muted)' }}>环距(mm)</span>
+                <input
+                  type="number"
+                  step={0.5}
+                  value={calibCfg.pitchMm}
+                  onChange={(e) => onChangeCalibCfg({ pitchMm: Math.max(50, Number(e.target.value) || 150) })}
+                  className="wb-input w-full !py-0.5 !px-1 text-[9px] text-center"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="font-sans" style={{ color: 'var(--text-muted)' }}>当前mm/px</span>
+                <input
+                  type="number"
+                  step={0.005}
+                  value={calibCfg.curMmPx}
+                  onChange={(e) => onChangeCalibCfg({ curMmPx: Math.max(0.05, Number(e.target.value) || 0.28) })}
+                  className="wb-input w-full !py-0.5 !px-1 text-[9px] text-center"
+                />
+              </label>
+            </div>
+          </details>
+
+          {/* ② 归因结论 + 双模型残差对比 + 完整拟合解 KV */}
           <div
             className="p-2 border-2 space-y-1.5"
             style={{
@@ -327,14 +444,14 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
             <div className="flex items-center justify-between gap-1">
               <span className="font-black text-[10px] truncate">{ringAnalysis.verdict.title}</span>
               <span className="font-mono-num text-[9.5px] font-black shrink-0" style={{ color: 'var(--success)' }}>
-                {ringAnalysis.rawTotalScore} → {ringAnalysis.compTotalScore}/45
+                {ringAnalysis.rawTotalScore}→{ringAnalysis.compTotalScore}/45
               </span>
             </div>
             <p className="text-[9.5px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
               {ringAnalysis.verdict.desc}
             </p>
 
-            {/* 模型偏好切换 + RMS 横向对比条 */}
+            {/* RMS 横向对比条 */}
             <div className="space-y-1 pt-1 border-t font-mono-num tabular-nums" style={{ borderColor: 'var(--border-subtle)' }}>
               {(
                 [
@@ -367,13 +484,28 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
               })}
             </div>
 
-            {/* 一键应用电机零偏 SET_ZOFF（内联二次确认） */}
+            {/* 完整拟合外参 & 电机零点解 KV 卡片 */}
+            <div
+              className="p-1.5 border font-mono-num tabular-nums text-[9px] grid grid-cols-2 gap-x-2 gap-y-0.5"
+              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+            >
+              <span>Δx/Δy: <strong>{ringAnalysis.rigid.tx >= 0 ? '+' : ''}{ringAnalysis.rigid.tx.toFixed(1)},{ringAnalysis.rigid.ty >= 0 ? '+' : ''}{ringAnalysis.rigid.ty.toFixed(1)}</strong></span>
+              <span>Δθ: <strong>{ringAnalysis.rigid.thetaDeg >= 0 ? '+' : ''}{ringAnalysis.rigid.thetaDeg.toFixed(2)}°</strong></span>
+              <span>比例: <strong>{((ringAnalysis.sim.scale - 1) * 100).toFixed(2)}%</strong></span>
+              <span>新mm/px: <strong>{ringAnalysis.suggestedMmPx.toFixed(4)}</strong></span>
+              <span>ΔθL: <strong style={{ color: 'var(--danger)' }}>{ringAnalysis.motor.valid ? `${ringAnalysis.motor.dLDeg >= 0 ? '+' : ''}${ringAnalysis.motor.dLDeg.toFixed(2)}°` : '--'}</strong></span>
+              <span>ΔθR: <strong style={{ color: 'var(--danger)' }}>{ringAnalysis.motor.valid ? `${ringAnalysis.motor.dRDeg >= 0 ? '+' : ''}${ringAnalysis.motor.dRDeg.toFixed(2)}°` : '--'}</strong></span>
+              <span>μmin: <strong style={{ color: ringAnalysis.allSafe ? 'var(--success)' : 'var(--danger)' }}>{ringAnalysis.minMuDeg.toFixed(1)}°</strong></span>
+              <span>安全: <strong style={{ color: ringAnalysis.allSafe ? 'var(--success)' : 'var(--danger)' }}>{ringAnalysis.allSafe ? 'OK ≥15°' : 'WARN'}</strong></span>
+            </div>
+
+            {/* 一键应用电机零偏 SET_ZOFF */}
             {ringAnalysis.motor.valid && (
               <div className="pt-1 border-t space-y-1" style={{ borderColor: 'var(--border-subtle)' }}>
                 <div className="text-[9px] font-mono-num tabular-nums flex justify-between">
-                  <span style={{ color: 'var(--text-muted)' }}>当前 ZOFF: {curZoffL.toFixed(1)}° / {curZoffR.toFixed(1)}°</span>
+                  <span style={{ color: 'var(--text-muted)' }}>当前 ZOFF: {curZoffL.toFixed(1)}°/{curZoffR.toFixed(1)}°</span>
                   <span className="font-bold" style={{ color: 'var(--accent-text)' }}>
-                    → {ringAnalysis.suggestedZoffLDeg.toFixed(2)}° / {ringAnalysis.suggestedZoffRDeg.toFixed(2)}°
+                    → {ringAnalysis.suggestedZoffLDeg.toFixed(2)}°/{ringAnalysis.suggestedZoffRDeg.toFixed(2)}°
                   </span>
                 </div>
                 {!confirmZoff ? (
@@ -382,7 +514,6 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
                     disabled={!canMotion}
                     onClick={() => setConfirmZoff(true)}
                     className="wb-btn wb-btn-primary w-full !py-1 text-[9.5px] justify-center"
-                    title="无扰平移软件零偏 ZOFF（需已连接 H7 且非遥控接管态）"
                   >
                     <Send className="w-3 h-3" />
                     <span>一键应用电机零偏 (set_zoff)</span>
@@ -397,11 +528,7 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
                     >
                       确认写入 ZOFF
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmZoff(false)}
-                      className="wb-btn flex-1 !py-0.5 text-[9.5px] justify-center"
-                    >
+                    <button type="button" onClick={() => setConfirmZoff(false)} className="wb-btn flex-1 !py-0.5 text-[9.5px] justify-center">
                       取消
                     </button>
                   </div>
@@ -412,17 +539,10 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
         </>
       ) : (
         <>
-          {/* ① 多点手眼采点与点表 */}
+          {/* ① 双高度外参配置 + 点表 */}
           <div className="p-2 border-2 space-y-1.5" style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-strong)' }}>
             <div className="flex items-center justify-between gap-1">
               <div className="wb-segmented !shadow-none !border">
-                <button
-                  type="button"
-                  onClick={() => onChangeHeightMode('high')}
-                  className={`wb-seg-btn !py-0.5 !px-1.5 text-[9px] ${heightMode === 'high' ? 'active' : ''}`}
-                >
-                  HIGH 转盘
-                </button>
                 <button
                   type="button"
                   onClick={() => onChangeHeightMode('low')}
@@ -430,34 +550,78 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
                 >
                   LOW 三环
                 </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeHeightMode('high')}
+                  className={`wb-seg-btn !py-0.5 !px-1.5 text-[9px] ${heightMode === 'high' ? 'active' : ''}`}
+                >
+                  HIGH 转盘
+                </button>
               </div>
               <span className="font-mono-num text-[9px]" style={{ color: 'var(--text-muted)' }}>
                 {activeFit.valid ? `RMS ${activeFit.rms.toFixed(3)}mm` : `${activePoints.length}/3 点`}
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-1">
+            {/* image_cx / image_cy / end_yaw / flip_y */}
+            <div className="grid grid-cols-3 gap-1 font-mono-num text-[8.5px]">
+              <label className="space-y-0.5">
+                <span style={{ color: 'var(--text-muted)' }}>cx</span>
+                <input
+                  type="number"
+                  value={handEyeCfg.imageCx}
+                  onChange={(e) => onChangeHandEyeCfg(heightMode, { imageCx: Number(e.target.value) || 320 })}
+                  className="wb-input w-full !py-0.5 !px-1 text-[9px] text-center"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span style={{ color: 'var(--text-muted)' }}>cy</span>
+                <input
+                  type="number"
+                  value={handEyeCfg.imageCy}
+                  onChange={(e) => onChangeHandEyeCfg(heightMode, { imageCy: Number(e.target.value) || 240 })}
+                  className="wb-input w-full !py-0.5 !px-1 text-[9px] text-center"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span style={{ color: 'var(--text-muted)' }}>end_yaw°</span>
+                <input
+                  type="number"
+                  step={0.5}
+                  value={handEyeCfg.endYawDeg}
+                  onChange={(e) => onChangeHandEyeCfg(heightMode, { endYawDeg: Number(e.target.value) || 0 })}
+                  className="wb-input w-full !py-0.5 !px-1 text-[9px] text-center"
+                />
+              </label>
+            </div>
+            <label className="flex items-center gap-1.5 text-[9px] cursor-pointer select-none" style={{ color: 'var(--text-secondary)' }}>
+              <input
+                type="checkbox"
+                checked={handEyeCfg.flipY}
+                onChange={(e) => onChangeHandEyeCfg(heightMode, { flipY: e.target.checked })}
+              />
+              <span>flip_y = True（图像 +v 向下 → 机械臂 +Y 向上）</span>
+            </label>
+
+            <div className="grid grid-cols-4 gap-1">
               <button
                 type="button"
                 onClick={handleCaptureCurrentPoint}
                 className="wb-btn wb-btn-cyan col-span-2 !py-1 text-[9.5px] justify-center"
-                title="自动抓取当前在线 SCARA_STATE (x,y) 与树莓派视觉 target (u,v)"
               >
                 <Plus className="w-3 h-3" />
-                <span>采当前实机点</span>
+                <span>采实机点</span>
               </button>
-              <button
-                type="button"
-                onClick={handleAddBlankPoint}
-                className="wb-btn !py-1 text-[9.5px] justify-center"
-                title="手动新增一行标定点"
-              >
-                手添行
+              <button type="button" onClick={handleLoadSample} className="wb-btn !py-1 !px-1 text-[9px] justify-center">
+                示范5点
+              </button>
+              <button type="button" onClick={handleAddBlankPoint} className="wb-btn !py-1 !px-1 text-[9px] justify-center">
+                +行
               </button>
             </div>
 
-            <div className="max-h-[140px] overflow-y-auto space-y-1 font-mono-num">
-              <div className="grid grid-cols-12 gap-1 text-[8.5px] text-center" style={{ color: 'var(--text-muted)' }}>
+            <div className="max-h-[120px] overflow-y-auto space-y-1 font-mono-num">
+              <div className="grid grid-cols-12 gap-0.5 text-[8.5px] text-center" style={{ color: 'var(--text-muted)' }}>
                 <span className="col-span-1">#</span>
                 <span className="col-span-2">u</span>
                 <span className="col-span-2">v</span>
@@ -485,12 +649,31 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
             </div>
 
             {activeFit.valid ? (
-              <div className="p-1.5 border font-mono-num tabular-nums text-[9.5px] grid grid-cols-2 gap-x-2 gap-y-0.5" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
-                <span>mm/px: <strong>{activeFit.mm_per_px.toFixed(5)}</strong></span>
-                <span>rot: <strong>{activeFit.cam_rot_deg.toFixed(2)}°</strong></span>
-                <span>offX: <strong>{activeFit.cam_offset_x_mm.toFixed(2)}</strong></span>
-                <span>offY: <strong>{activeFit.cam_offset_y_mm.toFixed(2)}</strong></span>
-              </div>
+              <>
+                <div className="p-1.5 border font-mono-num tabular-nums text-[9px] grid grid-cols-2 gap-x-2 gap-y-0.5" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
+                  <span>mm/px: <strong>{activeFit.mm_per_px.toFixed(5)}</strong></span>
+                  <span>rot: <strong>{activeFit.cam_rot_deg.toFixed(2)}°</strong></span>
+                  <span>offX: <strong>{activeFit.cam_offset_x_mm.toFixed(2)}</strong></span>
+                  <span>offY: <strong>{activeFit.cam_offset_y_mm.toFixed(2)}</strong></span>
+                </div>
+                {/* 逐点重投影残差验收 */}
+                <div className="space-y-0.5 font-mono-num text-[9px]">
+                  <div className="flex justify-between font-sans font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    <span>逐点重投影残差验收</span>
+                    <span>≤1.5mm 优</span>
+                  </div>
+                  <div className="max-h-[82px] overflow-y-auto space-y-0.5">
+                    {activeFit.residuals.map((r, i) => (
+                      <div key={i} className="flex items-center justify-between px-1.5 py-0.5 border" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
+                        <span>#{i + 1} (rx {r.rx >= 0 ? '+' : ''}{r.rx.toFixed(2)}, ry {r.ry >= 0 ? '+' : ''}{r.ry.toFixed(2)})</span>
+                        <span className="font-bold" style={{ color: r.err <= 1.5 ? 'var(--success)' : 'var(--warning)' }}>
+                          {r.err.toFixed(2)}mm {r.err <= 1.5 ? '优' : '偏大'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </>
             ) : (
               <div className="text-[9px]" style={{ color: 'var(--text-muted)' }}>
                 {activeFit.error || '至少需要 3 组不共线标定点'}
@@ -502,7 +685,6 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
               disabled={pushingMapper || (!highFit.valid && !lowFit.valid)}
               onClick={() => void handlePushMapperToVision()}
               className="wb-btn wb-btn-primary w-full !py-1 text-[9.5px] justify-center"
-              title="POST /api/vision/mapper 热更新树莓派 DualHeightMapper 并保存落盘"
             >
               <CheckCircle2 className="w-3 h-3" />
               <span>{pushingMapper ? '热推中…' : '一键热推至树莓派视觉'}</span>
@@ -532,7 +714,7 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
           </button>
         </div>
         <pre
-          className="p-1.5 border text-[8.5px] leading-relaxed font-mono-num overflow-x-auto max-h-[118px]"
+          className="p-1.5 border text-[8.5px] leading-relaxed font-mono-num overflow-x-auto max-h-[110px]"
           style={{ backgroundColor: '#141414', color: '#f2e8d5', borderColor: 'var(--border-strong)' }}
         >
           {exportCode}

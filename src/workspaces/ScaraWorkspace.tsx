@@ -33,7 +33,7 @@ import { Scara4DofPose, ScaraWorldBlocksState } from '../core/scaraMotion';
 import { ScaraLiveControlPanel } from './vision/ScaraLiveControlPanel';
 import { ScaraAcceptanceTab } from './vision/ScaraAcceptanceTab';
 import { ScaraCalibStage } from './vision/ScaraCalibStage';
-import { ScaraCalibPanel } from './vision/ScaraCalibPanel';
+import { ScaraCalibPanel, CalibHandEyeCfg, CalibRingGeometryCfg } from './vision/ScaraCalibPanel';
 
 type ScaraRightTab = 'live' | 'calib' | 'acceptance';
 
@@ -63,6 +63,12 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
 
   // 标定归因工作台状态提升至工作台层级，切换页签不丢已采数据
   const [calibSubMode, setCalibSubMode] = useState<'rings' | 'handeye'>('rings');
+  const [selectedRingIdx, setSelectedRingIdx] = useState<0 | 1 | 2>(1);
+  const [calibCfg, setCalibCfg] = useState<CalibRingGeometryCfg>({
+    ringYMm: 245,
+    pitchMm: 150,
+    curMmPx: 0.28,
+  });
   const [ringErrors, setRingErrors] = useState<RingErrorInput[]>([
     { ex: 0, ey: 0 },
     { ex: 0, ey: 0 },
@@ -70,26 +76,33 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
   ]);
   const [applyModelPref, setApplyModelPref] = useState<'auto' | CalibModelKey>('auto');
   const [calibHeightMode, setCalibHeightMode] = useState<'high' | 'low'>('low');
+  const [handEyeCfgMap, setHandEyeCfgMap] = useState<{ high: CalibHandEyeCfg; low: CalibHandEyeCfg }>({
+    high: { imageCx: 320, imageCy: 240, endYawDeg: 0, flipY: true },
+    low: { imageCx: 320, imageCy: 240, endYawDeg: 0, flipY: true },
+  });
   const [handEyeHighPoints, setHandEyeHighPoints] = useState<HandEyePoint[]>([]);
   const [handEyeLowPoints, setHandEyeLowPoints] = useState<HandEyePoint[]>([]);
 
   const ringAnalysis = useMemo(
     () =>
       analyzeThreeRingErrors(ringErrors, {
+        ringYMm: calibCfg.ringYMm,
+        pitchMm: calibCfg.pitchMm,
+        curMmPx: calibCfg.curMmPx,
         curZoffLDeg: scaraState?.zoffL ?? 90,
         curZoffRDeg: scaraState?.zoffR ?? 90,
         applyModelPref,
       }),
-    [ringErrors, scaraState?.zoffL, scaraState?.zoffR, applyModelPref]
+    [ringErrors, calibCfg, scaraState?.zoffL, scaraState?.zoffR, applyModelPref]
   );
 
   const highFit = useMemo(
-    () => solveMultiPointHandEye(handEyeHighPoints, { imageCx: 320, imageCy: 240, flipY: true }),
-    [handEyeHighPoints]
+    () => solveMultiPointHandEye(handEyeHighPoints, handEyeCfgMap.high),
+    [handEyeHighPoints, handEyeCfgMap.high]
   );
   const lowFit = useMemo(
-    () => solveMultiPointHandEye(handEyeLowPoints, { imageCx: 320, imageCy: 240, flipY: true }),
-    [handEyeLowPoints]
+    () => solveMultiPointHandEye(handEyeLowPoints, handEyeCfgMap.low),
+    [handEyeLowPoints, handEyeCfgMap.low]
   );
 
   const handleChangeRingError = useCallback((idx: 0 | 1 | 2, ex: number, ey: number) => {
@@ -238,10 +251,16 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
             <SectionErrorBoundary name="2.1 SCARA 标定与双模型归因舞台" compact>
               <ScaraCalibStage
                 subMode={calibSubMode}
+                selectedRingIdx={selectedRingIdx}
+                onSelectRingIdx={setSelectedRingIdx}
+                ringYMm={calibCfg.ringYMm}
+                pitchMm={calibCfg.pitchMm}
                 ringErrors={ringErrors}
                 onChangeRingError={handleChangeRingError}
                 ringAnalysis={ringAnalysis}
                 heightMode={calibHeightMode}
+                imageCx={handEyeCfgMap[calibHeightMode].imageCx}
+                imageCy={handEyeCfgMap[calibHeightMode].imageCy}
                 handEyePoints={calibHeightMode === 'high' ? handEyeHighPoints : handEyeLowPoints}
                 handEyeFit={calibHeightMode === 'high' ? highFit : lowFit}
               />
@@ -399,20 +418,22 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
               <ScaraCalibPanel
                 subMode={calibSubMode}
                 onChangeSubMode={setCalibSubMode}
+                selectedRingIdx={selectedRingIdx}
+                onSelectRingIdx={setSelectedRingIdx}
+                calibCfg={calibCfg}
+                onChangeCalibCfg={(patch) => setCalibCfg((prev) => ({ ...prev, ...patch }))}
                 ringErrors={ringErrors}
+                onSetRingErrors={setRingErrors}
                 onChangeRingError={handleChangeRingError}
-                onResetRingErrors={() =>
-                  setRingErrors([
-                    { ex: 0, ey: 0 },
-                    { ex: 0, ey: 0 },
-                    { ex: 0, ey: 0 },
-                  ])
-                }
                 applyModelPref={applyModelPref}
                 onChangeApplyModelPref={setApplyModelPref}
                 ringAnalysis={ringAnalysis}
                 heightMode={calibHeightMode}
                 onChangeHeightMode={setCalibHeightMode}
+                handEyeCfg={handEyeCfgMap[calibHeightMode]}
+                onChangeHandEyeCfg={(m, patch) =>
+                  setHandEyeCfgMap((prev) => ({ ...prev, [m]: { ...prev[m], ...patch } }))
+                }
                 handEyeHighPoints={handEyeHighPoints}
                 handEyeLowPoints={handEyeLowPoints}
                 onUpdateHandEyePoints={(m, next) =>
@@ -424,6 +445,7 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
                   if (d.ringErrors && d.ringErrors.length >= 3) setRingErrors(d.ringErrors.slice(0, 3));
                   if (d.highPoints) setHandEyeHighPoints(d.highPoints);
                   if (d.lowPoints) setHandEyeLowPoints(d.lowPoints);
+                  if (d.calibCfg) setCalibCfg((prev) => ({ ...prev, ...d.calibCfg }));
                 }}
               />
             </SectionErrorBoundary>
