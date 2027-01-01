@@ -7,6 +7,7 @@ import {
   PROTOCOL_VERSION,
   ProtocolFrame,
   RouteStoreUpdateNotice,
+  ScaraCtrlParams,
   SerialConfig,
   SerialTransportMode,
   TxFrameType,
@@ -756,6 +757,79 @@ export class H7SerialClient {
     });
   }
 
+  /** 发送 2.1 并联 SCARA 双达妙 & 270° 储物盘统一 JSON 控制帧 (SCARA_CTRL) */
+  async sendScaraCtrl(
+    params: ScaraCtrlParams,
+    options?: { silent?: boolean }
+  ): Promise<number> {
+    const data: Record<string, string | number> = { action: params.action };
+    switch (params.action) {
+      case 'disable':
+      case 'enable':
+      case 'clear_err':
+        data.axis = params.axis ?? 'B';
+        break;
+      case 'jog':
+        data.axis = params.axis ?? 'B';
+        data.deg = Number((params.deg ?? 0).toFixed(2));
+        if (typeof params.durS === 'number' && Number.isFinite(params.durS)) {
+          data.dur_s = Number(Math.max(0.05, params.durS).toFixed(2));
+        }
+        break;
+      case 'goto':
+        data.axis = params.axis ?? 'B';
+        data.l_deg = Number((params.lDeg ?? 90).toFixed(2));
+        data.r_deg = Number((params.rDeg ?? 90).toFixed(2));
+        if (typeof params.durS === 'number' && Number.isFinite(params.durS)) {
+          data.dur_s = Number(Math.max(0.05, params.durS).toFixed(2));
+        }
+        break;
+      case 'xy':
+        data.x_mm = Number((params.xMm ?? 0).toFixed(2));
+        data.y_mm = Number((params.yMm ?? 245).toFixed(2));
+        if (typeof params.durS === 'number' && Number.isFinite(params.durS)) {
+          data.dur_s = Number(Math.max(0, params.durS).toFixed(2));
+        }
+        break;
+      case 'save_zero':
+        data.axis = params.axis ?? 'B';
+        data.confirm = params.confirm === 1 ? 1 : 0;
+        break;
+      case 'set_zoff':
+        data.l_deg = Number((params.lDeg ?? 90).toFixed(2));
+        data.r_deg = Number((params.rDeg ?? 90).toFixed(2));
+        break;
+      case 'set_pid':
+        data.kp = Number((params.kp ?? 15).toFixed(2));
+        data.kd = Number((params.kd ?? 1).toFixed(2));
+        data.ki = Number((params.ki ?? 0.8).toFixed(2));
+        break;
+      case 'run_action':
+        data.action_id = Math.trunc(params.actionId ?? 0);
+        break;
+      case 'tray':
+        if (params.slot !== undefined) {
+          data.slot = params.slot;
+        } else if (typeof params.deg === 'number' && Number.isFinite(params.deg)) {
+          data.deg = Number(params.deg.toFixed(1));
+        }
+        if (typeof params.moveMs === 'number' && Number.isFinite(params.moveMs)) {
+          data.move_ms = Math.max(50, Math.round(params.moveMs));
+        }
+        break;
+      case 'status':
+      case 'stop':
+      case 'fold':
+      case 'unfold':
+        break;
+    }
+    const isPriority = params.action === 'disable' || params.action === 'stop';
+    return this.sendFrame('SCARA_CTRL', data, {
+      priority: isPriority,
+      silent: options?.silent ?? params.action === 'status',
+    });
+  }
+
   async sendEmergencyStop(): Promise<number> {
     return this.sendFrame('EMERGENCY_STOP', {}, { priority: true });
   }
@@ -972,8 +1046,8 @@ export class H7SerialClient {
   private handleIncomingLine(line: string): void {
     const parsed = parseIncomingProtocolLine(line);
     if (parsed.ok && parsed.frame) {
-      // 10Hz TELEMETRY 仅驱动外部 telemetryStore，不刷入 logs 列表，避免触发 CommProvider 全树重渲染
-      if (parsed.frame.type !== 'TELEMETRY') {
+      // 10Hz TELEMETRY / 5Hz SCARA_STATE 仅驱动外部 telemetryStore，不刷入 logs 列表，避免触发 CommProvider 全树重渲染
+      if (parsed.frame.type !== 'TELEMETRY' && parsed.frame.type !== 'SCARA_STATE') {
         this.emitLog('RX', line, line, parsed.frame.type);
       }
       this.onFrameCb?.(parsed.frame);

@@ -25,6 +25,35 @@ export const MANUAL_VEL_LIMITS = {
   MAX_WZ: 2.4,
 } as const;
 
+export const SCARA_PID_LIMITS = {
+  MAX_KP: 80.0,
+  MAX_KD: 4.5,
+  MAX_KI: 5.0,
+} as const;
+
+const SCARA_CTRL_ACTIONS = new Set([
+  'status',
+  'disable',
+  'clear_err',
+  'stop',
+  'enable',
+  'jog',
+  'goto',
+  'xy',
+  'fold',
+  'unfold',
+  'save_zero',
+  'set_zoff',
+  'set_pid',
+  'run_action',
+  'tray',
+]);
+
+/** 判断 SCARA_CTRL 动作是否属于安全/查询类（含 RC 接管态与只读围观态始终放行） */
+export function isScaraSafeCtrlAction(action: string): boolean {
+  return action === 'status' || action === 'disable' || action === 'clear_err' || action === 'stop';
+}
+
 export interface ParsedProtocolLine {
   ok: boolean;
   frame: ProtocolFrame | null;
@@ -207,7 +236,7 @@ export function parseBlackboxData(
   };
 }
 
-/** 草案帧解析：SCARA_STATE */
+/** 实时状态帧解析：SCARA_STATE（完整支持双达妙诊断字段，向后兼容旧版精简帧） */
 export function parseScaraStateData(
   data: Record<string, unknown> | null | undefined,
   nowMs = Date.now()
@@ -223,6 +252,30 @@ export function parseScaraStateData(
     homed: safeBool(d.homed, false),
     busy: safeBool(d.busy, false),
     faultCode: Math.trunc(finiteNumber(d.fault_code, 0)),
+    fsm: Math.trunc(finiteNumber(d.fsm, 0)),
+    lastRes: Math.trunc(finiteNumber(d.last_res, 0)),
+    onlineL: safeBool(d.online_l, false),
+    onlineR: safeBool(d.online_r, false),
+    enL: safeBool(d.en_l, false),
+    enR: safeBool(d.en_r, false),
+    stateL: Math.trunc(finiteNumber(d.state_l, 0)),
+    stateR: Math.trunc(finiteNumber(d.state_r, 0)),
+    tauL: finiteNumber(d.tau_l, 0),
+    tauR: finiteNumber(d.tau_r, 0),
+    errL: finiteNumber(d.err_l, 0),
+    errR: finiteNumber(d.err_r, 0),
+    tempL: Math.trunc(finiteNumber(d.temp_l, 0)),
+    tempR: Math.trunc(finiteNumber(d.temp_r, 0)),
+    kp: finiteNumber(d.kp, 15.0),
+    kd: finiteNumber(d.kd, 1.0),
+    ki: finiteNumber(d.ki, 0.8),
+    zoffL: finiteNumber(d.zoff_l, 0),
+    zoffR: finiteNumber(d.zoff_r, 0),
+    trayDeg: finiteNumber(d.tray_deg, 0),
+    foldedSafe: safeBool(d.folded_safe, false),
+    guardHit: safeBool(d.guard_hit, false),
+    actionId: Math.trunc(finiteNumber(d.action_id, 0)),
+    actionEtaS: Math.max(0, finiteNumber(d.action_eta_s, 0)),
     updatedAtMs: nowMs,
   };
 }
@@ -477,6 +530,63 @@ export function validateOutgoingFrame(
     }
     if (data.frame !== undefined && data.frame !== 'body' && data.frame !== 'field') {
       return { ok: false, error: 'MANUAL_VEL frame 仅支持 body 或 field' };
+    }
+  } else if (type === 'SCARA_CTRL') {
+    const action = safeString(data.action, '').trim();
+    if (!SCARA_CTRL_ACTIONS.has(action)) {
+      return { ok: false, error: `SCARA_CTRL 非法 action: ${action || '(空)'}` };
+    }
+    if (action === 'jog' && !Number.isFinite(Number(data.deg))) {
+      return { ok: false, error: 'SCARA_CTRL(jog) 缺少合法数值 deg' };
+    }
+    if ((action === 'goto' || action === 'set_zoff') && (!Number.isFinite(Number(data.l_deg)) || !Number.isFinite(Number(data.r_deg)))) {
+      return { ok: false, error: `SCARA_CTRL(${action}) 缺少合法数值 l_deg / r_deg` };
+    }
+    if (action === 'xy' && (!Number.isFinite(Number(data.x_mm)) || !Number.isFinite(Number(data.y_mm)))) {
+      return { ok: false, error: 'SCARA_CTRL(xy) 缺少合法数值 x_mm / y_mm' };
+    }
+    if (action === 'save_zero' && Number(data.confirm) !== 1) {
+      return { ok: false, error: 'SCARA_CTRL(save_zero) 必须显式携带 confirm=1 二次确认' };
+    }
+    if (action === 'set_pid') {
+      const kp = Number(data.kp);
+      const kd = Number(data.kd);
+      const ki = Number(data.ki);
+      if (!Number.isFinite(kp) || !Number.isFinite(kd) || !Number.isFinite(ki)) {
+        return { ok: false, error: 'SCARA_CTRL(set_pid) 必须提供数值 kp / kd / ki' };
+      }
+      if (
+        kp < 0 || kp > SCARA_PID_LIMITS.MAX_KP ||
+        kd < 0 || kd > SCARA_PID_LIMITS.MAX_KD ||
+        ki < 0 || ki > SCARA_PID_LIMITS.MAX_KI
+      ) {
+        return {
+          ok: false,
+          error: `SCARA_CTRL(set_pid) 超出安全上限 (Kp≤${SCARA_PID_LIMITS.MAX_KP}, Kd≤${SCARA_PID_LIMITS.MAX_KD}, Ki≤${SCARA_PID_LIMITS.MAX_KI})`,
+        };
+      }
+    }
+    if (action === 'run_action') {
+      const aid = Number(data.action_id);
+      if (!Number.isInteger(aid) || aid < 0 || aid > 3) {
+        return { ok: false, error: 'SCARA_CTRL(run_action) action_id 仅支持整数 0..3' };
+      }
+    }
+    if (action === 'tray') {
+      const hasSlot = data.slot !== undefined;
+      const hasDeg = data.deg !== undefined;
+      if (!hasSlot && !hasDeg) {
+        return { ok: false, error: 'SCARA_CTRL(tray) 必须提供 slot (0..3) 或 deg' };
+      }
+      if (hasSlot) {
+        const slot = Number(data.slot);
+        if (!Number.isInteger(slot) || slot < 0 || slot > 3) {
+          return { ok: false, error: 'SCARA_CTRL(tray) slot 仅支持整数 0..3' };
+        }
+      }
+      if (hasDeg && !Number.isFinite(Number(data.deg))) {
+        return { ok: false, error: 'SCARA_CTRL(tray) deg 必须为合法数值' };
+      }
     }
   }
 

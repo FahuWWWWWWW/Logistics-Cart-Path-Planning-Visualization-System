@@ -16,6 +16,7 @@ import {
   RcControlMode,
   RouteSegmentConfig,
   RouteStoreUpdateNotice,
+  ScaraCtrlParams,
   SerialConfig,
   SerialTransportMode,
   WorkbenchRole,
@@ -24,6 +25,7 @@ import { MOCK_H7_PORT_PATH } from '../../server/mockH7Device.mjs';
 import { H7SerialClient } from '../core/serialProtocol';
 import {
   isRcOverrideMode,
+  isScaraSafeCtrlAction,
   parseAckData,
   parseBlackboxData,
   parseFsmStateData,
@@ -1466,6 +1468,30 @@ function pickPreferredMcuPort(ports: BridgePortInfo[]): string {
     [client, onToast]
   );
 
+  const sendScaraCtrl = useCallback(
+    async (params: ScaraCtrlParams, opts?: { silent?: boolean }): Promise<boolean> => {
+      if (!client.isConnected()) {
+        onToast?.('请先连接 STM32H7 串口后再发送机械臂指令', 'warning');
+        return false;
+      }
+      if (!isScaraSafeCtrlAction(params.action) && isRcOverrideMode(lastRcModeRef.current)) {
+        onToast?.(
+          `航模遥控器接管中 (${lastRcModeRef.current})，已拦截 SCARA 运动/标定指令`,
+          'warning'
+        );
+        return false;
+      }
+      try {
+        await client.sendScaraCtrl(params, opts);
+        return true;
+      } catch (err: any) {
+        onToast?.(`下发 SCARA_CTRL(${params.action}) 失败: ${err?.message ?? err}`, 'error');
+        return false;
+      }
+    },
+    [client, onToast]
+  );
+
   const clearTrail = useCallback(() => telemetryStore.clearTrail(), []);
 
   const exportLogs = useCallback(() => {
@@ -1609,6 +1635,7 @@ function pickPreferredMcuPort(ports: BridgePortInfo[]): string {
     emergencyStop,
     sendTargetPose,
     sendArmOffset,
+    sendScaraCtrl,
     sendLidarCtrl,
     sendManualVel,
     sendReqRc,

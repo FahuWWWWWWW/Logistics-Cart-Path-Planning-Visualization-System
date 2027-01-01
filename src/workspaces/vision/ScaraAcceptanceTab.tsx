@@ -1175,7 +1175,7 @@ export const ScaraAcceptanceTab: React.FC<ScaraAcceptanceTabProps> = ({
 
         {records.length === 0 ? (
           <div className="text-[10px] py-1" style={{ color: 'var(--text-muted)' }}>
-            暂无验收记录；底层电机 MIT 调参/2EC 写零点请使用独立实验室工装 `Tools/scara_sim/scara_visualizer.html`。
+            暂无验收记录；双达妙点动、2EC 写零点、Kp/Kd/Ki 调参与储物盘直测请切至左侧「直控」页签。
           </div>
         ) : (
           <div className="space-y-1 max-h-28 overflow-y-auto font-mono-num text-[10px]">

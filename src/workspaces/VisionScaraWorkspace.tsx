@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pipette, Save, ShieldCheck, Sliders, SunMedium } from 'lucide-react';
+import { Pipette, Save, ShieldCheck, Sliders, SunMedium, Wrench } from 'lucide-react';
 import {
   CameraIspParams,
   captureVisionToPi,
@@ -37,8 +37,10 @@ import { LabColorTunerTab } from './vision/LabColorTunerTab';
 import { RingTunerTab } from './vision/RingTunerTab';
 import { IspScaraConfigTab } from './vision/IspScaraConfigTab';
 import { ScaraAcceptanceTab } from './vision/ScaraAcceptanceTab';
+import { ScaraLiveControlPanel } from './vision/ScaraLiveControlPanel';
+import { useScaraState } from '../core/telemetryStore';
 
-type RightSubTab = 'color' | 'ring' | 'isp' | 'acceptance';
+type RightSubTab = 'color' | 'ring' | 'isp' | 'live' | 'acceptance';
 
 const DEFAULT_ISP_STATE: CameraIspParams = {
   auto_exposure: true,
@@ -59,6 +61,7 @@ const clampByte = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
 const VisionScaraWorkspace: React.FC = () => {
   const { serial, visionUrl, setVisionUrl } = useComm();
   const { pushToast } = useAppToast();
+  const scaraState = useScaraState();
 
   const [sourceMode, setSourceMode] = useState<VideoSourceMode>('remote');
   const [connected, setConnected] = useState(false);
@@ -544,13 +547,13 @@ const VisionScaraWorkspace: React.FC = () => {
           </span>
         </div>
 
-        <div className="wb-segmented grid grid-cols-4 w-full shrink-0">
+        <div className="wb-segmented grid grid-cols-5 w-full shrink-0">
           <button
             onClick={() => {
               setRightTab('color');
               if (connected) handleImmediatePatch({ preview_mode: 'color' });
             }}
-            className={`wb-seg-btn !py-1 !px-1 text-[10px] ${rightTab === 'color' ? 'active' : ''}`}
+            className={`wb-seg-btn !py-1 !px-0.5 text-[9.5px] ${rightTab === 'color' ? 'active' : ''}`}
           >
             <Pipette className="w-3 h-3" />
             <span>LAB</span>
@@ -560,21 +563,35 @@ const VisionScaraWorkspace: React.FC = () => {
               setRightTab('ring');
               if (connected) handleImmediatePatch({ preview_mode: 'ring' });
             }}
-            className={`wb-seg-btn !py-1 !px-1 text-[10px] ${rightTab === 'ring' ? 'active' : ''}`}
+            className={`wb-seg-btn !py-1 !px-0.5 text-[9.5px] ${rightTab === 'ring' ? 'active' : ''}`}
           >
             <Sliders className="w-3 h-3" />
             <span>圆环</span>
           </button>
           <button
             onClick={() => setRightTab('isp')}
-            className={`wb-seg-btn !py-1 !px-1 text-[10px] ${rightTab === 'isp' ? 'active' : ''}`}
+            className={`wb-seg-btn !py-1 !px-0.5 text-[9.5px] ${rightTab === 'isp' ? 'active' : ''}`}
           >
             <SunMedium className="w-3 h-3" />
             <span>ISP</span>
           </button>
           <button
+            onClick={() => setRightTab('live')}
+            className={`wb-seg-btn !py-1 !px-0.5 text-[9.5px] relative ${rightTab === 'live' ? 'active' : ''}`}
+            title="双达妙 DM-J4310-2EC & 270° 储物盘实机统一 JSON 直控"
+          >
+            <Wrench className="w-3 h-3" />
+            <span>直控</span>
+            {serial.isConnected && scaraState && (
+              <span
+                className="w-1.5 h-1.5 rounded-full inline-block shrink-0"
+                style={{ backgroundColor: scaraState.faultCode ? 'var(--danger)' : 'var(--success)' }}
+              />
+            )}
+          </button>
+          <button
             onClick={() => setRightTab('acceptance')}
-            className={`wb-seg-btn !py-1 !px-1 text-[10px] ${rightTab === 'acceptance' ? 'active' : ''}`}
+            className={`wb-seg-btn !py-1 !px-0.5 text-[9.5px] ${rightTab === 'acceptance' ? 'active' : ''}`}
           >
             <ShieldCheck className="w-3 h-3" />
             <span>验收</span>
@@ -647,6 +664,12 @@ const VisionScaraWorkspace: React.FC = () => {
             </SectionErrorBoundary>
           )}
 
+          {rightTab === 'live' && (
+            <SectionErrorBoundary name="2.1 并联 SCARA 双达妙实机直控" compact>
+              <ScaraLiveControlPanel />
+            </SectionErrorBoundary>
+          )}
+
           {rightTab === 'acceptance' && (
             <SectionErrorBoundary name="2.1 SCARA YZ 侧视剖面与执行验收" compact>
               <ScaraAcceptanceTab
@@ -659,8 +682,8 @@ const VisionScaraWorkspace: React.FC = () => {
           )}
         </div>
 
-        {/* 视觉参数持久化按钮（仅在视觉调参 3 页显示，验收页释放高度） */}
-        {rightTab !== 'acceptance' && (
+        {/* 视觉参数持久化按钮（仅在视觉调参 3 页显示，直控/验收页释放完整高度） */}
+        {rightTab !== 'acceptance' && rightTab !== 'live' && (
           <div className="pt-2 border-t shrink-0" style={{ borderColor: 'var(--border-subtle)' }}>
             <button
               disabled={!connected || saving}

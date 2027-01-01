@@ -196,3 +196,125 @@ export function solveScara21IK(xMm: number, yMm: number, branch: 0 | 1 | 2 | 3 =
     reason,
   };
 }
+
+/**
+ * 2.1 并联五连杆 SCARA 正运动学（由实测左右主动轴角度求双肘、末端坐标、传动角与最小连杆净空）
+ * asmSign = +1 表示末端位于 B_L -> B_R 左侧（+Y 作业侧，默认装配构型）
+ */
+export function solveScara21FK(
+  thetaLDeg: number,
+  thetaRDeg: number,
+  asmSign: 1 | -1 = 1
+): ScaraIkResult {
+  const { l0, l1, l2, motorR, tubeR, elbowR: elbowRadius, collMargin, minTransDeg } = SCARA_21_CFG;
+  const h = l0 * 0.5;
+  const baseL: Point2D = { x: -h, y: 0 };
+  const baseR: Point2D = { x: h, y: 0 };
+
+  if (!Number.isFinite(thetaLDeg) || !Number.isFinite(thetaRDeg)) {
+    return {
+      status: 'UNREACHABLE',
+      reachable: false,
+      safe: false,
+      baseL,
+      baseR,
+      elbowL: null,
+      elbowR: null,
+      ee: { x: 0, y: 0 },
+      thetaLDeg: 0,
+      thetaRDeg: 0,
+      muEndDeg: 0,
+      muMinDeg: 0,
+      minClearanceMm: -999,
+      reason: '关节角度非有限数字',
+    };
+  }
+
+  const thetaL = wrapPi((thetaLDeg * Math.PI) / 180);
+  const thetaR = wrapPi((thetaRDeg * Math.PI) / 180);
+  const elbowL: Point2D = { x: -h + l1 * Math.cos(thetaL), y: l1 * Math.sin(thetaL) };
+  const elbowR: Point2D = { x: h + l1 * Math.cos(thetaR), y: l1 * Math.sin(thetaR) };
+
+  const dx = elbowR.x - elbowL.x;
+  const dy = elbowR.y - elbowL.y;
+  const d = Math.hypot(dx, dy);
+
+  if (d < 1e-4 || d > 2 * l2 - 1e-4) {
+    return {
+      status: 'UNREACHABLE',
+      reachable: false,
+      safe: false,
+      baseL,
+      baseR,
+      elbowL,
+      elbowR,
+      ee: { x: (elbowL.x + elbowR.x) * 0.5, y: (elbowL.y + elbowR.y) * 0.5 },
+      thetaLDeg: thetaL * RAD_TO_DEG,
+      thetaRDeg: thetaR * RAD_TO_DEG,
+      muEndDeg: 0,
+      muMinDeg: 0,
+      minClearanceMm: -99,
+      reason: '双肘间距超出闭链可解范围',
+    };
+  }
+
+  const a = d * 0.5;
+  const height = Math.sqrt(Math.max(0, l2 * l2 - a * a));
+  const mx = (elbowL.x + elbowR.x) * 0.5;
+  const my = (elbowL.y + elbowR.y) * 0.5;
+  const ux = dx / d;
+  const uy = dy / d;
+  // (-uy, ux) 为 EL -> ER 逆时针法向 (+Y 作业侧)
+  const ee: Point2D = {
+    x: mx + asmSign * height * -uy,
+    y: my + asmSign * height * ux,
+  };
+
+  const psiL = Math.atan2(ee.y - elbowL.y, ee.x - elbowL.x);
+  const psiR = Math.atan2(ee.y - elbowR.y, ee.x - elbowR.x);
+  const muEndDeg = acuteDeg(psiR - psiL);
+  const muElbL = acuteDeg(psiL - thetaL);
+  const muElbR = acuteDeg(psiR - thetaR);
+  const muMinDeg = Math.min(muEndDeg, muElbL, muElbR);
+
+  const dRarmLmot = ptSegDist(baseL.x, baseL.y, baseR.x, baseR.y, elbowR.x, elbowR.y);
+  const dRelbLmot = Math.hypot(elbowR.x - baseL.x, elbowR.y - baseL.y);
+  const dElbElb = Math.hypot(elbowR.x - elbowL.x, elbowR.y - elbowL.y);
+  const dLelbRarm = ptSegDist(elbowL.x, elbowL.y, baseR.x, baseR.y, elbowR.x, elbowR.y);
+  const dRelbLarm = ptSegDist(elbowR.x, elbowR.y, baseL.x, baseL.y, elbowL.x, elbowL.y);
+
+  const minClearanceMm = Math.min(
+    dRarmLmot - (motorR + tubeR + collMargin),
+    dRelbLmot - (motorR + elbowRadius + collMargin),
+    dElbElb - (2 * elbowRadius + collMargin),
+    dLelbRarm - (elbowRadius + tubeR + collMargin),
+    dRelbLarm - (elbowRadius + tubeR + collMargin)
+  );
+
+  let status: ScaraIkStatus = 'OK';
+  let reason = '可达且安全';
+  if (minClearanceMm < 0) {
+    status = 'COLLISION';
+    reason = `连杆干涉风险 (净空 ${minClearanceMm.toFixed(1)}mm)`;
+  } else if (muMinDeg < minTransDeg) {
+    status = 'SINGULAR';
+    reason = `接近奇异位形 (最小传动角 ${muMinDeg.toFixed(1)}° < ${minTransDeg}°)`;
+  }
+
+  return {
+    status,
+    reachable: true,
+    safe: status === 'OK',
+    baseL,
+    baseR,
+    elbowL,
+    elbowR,
+    ee,
+    thetaLDeg: thetaL * RAD_TO_DEG,
+    thetaRDeg: thetaR * RAD_TO_DEG,
+    muEndDeg,
+    muMinDeg,
+    minClearanceMm,
+    reason,
+  };
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SCARA_21_CFG, solveScara21IK } from '../src/core/scaraKinematics';
+import { SCARA_21_CFG, solveScara21FK, solveScara21IK } from '../src/core/scaraKinematics';
 
 describe('2.1 并联五连杆 SCARA 运动学与可达性校验', () => {
   it('三环核心点 (±150, 245) / (0, 245) 全部可达且安全', () => {
@@ -33,5 +33,21 @@ describe('2.1 并联五连杆 SCARA 运动学与可达性校验', () => {
 
     const nanPt = solveScara21IK(NaN, 245);
     expect(nanPt.reachable).toBe(false);
+  });
+
+  it('solveScara21FK 与 solveScara21IK 在三环及默认 (90°,90°) 位姿下往返一致', () => {
+    const center = solveScara21FK(90, 90);
+    expect(center.reachable).toBe(true);
+    expect(center.ee.x).toBeCloseTo(0, 1);
+    expect(center.ee.y).toBeGreaterThan(240);
+
+    for (const ring of SCARA_21_CFG.rings) {
+      const ik = solveScara21IK(ring.x, ring.y, 0);
+      expect(ik.reachable).toBe(true);
+      const fk = solveScara21FK(ik.thetaLDeg, ik.thetaRDeg, 1);
+      expect(fk.reachable).toBe(true);
+      expect(fk.ee.x).toBeCloseTo(ring.x, 1);
+      expect(fk.ee.y).toBeCloseTo(ring.y, 1);
+    }
   });
 });

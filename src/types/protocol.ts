@@ -24,7 +24,8 @@ export type TxFrameType =
   // 2027 手动遥控挪车与 SBUS 10 通道监视
   | 'MANUAL_VEL'
   | 'REQ_RC'
-  // Phase 3/4 扩展草案帧（MOCK://STM32H7 已预置支持，待下位机按规范接入）
+  // Phase 3/4 扩展帧（2.1 并联 SCARA 统一 JSON 控制已接入实机固件）
+  | 'SCARA_CTRL'
   | 'SCARA_MOVE'
   | 'SCARA_ACTION'
   | 'FSM_CMD'
@@ -219,7 +220,83 @@ export interface TelemetryState {
   rcMode: RcControlMode;    // 控制归属模式 (RC_ESTOP > RC_MANUAL > AUTO/HOST_MANUAL)
 }
 
-/** 草案：并联 SCARA 机械臂实时状态（Phase 3 对接） */
+/** 2.1 并联 SCARA 控制轴选择（L=左轴 / R=右轴 / B=双轴） */
+export type ScaraCtrlAxis = 'L' | 'R' | 'B';
+
+/** 2.1 并联 SCARA 统一 JSON 下行控制动作枚举（SCARA_CTRL.data.action） */
+export type ScaraCtrlAction =
+  | 'status'
+  | 'disable'
+  | 'clear_err'
+  | 'stop'
+  | 'enable'
+  | 'jog'
+  | 'goto'
+  | 'xy'
+  | 'fold'
+  | 'unfold'
+  | 'save_zero'
+  | 'set_zoff'
+  | 'set_pid'
+  | 'run_action'
+  | 'tray';
+
+/** 2.1 并联 SCARA 下行控制参数（对齐 H7 json_protocol_dispatch.c SCARA_CTRL 契约） */
+export interface ScaraCtrlParams {
+  action: ScaraCtrlAction;
+  axis?: ScaraCtrlAxis;
+  deg?: number;
+  durS?: number;
+  lDeg?: number;
+  rDeg?: number;
+  xMm?: number;
+  yMm?: number;
+  confirm?: 0 | 1;
+  kp?: number;
+  kd?: number;
+  ki?: number;
+  actionId?: number;
+  slot?: 0 | 1 | 2 | 3;
+  moveMs?: number;
+}
+
+export const SCARA_FSM_LABELS: Record<number, { label: string; tone: 'neutral' | 'success' | 'cyan' | 'warning' | 'danger' }> = {
+  0: { label: 'INIT', tone: 'neutral' },
+  1: { label: 'DISABLED', tone: 'warning' },
+  2: { label: 'HOLD', tone: 'success' },
+  3: { label: 'MOVING', tone: 'cyan' },
+  4: { label: 'BENCH', tone: 'cyan' },
+  5: { label: 'FAULT', tone: 'danger' },
+};
+
+export const SCARA_RES_LABELS: Record<number, string> = {
+  0: 'OK',
+  1: '电机离线',
+  2: '未使能',
+  3: '故障锁止',
+  4: '写零需失能+确认',
+  5: '逆解/碰撞预检拒绝',
+  6: '200Hz 防撞软墙拦截',
+};
+
+export const SCARA_FAULT_LABELS: Record<number, string> = {
+  0: 'OK',
+  1: '左电机离线',
+  2: '右电机离线',
+  3: '左电机故障',
+  4: '右电机故障',
+  5: '电机过温',
+  6: '母线欠压',
+};
+
+export const SCARA_ONBOARD_ACTIONS: ReadonlyArray<{ id: 0 | 1 | 2 | 3; label: string; code: string }> = [
+  { id: 0, label: '转盘抓', code: 'pick_turntable' },
+  { id: 1, label: '复抓L1', code: 'place_recover_l1' },
+  { id: 2, label: '地面L1', code: 'place_ground_l1' },
+  { id: 3, label: '码垛L2', code: 'place_stack_l2' },
+];
+
+/** 并联 SCARA 机械臂实时状态（5Hz 自动推送或 SCARA_CTRL(status) 触发回推） */
 export interface ScaraState {
   j1Deg: number;
   j2Deg: number;
@@ -230,6 +307,31 @@ export interface ScaraState {
   homed: boolean;
   busy: boolean;
   faultCode: number;
+  // 2.1 双达妙 + 270° 储物盘扩展诊断字段（向后兼容旧帧）
+  fsm: number;
+  lastRes: number;
+  onlineL: boolean;
+  onlineR: boolean;
+  enL: boolean;
+  enR: boolean;
+  stateL: number;
+  stateR: number;
+  tauL: number;
+  tauR: number;
+  errL: number;
+  errR: number;
+  tempL: number;
+  tempR: number;
+  kp: number;
+  kd: number;
+  ki: number;
+  zoffL: number;
+  zoffR: number;
+  trayDeg: number;
+  foldedSafe: boolean;
+  guardHit: boolean;
+  actionId: number;
+  actionEtaS: number;
   updatedAtMs: number;
 }
 

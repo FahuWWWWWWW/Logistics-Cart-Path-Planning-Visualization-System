@@ -6,7 +6,7 @@ import {
   ConResetIcon,
 } from '../../components/icons/ConstructivismIcons';
 import ConSelect from '../../components/ui/ConSelect';
-import { SCARA_21_CFG, solveScara21IK } from '../../core/scaraKinematics';
+import { SCARA_21_CFG, solveScara21FK, solveScara21IK } from '../../core/scaraKinematics';
 import { ScaraManifestAction, ScaraManifestWaypoint } from '../../core/scaraManifest';
 import {
   computeFrontTrayDocking,
@@ -20,6 +20,8 @@ import {
   ScaraWorldBlocksState,
 } from '../../core/scaraMotion';
 import { usePlannerContext } from '../../contexts/PlannerContext';
+import { useComm } from '../../contexts/CommContext';
+import { useScaraState } from '../../core/telemetryStore';
 
 export const BLOCK_COLOR_STYLE: Record<ScaraBlockColor, { fill: string; stroke: string; tag: string }> = {
   red: { fill: '#e02424', stroke: '#ffd1d1', tag: '红' },
@@ -329,6 +331,25 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
   const [speedScale, setSpeedScale] = useState<0.5 | 1 | 2>(1);
   const [overrideTarget, setOverrideTarget] = useState<ScaraExternalTarget | null>(null);
 
+  // 实机 SCARA_STATE 实时跟随开关（连线并收到首个在线状态时自动切入，点选演练/步进/仿真工位时自动退回仿真态）
+  const { serial } = useComm();
+  const liveScara = useScaraState();
+  const hasLiveScara = Boolean(serial.isConnected && liveScara);
+  const [liveFollow, setLiveFollow] = useState<boolean>(false);
+  const autoEnteredLiveRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!hasLiveScara) {
+      autoEnteredLiveRef.current = false;
+      setLiveFollow(false);
+      return;
+    }
+    if (!autoEnteredLiveRef.current && !playing && !overrideTarget) {
+      autoEnteredLiveRef.current = true;
+      setLiveFollow(true);
+    }
+  }, [hasLiveScara, playing, overrideTarget]);
+
   const activeAction = actions.find((a) => a.id === selectedActionId) ?? actions[0];
   const safeStepIdx = Math.min(stepIdx, Math.max(0, (activeAction?.steps.length ?? 1) - 1));
   const curStep = activeAction?.steps[safeStepIdx] ?? BUILTIN_STEP_ACTIONS[0].steps[0];
@@ -355,6 +376,7 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
     if (!externalTarget || externalTarget.nonce === lastExtNonceRef.current) return;
     lastExtNonceRef.current = externalTarget.nonce;
     setPlaying(false);
+    setLiveFollow(false);
     setOverrideTarget(externalTarget);
   }, [externalTarget]);
 
@@ -543,21 +565,56 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
     }
   }, [playing, motionPhase, activeAction, overrideTarget]);
 
-  const ik = useMemo(
-    () => solveScara21IK(animPose.x_mm, animPose.y_mm, activeBranch),
-    [animPose.x_mm, animPose.y_mm, activeBranch]
-  );
+  const isLiveMode = liveFollow && hasLiveScara && liveScara !== null;
+
+  const displayPose = useMemo<Scara4DofPose>(() => {
+    if (!isLiveMode || !liveScara) return animPose;
+    const fk = solveScara21FK(liveScara.j1Deg, liveScara.j2Deg, 1);
+    const ex = fk.reachable ? fk.ee.x : liveScara.xMm;
+    const ey = fk.reachable ? fk.ee.y : liveScara.yMm;
+    return {
+      x_mm: ex,
+      y_mm: ey,
+      z_mm: liveScara.zMm,
+      liftServoDeg: animPose.liftServoDeg,
+      trayServoDeg: liveScara.trayDeg,
+      gripperRatio: liveScara.gripperOpen ? 0.2 : 0.9,
+    };
+  }, [isLiveMode, liveScara, animPose]);
+
+  // 实机跟随模式下将实测位姿实时同步给右侧 XZ 正视图
+  useEffect(() => {
+    if (!isLiveMode || !liveScara) return;
+    onLiveFrameRef.current?.({
+      pose: displayPose,
+      phase: liveScara.busy ? 'move' : 'idle',
+      branch: 0,
+      source: 'deck',
+      sceneKind: 'rings',
+      label: `LIVE M1=${liveScara.j1Deg.toFixed(1)}° M2=${liveScara.j2Deg.toFixed(1)}°`,
+      blocks: liveBlocks,
+      trail: [],
+    });
+  }, [isLiveMode, liveScara, displayPose, liveBlocks]);
+
+  const ik = useMemo(() => {
+    if (isLiveMode && liveScara) {
+      const fk = solveScara21FK(liveScara.j1Deg, liveScara.j2Deg, 1);
+      if (fk.reachable) return fk;
+    }
+    return solveScara21IK(displayPose.x_mm, displayPose.y_mm, activeBranch);
+  }, [isLiveMode, liveScara, displayPose.x_mm, displayPose.y_mm, activeBranch]);
 
   // 真实 STEP 储物盘中心位于载台正下方 (0, 82)，三托杯半径 63mm：
-  // 旋转角使用连续插值的 animPose.trayServoDeg，托杯与轮辐平滑旋转到位
+  // 旋转角使用连续插值的 displayPose.trayServoDeg，托杯与轮辐平滑旋转到位
   const trayCx = 0;
   const trayCy = 82;
   const trayCupR = 63;
-  const trayDisplayDeg = normalizeDeg360(animPose.trayServoDeg);
-  const frontDock = useMemo(() => computeFrontTrayDocking(animPose.trayServoDeg), [animPose.trayServoDeg]);
+  const trayDisplayDeg = normalizeDeg360(displayPose.trayServoDeg);
+  const frontDock = useMemo(() => computeFrontTrayDocking(displayPose.trayServoDeg), [displayPose.trayServoDeg]);
   const trayCups = [1, 2, 3].map((slot) => {
     const baseOffsetDeg = -90 * slot;
-    const worldAngleDeg = 90 - (baseOffsetDeg + animPose.trayServoDeg);
+    const worldAngleDeg = 90 - (baseOffsetDeg + displayPose.trayServoDeg);
     const rad = (worldAngleDeg * Math.PI) / 180;
     const x = trayCx + Math.cos(rad) * trayCupR;
     const y = trayCy + Math.sin(rad) * trayCupR;
@@ -565,9 +622,15 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
     return { slot, x, y, isDocked };
   });
 
-  const liftRatio = Math.max(0, Math.min(1, (animPose.liftServoDeg - 15) / (120 - 15)));
-  const isMoving = motionPhase === 'lift' || motionPhase === 'move' || motionPhase === 'descend';
-  const phaseBadge = PHASE_BADGE[motionPhase];
+  const liftRatio = Math.max(0, Math.min(1, (displayPose.liftServoDeg - 15) / (120 - 15)));
+  const isMoving = isLiveMode ? Boolean(liveScara?.busy) : motionPhase === 'lift' || motionPhase === 'move' || motionPhase === 'descend';
+  const phaseBadge = isLiveMode && liveScara
+    ? liveScara.guardHit
+      ? { label: '⚠ GUARD_WALL', bg: '#cc0000', fg: '#ffd166' }
+      : liveScara.foldedSafe
+        ? { label: '✓ 300×300 SAFE', bg: '#166534', fg: '#f2e8d5' }
+        : { label: '● LIVE 实机', bg: '#22a06b', fg: '#141414' }
+    : PHASE_BADGE[motionPhase];
 
   return (
     <section
@@ -605,17 +668,31 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            disabled={!hasLiveScara}
+            onClick={() => {
+              setPlaying(false);
+              setOverrideTarget(null);
+              setLiveFollow((v) => !v);
+            }}
+            className={`wb-btn !py-1 !px-2 text-[10px] font-mono-num font-black ${isLiveMode ? 'wb-btn-primary' : ''}`}
+            title={hasLiveScara ? '切换孪生视图跟随 H7 实测 SCARA_STATE 或本地动作组演练' : '连接 H7 并收到 SCARA_STATE 后可用'}
+          >
+            {isLiveMode ? '● LIVE' : 'SIM'}
+          </button>
           <ConSelect
             value={activeAction?.id ?? ''}
             onChange={(v) => {
               setOverrideTarget(null);
+              setLiveFollow(false);
               setSelectedActionId(v);
               setStepIdx(0);
               setPlaying(false);
             }}
             size="sm"
             preferredPlacement="top"
-            className="w-[190px] font-mono-num"
+            className="w-[172px] font-mono-num"
             ariaLabel="选择SCARA演示动作组"
             options={actions.map((a, i) => ({
               value: a.id,
@@ -636,6 +713,7 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
             type="button"
             onClick={() => {
               setOverrideTarget(null);
+              setLiveFollow(false);
               setPlaying((p) => !p);
             }}
             className={`wb-btn !py-1 !px-2 text-[10.5px] ${playing ? 'wb-btn-primary' : 'wb-btn-cyan'}`}
@@ -649,6 +727,7 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
               type="button"
               onClick={() => {
                 setOverrideTarget(null);
+                setLiveFollow(false);
                 setPlaying(false);
                 setStepIdx((i) => (i - 1 + (activeAction?.steps.length ?? 1)) % (activeAction?.steps.length ?? 1));
               }}
@@ -661,6 +740,7 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
               type="button"
               onClick={() => {
                 setOverrideTarget(null);
+                setLiveFollow(false);
                 setPlaying(false);
                 setStepIdx((i) => (i + 1) % (activeAction?.steps.length ?? 1));
               }}
@@ -673,6 +753,7 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
               type="button"
               onClick={() => {
                 setOverrideTarget(null);
+                setLiveFollow(false);
                 setPlaying(false);
                 setStepIdx(0);
               }}
@@ -900,11 +981,11 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
 
             {/* 末端执行器 + 动态开合机械钳口（随 gripperRatio 张开/夹紧 + dwell 脉冲环） */}
             {(() => {
-              const ex = sx(animPose.x_mm);
-              const ey = sy(animPose.y_mm);
-              const jawOffset = 9.5 - animPose.gripperRatio * 4.2;
+              const ex = sx(displayPose.x_mm);
+              const ey = sy(displayPose.y_mm);
+              const jawOffset = 9.5 - displayPose.gripperRatio * 4.2;
               const eeFill =
-                animPose.gripperRatio > 0.72 ? '#cc0000' : animPose.gripperRatio < 0.25 ? '#d4a843' : '#f2e8d5';
+                displayPose.gripperRatio > 0.72 ? '#cc0000' : displayPose.gripperRatio < 0.25 ? '#d4a843' : '#f2e8d5';
               return (
                 <g>
                   {motionPhase === 'dwell' && (
@@ -962,6 +1043,19 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
               style={{ backgroundColor: phaseBadge.bg, color: phaseBadge.fg, border: '1.5px solid #141414' }}
             >
               {phaseBadge.label}
+            </div>
+          )}
+          {/* 实机 M1/M2 角读数标章（左下） */}
+          {isLiveMode && liveScara && (
+            <div
+              className="pointer-events-none absolute bottom-1.5 left-1.5 px-1.5 py-0.5 text-[9px] font-mono-num font-black tabular-nums"
+              style={{
+                backgroundColor: 'rgba(26,26,26,0.9)',
+                color: '#4ade80',
+                border: '1.5px solid #4ade80',
+              }}
+            >
+              M1 {liveScara.j1Deg.toFixed(1)}° · M2 {liveScara.j2Deg.toFixed(1)}°
             </div>
           )}
           <div

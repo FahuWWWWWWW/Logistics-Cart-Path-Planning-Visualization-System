@@ -29,6 +29,12 @@ function isAlwaysAllowedTxLine(line, priority = false) {
     if (type === 'LIDAR_CTRL' && parsed?.data?.action === 'status') {
       return true;
     }
+    if (type === 'SCARA_CTRL') {
+      const act = String(parsed?.data?.action || '').toLowerCase();
+      if (act === 'status' || act === 'disable' || act === 'clear_err' || act === 'stop') {
+        return true;
+      }
+    }
   } catch {
     // 非法 JSON 仍交由主控检查拦截
   }

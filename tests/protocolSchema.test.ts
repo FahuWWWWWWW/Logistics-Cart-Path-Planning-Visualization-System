@@ -304,4 +304,70 @@ describe('protocolSchema 协议解析与防崩溃校验', () => {
     expect(isRcOverrideMode('HOST_MANUAL')).toBe(false);
     expect(normalizeRcMode('UNKNOWN_STR')).toBe('AUTO');
   });
+
+  it('parseScaraStateData 完整解析双达妙诊断字段并向后兼容旧帧；validateOutgoingFrame 严格拦截非法 SCARA_CTRL', () => {
+    const legacy = parseScaraStateData({ j1_deg: 10, j2_deg: 20, x_mm: 0, y_mm: 245 });
+    expect(legacy.j1Deg).toBe(10);
+    expect(legacy.onlineL).toBe(false);
+    expect(legacy.fsm).toBe(0);
+
+    const full = parseScaraStateData({
+      j1_deg: 90,
+      j2_deg: 90,
+      z_mm: 90,
+      x_mm: 0,
+      y_mm: 250.2,
+      gripper_open: true,
+      homed: true,
+      busy: false,
+      fault_code: 0,
+      fsm: 2,
+      last_res: 6,
+      online_l: 1,
+      online_r: 1,
+      en_l: 1,
+      en_r: 0,
+      state_l: 1,
+      state_r: 0,
+      tau_l: 0.05,
+      tau_r: -0.04,
+      err_l: 0.12,
+      err_r: -0.08,
+      temp_l: 28,
+      temp_r: 27,
+      kp: 15.0,
+      kd: 1.0,
+      ki: 0.8,
+      zoff_l: 90,
+      zoff_r: 90,
+      tray_deg: 180,
+      folded_safe: 1,
+      guard_hit: 1,
+      action_id: 2,
+      action_eta_s: 1.25,
+    });
+    expect(full.fsm).toBe(2);
+    expect(full.lastRes).toBe(6);
+    expect(full.onlineL).toBe(true);
+    expect(full.enL).toBe(true);
+    expect(full.enR).toBe(false);
+    expect(full.tauL).toBeCloseTo(0.05);
+    expect(full.tempL).toBe(28);
+    expect(full.kp).toBeCloseTo(15.0);
+    expect(full.trayDeg).toBe(180);
+    expect(full.foldedSafe).toBe(true);
+    expect(full.guardHit).toBe(true);
+    expect(full.actionId).toBe(2);
+    expect(full.actionEtaS).toBeCloseTo(1.25);
+
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'status' }).ok).toBe(true);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'save_zero', axis: 'B', confirm: 0 }).ok).toBe(false);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'save_zero', axis: 'B', confirm: 1 }).ok).toBe(true);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'set_pid', kp: 95, kd: 1, ki: 0.8 }).ok).toBe(false);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'set_pid', kp: 15, kd: 1, ki: 0.8 }).ok).toBe(true);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'run_action', action_id: 4 }).ok).toBe(false);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'tray', slot: 3, move_ms: 220 }).ok).toBe(true);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'tray', slot: 9 }).ok).toBe(false);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'bogus' }).ok).toBe(false);
+  });
 });

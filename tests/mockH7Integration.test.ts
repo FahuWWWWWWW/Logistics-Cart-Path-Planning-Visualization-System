@@ -414,4 +414,84 @@ describe('SerialBridge + MOCK://STM32H7 + QrSerialBridge 全链路协议集成�
     expect(receivedFrames).toEqual(['TELEMETRY', 'ACK']);
     expect(loggedTypes).toEqual(['ACK']);
   });
+
+  it('SCARA_CTRL 全链路闭环：使能/点动/XY预检/写零强校验/PID/储物盘/动作组、RC拦截、急停卸力与5Hz日志过滤', async () => {
+    const bridge = await createFastMockBridge();
+    const frames: Array<{ type: string; data: Record<string, any> }> = [];
+    bridge.onRxLine((line: string) => {
+      const p = parseIncomingProtocolLine(line);
+      if (p.ok && p.frame) frames.push(p.frame);
+    });
+
+    // 1) 查态 + 写零强校验（使能态拒绝 save_zero）
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'status' });
+    expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.fsm).toBe(2);
+
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'save_zero', axis: 'B', confirm: 1 });
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.status).toBe(1);
+    expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.last_res).toBe(4);
+
+    // 2) 卸力后写零通过，再使能
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'disable', axis: 'B' });
+    expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.en_l).toBe(0);
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'save_zero', axis: 'B', confirm: 1 });
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.status).toBe(0);
+
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'enable', axis: 'B' });
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'jog', axis: 'L', deg: 10, dur_s: 0.6 });
+    expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.j1_deg).toBeCloseTo(100, 1);
+
+    // 3) XY 合法与超界拦截 + 折叠/展臂 + PID + 储物盘 + 板载动作
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'xy', x_mm: 0, y_mm: 245, dur_s: 0 });
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.status).toBe(0);
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'xy', x_mm: 0, y_mm: 520, dur_s: 0 });
+    expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.last_res).toBe(5);
+    expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.guard_hit).toBe(1);
+
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'fold' });
+    expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.folded_safe).toBe(1);
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'unfold' });
+    expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.folded_safe).toBe(0);
+
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'set_pid', kp: 18, kd: 1.2, ki: 0.9 });
+    expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.kp).toBeCloseTo(18, 1);
+
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'tray', slot: 2, move_ms: 220 });
+    expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.tray_deg).toBe(180);
+
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'run_action', action_id: 0 });
+    expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.action_id).toBe(0);
+
+    // 4) RC_MANUAL 拦截运动指令但放行 status / disable / stop
+    bridge.mockDevice.rcState.online = 1;
+    bridge.mockDevice.rcState.mode = 'RC_MANUAL';
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'xy', x_mm: 0, y_mm: 245 });
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.msg).toBe('rc_override_active');
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'status' });
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.status).toBe(0);
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'stop' });
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.status).toBe(0);
+
+    // 5) EMERGENCY_STOP 双达妙即时卸力
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'enable', axis: 'B' }); // 仍在 RC 拦截
+    bridge.mockDevice.rcState.mode = 'AUTO';
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'enable', axis: 'B' });
+    await bridge.sendJsonFrame('EMERGENCY_STOP', {}, true);
+    const estopScara = [...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data;
+    expect(estopScara?.en_l).toBe(0);
+    expect(estopScara?.en_r).toBe(0);
+    expect(estopScara?.fsm).toBe(1);
+
+    // 6) H7SerialClient 过滤 5Hz SCARA_STATE 日志但保留帧回调
+    const client = new H7SerialClient();
+    const receivedTypes: string[] = [];
+    const loggedTypes: string[] = [];
+    client.onFrame((f) => receivedTypes.push(f.type));
+    client.onLog((e) => loggedTypes.push(e.frameType ?? ''));
+    const handleIncomingLine = (client as any).handleIncomingLine.bind(client);
+    handleIncomingLine('{"ver":"1.0.0","type":"SCARA_STATE","seq":0,"ts":123,"data":{"j1_deg":90,"j2_deg":90}}');
+    handleIncomingLine('{"ver":"1.0.0","type":"ACK","seq":1,"ts":124,"data":{"status":0,"msg":"ok"}}');
+    expect(receivedTypes).toEqual(['SCARA_STATE', 'ACK']);
+    expect(loggedTypes).toEqual(['ACK']);
+  });
 });

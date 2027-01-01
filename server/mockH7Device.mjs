@@ -78,17 +78,41 @@ export class MockH7Device {
       segs: [],
     };
 
-    // Phase 3 草案：并联 SCARA 状态
+    // 2.1 并联 SCARA 双达妙 & 270° 储物盘仿真状态
     this.scara = {
       x_mm: 0,
-      y_mm: 160,
-      z_mm: 100,
-      j1_deg: 0,
-      j2_deg: 0,
+      y_mm: 250.2,
+      z_mm: 90,
+      j1_deg: 90.0,
+      j2_deg: 90.0,
       gripper_open: true,
       homed: true,
       busy: false,
       fault_code: 0,
+      fsm: 2, // HOLD
+      last_res: 0,
+      online_l: 1,
+      online_r: 1,
+      en_l: 1,
+      en_r: 1,
+      state_l: 1,
+      state_r: 1,
+      tau_l: 0.05,
+      tau_r: -0.04,
+      err_l: 0.0,
+      err_r: 0.0,
+      temp_l: 28,
+      temp_r: 27,
+      kp: 15.0,
+      kd: 1.0,
+      ki: 0.8,
+      zoff_l: 0.0,
+      zoff_r: 0.0,
+      tray_deg: 0.0,
+      folded_safe: 0,
+      guard_hit: 0,
+      action_id: 0,
+      action_eta_s: 0.0,
     };
 
     // Phase 4 草案：整车状态机联锁状态
@@ -396,7 +420,14 @@ export class MockH7Device {
         this.activeMotion = null;
         this.manualVel = { vx: 0, vy: 0, wz: 0, frame: 'body', expiresAtMs: 0 };
         this.matchPhase = 3; // ERROR / 保护
+        // 双达妙即时卸力
         this.scara.busy = false;
+        this.scara.en_l = 0;
+        this.scara.en_r = 0;
+        this.scara.fsm = 1; // DISABLED
+        this.scara.tau_l = 0;
+        this.scara.tau_r = 0;
+        this.scara.action_eta_s = 0;
         this.fsm = {
           state: 'FAULT',
           step_idx: this.fsm.step_idx,
@@ -407,6 +438,7 @@ export class MockH7Device {
         };
         this.emitAck(seq, true, 'estop executed', { cmd: 'EMERGENCY_STOP' });
         this.emitTelemetry();
+        this.emitFrame('SCARA_STATE', { ...this.scara });
         this.emitFrame('FSM_STATE', { ...this.fsm });
         break;
 
@@ -777,6 +809,263 @@ export class MockH7Device {
           }
         } else {
           this.emitAck(seq, false, 'unknown lidar_ctrl action', { cmd: 'LIDAR_CTRL' });
+        }
+        break;
+      }
+
+      // ===== 2.1 并联 SCARA 统一 JSON 控制 (SCARA_CTRL) =====
+      case 'SCARA_CTRL': {
+        const action = String(d.action ?? '').trim().toLowerCase();
+        const rawAxis = String(d.axis ?? 'B').toUpperCase();
+        const axis = rawAxis === 'L' || rawAxis === '1' ? 'L' : rawAxis === 'R' || rawAxis === '2' ? 'R' : 'B';
+        const hitL = axis === 'L' || axis === 'B';
+        const hitR = axis === 'R' || axis === 'B';
+        const isSafe = action === 'status' || action === 'disable' || action === 'clear_err' || action === 'stop';
+
+        if (!isSafe && this.isRcOverride()) {
+          this.emitAck(seq, false, 'rc_override_active', { cmd: 'SCARA_CTRL', action });
+          break;
+        }
+
+        const updateFkApprox = () => {
+          const l1 = 145.0;
+          const l2 = 255.0;
+          const tl = (this.scara.j1_deg * Math.PI) / 180;
+          const tr = (this.scara.j2_deg * Math.PI) / 180;
+          const xl = -100 + l1 * Math.cos(tl);
+          const yl = l1 * Math.sin(tl);
+          const xr = 100 + l1 * Math.cos(tr);
+          const yr = l1 * Math.sin(tr);
+          const dx = xr - xl;
+          const dy = yr - yl;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 1e-3 && dist < 2 * l2) {
+            const a = dist * 0.5;
+            const h = Math.sqrt(Math.max(0, l2 * l2 - a * a));
+            const mx = (xl + xr) * 0.5;
+            const my = (yl + yr) * 0.5;
+            this.scara.x_mm = Number((mx - (h * dy) / dist).toFixed(1));
+            this.scara.y_mm = Number((my + (h * dx) / dist).toFixed(1));
+          }
+        };
+
+        const emitScaraOk = (msg) => {
+          this.emitAck(seq, true, msg, { cmd: 'SCARA_CTRL', action });
+          this.emitFrame('SCARA_STATE', { ...this.scara }, seq);
+        };
+
+        const emitScaraErr = (msg, lastRes) => {
+          if (lastRes !== undefined) this.scara.last_res = lastRes;
+          this.emitAck(seq, false, msg, { cmd: 'SCARA_CTRL', action });
+          this.emitFrame('SCARA_STATE', { ...this.scara }, seq);
+        };
+
+        switch (action) {
+          case 'status':
+            emitScaraOk('scara status ok');
+            break;
+          case 'disable':
+            if (hitL) {
+              this.scara.en_l = 0;
+              this.scara.tau_l = 0;
+            }
+            if (hitR) {
+              this.scara.en_r = 0;
+              this.scara.tau_r = 0;
+            }
+            this.scara.busy = false;
+            this.scara.action_eta_s = 0;
+            this.scara.fsm = this.scara.en_l || this.scara.en_r ? 2 : 1;
+            this.scara.last_res = 0;
+            emitScaraOk(`scara disabled (${axis})`);
+            break;
+          case 'enable':
+            if (hitL) this.scara.en_l = 1;
+            if (hitR) this.scara.en_r = 1;
+            this.scara.fsm = this.scara.fault_code ? 5 : 2;
+            this.scara.last_res = 0;
+            emitScaraOk(`scara enabled (${axis})`);
+            break;
+          case 'clear_err':
+            this.scara.fault_code = 0;
+            this.scara.guard_hit = 0;
+            this.scara.state_l = this.scara.en_l ? 1 : 0;
+            this.scara.state_r = this.scara.en_r ? 1 : 0;
+            this.scara.last_res = 0;
+            this.scara.fsm = this.scara.en_l || this.scara.en_r ? 2 : 1;
+            emitScaraOk('scara error cleared');
+            break;
+          case 'stop':
+            this.scara.busy = false;
+            this.scara.action_eta_s = 0;
+            this.scara.fsm = this.scara.en_l || this.scara.en_r ? 2 : 1;
+            this.scara.last_res = 0;
+            emitScaraOk('scara stopped and held');
+            break;
+          case 'jog': {
+            if ((hitL && !this.scara.en_l) || (hitR && !this.scara.en_r)) {
+              emitScaraErr('axis_not_enabled', 2);
+              break;
+            }
+            const deg = Number(d.deg ?? 0);
+            if (!Number.isFinite(deg)) {
+              emitScaraErr('invalid_deg', 5);
+              break;
+            }
+            if (hitL) this.scara.j1_deg = Number((this.scara.j1_deg + deg).toFixed(2));
+            if (hitR) this.scara.j2_deg = Number((this.scara.j2_deg + deg).toFixed(2));
+            this.scara.folded_safe = 0;
+            this.scara.guard_hit = 0;
+            this.scara.last_res = 0;
+            this.scara.fsm = 2;
+            updateFkApprox();
+            emitScaraOk(`scara jog ${deg >= 0 ? '+' : ''}${deg.toFixed(1)}deg (${axis})`);
+            break;
+          }
+          case 'goto': {
+            if (!this.scara.en_l || !this.scara.en_r) {
+              emitScaraErr('axis_not_enabled', 2);
+              break;
+            }
+            const lDeg = Number(d.l_deg);
+            const rDeg = Number(d.r_deg);
+            if (!Number.isFinite(lDeg) || !Number.isFinite(rDeg)) {
+              emitScaraErr('invalid_goto_angles', 5);
+              break;
+            }
+            this.scara.j1_deg = Number(lDeg.toFixed(2));
+            this.scara.j2_deg = Number(rDeg.toFixed(2));
+            this.scara.folded_safe = 0;
+            this.scara.guard_hit = 0;
+            this.scara.last_res = 0;
+            this.scara.fsm = 2;
+            updateFkApprox();
+            emitScaraOk(`scara goto (${lDeg.toFixed(1)}, ${rDeg.toFixed(1)})`);
+            break;
+          }
+          case 'xy': {
+            if (!this.scara.en_l || !this.scara.en_r) {
+              emitScaraErr('axis_not_enabled', 2);
+              break;
+            }
+            const x = Number(d.x_mm);
+            const y = Number(d.y_mm);
+            const rL = Math.hypot(x + 100, y);
+            const rR = Math.hypot(x - 100, y);
+            if (!Number.isFinite(x) || !Number.isFinite(y) || rL < 110 || rL > 400 || rR < 110 || rR > 400) {
+              this.scara.guard_hit = 1;
+              emitScaraErr('ik_unreachable_or_collision', 5);
+              break;
+            }
+            const l1 = 145.0;
+            const l2 = 255.0;
+            const al = Math.acos(clamp((l1 * l1 + rL * rL - l2 * l2) / (2 * l1 * rL), -1, 1));
+            const ar = Math.acos(clamp((l1 * l1 + rR * rR - l2 * l2) / (2 * l1 * rR), -1, 1));
+            this.scara.x_mm = Number(x.toFixed(1));
+            this.scara.y_mm = Number(y.toFixed(1));
+            this.scara.j1_deg = Number(((Math.atan2(y, x + 100) + al) * RAD_TO_DEG).toFixed(2));
+            this.scara.j2_deg = Number(((Math.atan2(y, x - 100) - ar) * RAD_TO_DEG).toFixed(2));
+            this.scara.folded_safe = 0;
+            this.scara.guard_hit = 0;
+            this.scara.last_res = 0;
+            this.scara.fsm = 2;
+            emitScaraOk(`scara xy (${x.toFixed(1)}, ${y.toFixed(1)})`);
+            break;
+          }
+          case 'fold':
+            if (!this.scara.en_l || !this.scara.en_r) {
+              emitScaraErr('axis_not_enabled', 2);
+              break;
+            }
+            this.scara.x_mm = 0;
+            this.scara.y_mm = 100;
+            this.scara.j1_deg = 165.0;
+            this.scara.j2_deg = 15.0;
+            this.scara.folded_safe = 1;
+            this.scara.guard_hit = 0;
+            this.scara.last_res = 0;
+            this.scara.fsm = 2;
+            emitScaraOk('scara folded safe');
+            break;
+          case 'unfold':
+            if (!this.scara.en_l || !this.scara.en_r) {
+              emitScaraErr('axis_not_enabled', 2);
+              break;
+            }
+            this.scara.x_mm = 0;
+            this.scara.y_mm = 250.2;
+            this.scara.j1_deg = 90.0;
+            this.scara.j2_deg = 90.0;
+            this.scara.folded_safe = 0;
+            this.scara.guard_hit = 0;
+            this.scara.last_res = 0;
+            this.scara.fsm = 2;
+            emitScaraOk('scara unfolded');
+            break;
+          case 'save_zero': {
+            if (Number(d.confirm) !== 1 || (hitL && this.scara.en_l) || (hitR && this.scara.en_r)) {
+              emitScaraErr('save_zero_requires_disabled_and_confirm', 4);
+              break;
+            }
+            if (hitL) this.scara.zoff_l = 0;
+            if (hitR) this.scara.zoff_r = 0;
+            this.scara.homed = true;
+            this.scara.last_res = 0;
+            emitScaraOk(`scara zero saved (${axis})`);
+            break;
+          }
+          case 'set_zoff':
+            if (Number.isFinite(Number(d.l_deg))) this.scara.zoff_l = Number(Number(d.l_deg).toFixed(2));
+            if (Number.isFinite(Number(d.r_deg))) this.scara.zoff_r = Number(Number(d.r_deg).toFixed(2));
+            this.scara.last_res = 0;
+            emitScaraOk('scara zoff updated');
+            break;
+          case 'set_pid':
+            if (Number.isFinite(Number(d.kp))) this.scara.kp = clamp(Number(d.kp), 0, 80);
+            if (Number.isFinite(Number(d.kd))) this.scara.kd = clamp(Number(d.kd), 0, 4.5);
+            if (Number.isFinite(Number(d.ki))) this.scara.ki = clamp(Number(d.ki), 0, 5);
+            this.scara.last_res = 0;
+            emitScaraOk(`scara pid updated (${this.scara.kp}/${this.scara.kd}/${this.scara.ki})`);
+            break;
+          case 'run_action': {
+            if (!this.scara.en_l || !this.scara.en_r) {
+              emitScaraErr('axis_not_enabled', 2);
+              break;
+            }
+            const aid = Math.trunc(Number(d.action_id ?? 0));
+            if (aid < 0 || aid > 3) {
+              emitScaraErr('invalid_action_id', 5);
+              break;
+            }
+            this.scara.action_id = aid;
+            this.scara.action_eta_s = 1.6;
+            this.scara.fsm = 3;
+            this.scara.busy = false;
+            this.scara.last_res = 0;
+            if (aid === 0) {
+              this.scara.tray_deg = 90;
+              this.picked += 1;
+            } else {
+              this.scara.tray_deg = 180;
+              this.placed += 1;
+            }
+            emitScaraOk(`scara run_action ${aid}`);
+            break;
+          }
+          case 'tray': {
+            if (d.slot !== undefined) {
+              const slot = Math.max(0, Math.min(3, Math.trunc(Number(d.slot))));
+              this.scara.tray_deg = slot * 90;
+            } else if (Number.isFinite(Number(d.deg))) {
+              this.scara.tray_deg = Number(clamp(Number(d.deg), 0, 270).toFixed(1));
+            }
+            this.scara.last_res = 0;
+            emitScaraOk(`scara tray ${this.scara.tray_deg}deg`);
+            break;
+          }
+          default:
+            emitScaraErr(`unknown scara_ctrl action: ${action}`, 5);
+            break;
         }
         break;
       }
