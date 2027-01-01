@@ -978,9 +978,9 @@ export class MockH7Device {
               break;
             }
             this.scara.x_mm = 0;
-            this.scara.y_mm = 100;
-            this.scara.j1_deg = 165.0;
-            this.scara.j2_deg = 15.0;
+            this.scara.y_mm = 89.6;
+            this.scara.j1_deg = 270.0;
+            this.scara.j2_deg = -90.0;
             this.scara.folded_safe = 1;
             this.scara.guard_hit = 0;
             this.scara.last_res = 0;

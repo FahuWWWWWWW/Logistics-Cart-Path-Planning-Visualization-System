@@ -16,7 +16,7 @@ export const SCARA_21_CFG = {
   minTransDeg: 15.0, // 最小允许传动角 (°)
   guardClearMm: 5.0, // 200Hz 防撞软墙最小净空阈值 (mm)
   // 2.1 赛场典型参考几何 (mm)
-  foldPoint: { x: 0, y: 100 },
+  foldPoint: { x: 0, y: 89.6 },
   rings: [
     { id: 1, label: '左环 1', x: -150, y: 245 },
     { id: 2, label: '中环 2', x: 0, y: 245 },

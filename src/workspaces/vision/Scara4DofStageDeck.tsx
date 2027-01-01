@@ -100,10 +100,11 @@ interface DemoAction {
 }
 
 function buildStaggeredFoldActions(): DemoAction[] {
-  const foldIk = solveScara21IK(0, 100, 3); // SCARA_BRANCH_II: fl≈-80.82°, fr≈-99.18°
   const workIk = solveScara21IK(0, 200, 0); // SCARA_BRANCH_OO: wl≈+134.86°(连续-225.14°), wr≈+45.14°
-  const fl = foldIk.thetaLDeg;
-  const fr = foldIk.thetaRDeg;
+  const fl = -90; // 与固件 +270.0° 物理等价（双大臂垂直平行），沿 -180° 外侧向 midL=-245° 连续插值
+  const fr = -90;
+  const foldFk = solveScara21FK(fl, fr, 1);
+  const foldY = Number(foldFk.ee.y.toFixed(1));
   const wlCont = workIk.thetaLDeg > 0 ? workIk.thetaLDeg - 360 : workIk.thetaLDeg;
   const wr = workIk.thetaRDeg;
   const midL = 115 - 360; // -245°: 左臂沿 -180° 外侧绕至 +115° 避奇异，右臂保持 fr
@@ -124,14 +125,14 @@ function buildStaggeredFoldActions(): DemoAction[] {
         {
           step: 1,
           x_mm: 0,
-          y_mm: 100,
+          y_mm: foldY,
           z_mm: 90,
           dwell_s: 0.25,
           gripper: 'NONE',
           traySlot: 0,
           trayServoDeg: 0,
           liftServoDeg: 15,
-          label: '检具收拢起点(II)',
+          label: '检具收拢起点(270/-90)',
           jointTarget: { tlDeg: fl, trDeg: fr },
         },
         {
@@ -200,14 +201,14 @@ function buildStaggeredFoldActions(): DemoAction[] {
         {
           step: 3,
           x_mm: 0,
-          y_mm: 100,
+          y_mm: foldY,
           z_mm: 90,
           dwell_s: 0.35,
           gripper: 'NONE',
           traySlot: 0,
           trayServoDeg: 0,
           liftServoDeg: 15,
-          label: '检具框收拢到位(II)',
+          label: '检具框收拢到位(270/-90)',
           jointTarget: { tlDeg: fl, trDeg: fr },
         },
       ],

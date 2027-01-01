@@ -52,13 +52,11 @@ describe('2.1 并联五连杆 SCARA 运动学与可达性校验', () => {
   });
 
   it('2.1 错峰展开 / 检具框收拢三关键点连续关节角可达无碰撞', () => {
-    const fold = solveScara21IK(0, 100, 3);
     const work = solveScara21IK(0, 200, 0);
-    expect(fold.reachable).toBe(true);
     expect(work.reachable).toBe(true);
 
-    const fl = fold.thetaLDeg;
-    const fr = fold.thetaRDeg;
+    const fl = -90; // 与固件 +270.0° 物理等价，沿 -180° 外侧向 midL=-245° 连续插值
+    const fr = -90;
     const wlCont = work.thetaLDeg > 0 ? work.thetaLDeg - 360 : work.thetaLDeg;
     const wr = work.thetaRDeg;
     const midL = 115 - 360;
@@ -77,7 +75,8 @@ describe('2.1 并联五连杆 SCARA 运动学与可达性校验', () => {
 
     const foldFk = solveScara21FK(fl, fr, 1);
     expect(foldFk.ee.x).toBeCloseTo(0, 1);
-    expect(foldFk.ee.y).toBeCloseTo(100, 1);
+    expect(foldFk.ee.y).toBeCloseTo(89.57, 1);
+    expect(foldFk.elbowL!.y - SCARA_21_CFG.elbowR).toBeGreaterThanOrEqual(-175 + 8.9);
 
     const workFk = solveScara21FK(wlCont, wr, 1);
     expect(workFk.ee.x).toBeCloseTo(0, 1);
