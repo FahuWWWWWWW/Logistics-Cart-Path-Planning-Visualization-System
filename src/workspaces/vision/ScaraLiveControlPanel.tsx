@@ -5,7 +5,6 @@ import {
   Crosshair,
   FolderClosed,
   Lock,
-  Play,
   Power,
   RefreshCw,
   RotateCcw,
@@ -18,7 +17,6 @@ import {
 import {
   SCARA_FAULT_LABELS,
   SCARA_FSM_LABELS,
-  SCARA_ONBOARD_ACTIONS,
   SCARA_RES_LABELS,
   ScaraCtrlAxis,
 } from '../../types';
@@ -712,17 +710,17 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
             title="2.1 错峰收拢进 300×300 检具框"
           >
             <FolderClosed className="w-3 h-3" />
-            <span>错峰折叠</span>
+            <span>半错峰收拢</span>
           </button>
           <button
             type="button"
             disabled={!canMotion}
             onClick={() => void serial.sendScaraCtrl({ action: 'unfold' })}
             className="wb-btn !py-1 text-[9.5px] justify-center"
-            title="展臂至作业待命位"
+            title="半错峰展臂至作业待命位（~1.3s，自动归 0° 避让）"
           >
             <UnfoldVertical className="w-3 h-3" />
-            <span>展臂</span>
+            <span>半错峰展臂</span>
           </button>
         </div>
 
@@ -743,30 +741,6 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
                 }`}
               >
                 {s.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* 4 组板载动作 trigger */}
-        <div className="pt-1 border-t space-y-1" style={{ borderColor: 'var(--border-subtle)' }}>
-          <div className="text-[9.5px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-            板载动作组演示 (run_action 0..3)
-          </div>
-          <div className="grid grid-cols-2 gap-1">
-            {SCARA_ONBOARD_ACTIONS.map((a) => (
-              <button
-                key={a.id}
-                type="button"
-                disabled={!canMotion}
-                onClick={() => void serial.sendScaraCtrl({ action: 'run_action', actionId: a.id })}
-                className="wb-btn !py-1 !px-1.5 text-[9.5px] justify-start"
-                title={a.code}
-              >
-                <Play className="w-2.5 h-2.5 shrink-0" />
-                <span className="truncate">
-                  {a.id} · {a.label}
-                </span>
               </button>
             ))}
           </div>

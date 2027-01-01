@@ -6,21 +6,24 @@ import {
   validateActionStepsSafety,
 } from '../src/core/scaraActionLibrary';
 
-describe('scaraActionLibrary: 22 组分类动作库（含决赛变题）与自定义编辑预检', () => {
-  it('内置动作库总数 22 组，5 分类严格为 4 / 3 / 6 / 3 / 6', () => {
+describe('scaraActionLibrary: 22 组全中文 5 分类动作库与自定义编辑预检', () => {
+  it('内置动作库总数 22 组，5 分类严格为 4 / 4 / 10 / 2 / 2 且全部中文命名', () => {
     expect(BUILTIN_SCARA_ACTIONS).toHaveLength(22);
-    expect(BUILTIN_SCARA_ACTIONS.filter((a) => a.group === 'mission')).toHaveLength(4);
-    expect(BUILTIN_SCARA_ACTIONS.filter((a) => a.group === 'turntable')).toHaveLength(3);
-    expect(BUILTIN_SCARA_ACTIONS.filter((a) => a.group === 'rings')).toHaveLength(6);
-    expect(BUILTIN_SCARA_ACTIONS.filter((a) => a.group === 'basic')).toHaveLength(3);
-    expect(BUILTIN_SCARA_ACTIONS.filter((a) => a.group === 'finals')).toHaveLength(6);
+    expect(BUILTIN_SCARA_ACTIONS.filter((a) => a.group === 'onboard')).toHaveLength(4);
+    expect(BUILTIN_SCARA_ACTIONS.filter((a) => a.group === 'safety')).toHaveLength(4);
+    expect(BUILTIN_SCARA_ACTIONS.filter((a) => a.group === 'single')).toHaveLength(10);
+    expect(BUILTIN_SCARA_ACTIONS.filter((a) => a.group === 'calib')).toHaveLength(2);
+    expect(BUILTIN_SCARA_ACTIONS.filter((a) => a.group === 'finals')).toHaveLength(2);
+    for (const act of BUILTIN_SCARA_ACTIONS) {
+      expect(/[\u4e00-\u9fa5]/.test(act.name), `${act.id} 名称应包含中文: ${act.name}`).toBe(true);
+    }
   });
 
-  it('mission 组精确映射板载 run_action 0..3，半错峰折展映射原生 fold/unfold 且耗时约 1.31s', () => {
-    const missionIds = BUILTIN_SCARA_ACTIONS.filter((a) => a.group === 'mission').map((a) =>
+  it('onboard 组精确映射板载 run_action 0..3，半错峰折展映射原生 fold/unfold 且耗时约 1.31s', () => {
+    const onboardIds = BUILTIN_SCARA_ACTIONS.filter((a) => a.group === 'onboard').map((a) =>
       a.nativeExec?.kind === 'run_action' ? a.nativeExec.actionId : -1
     );
-    expect(missionIds).toEqual([0, 1, 2, 3]);
+    expect(onboardIds).toEqual([0, 1, 2, 3]);
 
     const fold = BUILTIN_SCARA_ACTIONS.find((a) => a.id === '__builtin_fold_cage');
     const unfold = BUILTIN_SCARA_ACTIONS.find((a) => a.id === '__builtin_unfold_stagger');

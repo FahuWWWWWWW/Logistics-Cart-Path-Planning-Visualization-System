@@ -6,14 +6,14 @@
 
 import { solveScara21FK, solveScara21IK } from './scaraKinematics';
 
-export type ScaraActionGroup = 'mission' | 'turntable' | 'rings' | 'basic' | 'finals';
+export type ScaraActionGroup = 'onboard' | 'safety' | 'single' | 'calib' | 'finals';
 
 export const SCARA_ACTION_GROUP_LABELS: Record<'all' | ScaraActionGroup, string> = {
   all: '全',
-  mission: '赛程',
-  turntable: '转盘',
-  rings: '三环',
-  basic: '基础',
+  onboard: '板载',
+  safety: '安全',
+  single: '单点',
+  calib: '标定',
   finals: '决赛',
 };
 
@@ -73,8 +73,8 @@ function buildStaggeredFoldActions(): ScaraDemoAction[] {
   return [
     {
       id: '__builtin_unfold_stagger',
-      name: 'unfold_stagger_step (2.1 半错峰展开)',
-      group: 'basic',
+      name: '半错峰展开 (检具→作业)',
+      group: 'safety',
       source: 'builtin',
       scene: 'rings',
       noBlocks: true,
@@ -125,8 +125,8 @@ function buildStaggeredFoldActions(): ScaraDemoAction[] {
     },
     {
       id: '__builtin_fold_cage',
-      name: 'fold_cage_step (2.1 半错峰收拢)',
-      group: 'basic',
+      name: '半错峰收拢 (作业→检具)',
+      group: 'safety',
       source: 'builtin',
       scene: 'rings',
       noBlocks: true,
@@ -180,13 +180,13 @@ function buildStaggeredFoldActions(): ScaraDemoAction[] {
 
 export const STAGGERED_FOLD_ACTIONS: ScaraDemoAction[] = buildStaggeredFoldActions();
 
-/** 全部 16 组分类内置动作库（4 赛程 + 3 转盘 + 6 三环 + 3 基础） */
+/** 全部 22 组全中文分类内置动作库（板载4 / 安全4 / 单点10 / 标定2 / 决赛2） */
 export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
-  // ================= [1] 赛程主动作 (4 组，索引严格对齐 H7 k_scara_actions[0..3]) =================
+  // ================= [1] 板载主动作 (4 组，索引严格对齐 H7 k_scara_actions[0..3]) =================
   {
     id: '__builtin_pick_turntable',
-    name: 'pick_turntable (板载0)',
-    group: 'mission',
+    name: '板载0 · 转盘三连抓',
+    group: 'onboard',
     source: 'builtin',
     scene: 'turntable',
     branch: 0,
@@ -208,8 +208,8 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
   },
   {
     id: '__builtin_place_recover_l1',
-    name: 'place_recover_l1 (板载1)',
-    group: 'mission',
+    name: '板载1 · 粗加工放+回抓',
+    group: 'onboard',
     source: 'builtin',
     scene: 'rings',
     branch: 0,
@@ -233,8 +233,8 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
   },
   {
     id: '__builtin_place_rings',
-    name: 'place_ground_l1 (板载2)',
-    group: 'mission',
+    name: '板载2 · 一层三环连放',
+    group: 'onboard',
     source: 'builtin',
     scene: 'rings',
     branch: 0,
@@ -252,8 +252,8 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
   },
   {
     id: '__builtin_stack_l2',
-    name: 'place_stack_l2 (板载3)',
-    group: 'mission',
+    name: '板载3 · 二层三环码垛',
+    group: 'onboard',
     source: 'builtin',
     scene: 'rings',
     initialRingL1: true,
@@ -270,11 +270,11 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
       { step: 7, x_mm: 0, y_mm: 145, z_mm: 90, dwell_s: 0.12, gripper: 'NONE', traySlot: 0, trayServoDeg: 0, liftServoDeg: 15, label: '回载台0°避让' },
     ],
   },
-  // ================= [2] 转盘区单点基础动作 (3 组，走上位机序列直推) =================
+  // ================= [2] 单点工位精调动作 (10 组，走上位机序列直推) =================
   {
     id: '__builtin_tt_pick_p1',
-    name: 'tt_pick_p1 (转盘1位)',
-    group: 'turntable',
+    name: '转盘1位单抓',
+    group: 'single',
     source: 'builtin',
     scene: 'turntable',
     branch: 0,
@@ -289,8 +289,8 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
   },
   {
     id: '__builtin_tt_pick_p2',
-    name: 'tt_pick_p2 (转盘2位)',
-    group: 'turntable',
+    name: '转盘2位单抓',
+    group: 'single',
     source: 'builtin',
     scene: 'turntable',
     branch: 0,
@@ -305,8 +305,8 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
   },
   {
     id: '__builtin_tt_pick_p3',
-    name: 'tt_pick_p3 (转盘3位)',
-    group: 'turntable',
+    name: '转盘3位单抓',
+    group: 'single',
     source: 'builtin',
     scene: 'turntable',
     branch: 0,
@@ -319,11 +319,10 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
       { step: 5, x_mm: 0, y_mm: 145, z_mm: 90, dwell_s: 0.12, gripper: 'NONE', traySlot: 0, trayServoDeg: 0, liftServoDeg: 15, label: '归0°避让' },
     ],
   },
-  // ================= [3] 三环区单点基础动作 (6 组，走上位机序列直推) =================
   {
     id: '__builtin_ring_place_l',
-    name: 'ring_place_l (放左环)',
-    group: 'rings',
+    name: '放左环1',
+    group: 'single',
     source: 'builtin',
     scene: 'rings',
     branch: 0,
@@ -336,8 +335,8 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
   },
   {
     id: '__builtin_ring_place_m',
-    name: 'ring_place_m (放中环)',
-    group: 'rings',
+    name: '放中环2',
+    group: 'single',
     source: 'builtin',
     scene: 'rings',
     branch: 0,
@@ -350,8 +349,8 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
   },
   {
     id: '__builtin_ring_place_r',
-    name: 'ring_place_r (放右环)',
-    group: 'rings',
+    name: '放右环3',
+    group: 'single',
     source: 'builtin',
     scene: 'rings',
     branch: 0,
@@ -364,8 +363,8 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
   },
   {
     id: '__builtin_ring_pick_l',
-    name: 'ring_pick_l (抓左环)',
-    group: 'rings',
+    name: '抓左环1',
+    group: 'single',
     source: 'builtin',
     scene: 'rings',
     branch: 0,
@@ -380,8 +379,8 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
   },
   {
     id: '__builtin_ring_pick_m',
-    name: 'ring_pick_m (抓中环)',
-    group: 'rings',
+    name: '抓中环2',
+    group: 'single',
     source: 'builtin',
     scene: 'rings',
     branch: 0,
@@ -396,8 +395,8 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
   },
   {
     id: '__builtin_ring_pick_r',
-    name: 'ring_pick_r (抓右环)',
-    group: 'rings',
+    name: '抓右环3',
+    group: 'single',
     source: 'builtin',
     scene: 'rings',
     branch: 0,
@@ -410,11 +409,10 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
       { step: 5, x_mm: 0, y_mm: 145, z_mm: 90, dwell_s: 0.12, gripper: 'NONE', traySlot: 0, trayServoDeg: 0, liftServoDeg: 15, label: '归0°避让' },
     ],
   },
-  // ================= [4] 基础与安全动作 (3 组：单点闭环 + 真跨分支展开/收拢) =================
   {
     id: '__builtin_single_pick_place',
-    name: 'basic_single_pick_place (单点闭环)',
-    group: 'basic',
+    name: '中环抓存闭环',
+    group: 'single',
     source: 'builtin',
     scene: 'rings',
     branch: 0,
@@ -430,11 +428,11 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
     ],
   },
   ...STAGGERED_FOLD_ACTIONS,
-  // ================= [5] 决赛变题应对动作组 (6 组：快标巡检 / 巡航退避 / 高台缓压) =================
+  // ================= [3] 标定巡检动作组 (2 组：赛前 30s 快标) =================
   {
     id: '__builtin_calib_3ring_tour',
-    name: 'calib_3ring_tour (三环标定巡检)',
-    group: 'finals',
+    name: '三环标定巡检 (自动悬停)',
+    group: 'calib',
     source: 'builtin',
     scene: 'rings',
     noBlocks: true,
@@ -450,8 +448,8 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
   },
   {
     id: '__builtin_calib_handeye_5pt',
-    name: 'calib_handeye_5pt (5点手眼自动走位)',
-    group: 'finals',
+    name: '五点手眼走位 (自动矩阵)',
+    group: 'calib',
     source: 'builtin',
     scene: 'rings',
     noBlocks: true,
@@ -466,10 +464,11 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
       { step: 6, x_mm: 0, y_mm: 145, z_mm: 90, dwell_s: 0.2, gripper: 'NONE', traySlot: 0, trayServoDeg: 0, liftServoDeg: 15, label: '归0°避让' },
     ],
   },
+  // ================= [4] 安全姿态与退避 (2 组，与半错峰展/收合为 4 组) =================
   {
     id: '__builtin_transit_tuck',
-    name: 'transit_tuck (OO紧凑巡航态)',
-    group: 'finals',
+    name: '行车紧凑巡航 (OO 0,145)',
+    group: 'safety',
     source: 'builtin',
     scene: 'rings',
     noBlocks: true,
@@ -482,8 +481,8 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
   },
   {
     id: '__builtin_abort_retract_safe',
-    name: 'abort_retract_safe (异常安全退避)',
-    group: 'finals',
+    name: '异常高抬安全退避',
+    group: 'safety',
     source: 'builtin',
     scene: 'rings',
     noBlocks: true,
@@ -494,9 +493,10 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
       { step: 2, x_mm: 0, y_mm: 145, z_mm: 90, dwell_s: 0.15, gripper: 'NONE', traySlot: 0, trayServoDeg: 0, liftServoDeg: 15, label: '退回0°安全待命' },
     ],
   },
+  // ================= [5] 决赛变题模板 (2 组 + 现场自定义) =================
   {
     id: '__builtin_place_high_stage',
-    name: 'place_high_stage (决赛高台精放)',
+    name: '决赛高台 · 三环精放',
     group: 'finals',
     source: 'builtin',
     scene: 'rings',
@@ -514,7 +514,7 @@ export const BUILTIN_SCARA_ACTIONS: ScaraDemoAction[] = [
   },
   {
     id: '__builtin_soft_stack_align',
-    name: 'soft_stack_align (异形缓压码垛)',
+    name: '决赛异形 · 缓压码垛',
     group: 'finals',
     source: 'builtin',
     scene: 'rings',

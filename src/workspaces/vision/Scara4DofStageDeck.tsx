@@ -190,7 +190,7 @@ function mapManifestActionToDemo(a: ScaraManifestAction): ScaraDemoAction {
   return {
     id: `mf-${a.index}-${a.name}`,
     name: a.name,
-    group: 'mission',
+    group: 'onboard',
     source: 'manifest',
     scene: isTurntable ? 'turntable' : 'rings',
     initialRingL1: isStack,
@@ -272,7 +272,7 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
       scaraManifest && scaraManifest.actions.length > 0
         ? [
             ...scaraManifest.actions.map(mapManifestActionToDemo),
-            ...BUILTIN_SCARA_ACTIONS.filter((a) => a.group !== 'mission'),
+            ...BUILTIN_SCARA_ACTIONS.filter((a) => a.group !== 'onboard'),
           ]
         : BUILTIN_SCARA_ACTIONS;
     return [...base, ...customActions];
@@ -934,7 +934,7 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
       className="h-full min-h-0 flex flex-col overflow-hidden select-none"
       style={{ backgroundColor: 'var(--bg-surface)' }}
     >
-      {/* 顶部构成主义墨黑红边 32px 控制条 */}
+      {/* 顶部构成主义墨黑红边控制条（仅保留纯视图层开关与实时摘要） */}
       <div
         className="h-9 px-3 border-b-[3px] flex items-center justify-between gap-2 shrink-0"
         style={{
@@ -951,16 +951,17 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
             4DOF TWIN
           </span>
           <span className="text-xs font-black truncate tracking-wide">
-            2.1 并联 SCARA 俯视 + 储物盘(0°/90°/180°/270°) + Z 升降演练
+            2.1 并联 SCARA 俯视 + 储物盘 + Z 升降
           </span>
           <span
-            className="hidden xl:inline-block font-mono-num text-[10px] px-1.5 py-px border shrink-0"
+            className="hidden xl:inline-block font-mono-num text-[10px] px-1.5 py-px border shrink-0 whitespace-nowrap"
             style={{
               borderColor: 'var(--color-gold)',
               color: 'var(--color-gold)',
             }}
           >
-            {activeAction?.source === 'manifest' ? 'MANIFEST' : 'STEP 参考'}
+            EE ({Math.round(displayPose.x_mm)},{Math.round(displayPose.y_mm)},{Math.round(displayPose.z_mm)}) ·{' '}
+            {ik.reachable ? `${ik.thetaLDeg.toFixed(0)}°/${ik.thetaRDeg.toFixed(0)}°` : '--'}
           </span>
         </div>
 
@@ -988,113 +989,13 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
           >
             {isLiveMode ? '● LIVE' : 'SIM'}
           </button>
-          <ConSelect
-            value={activeAction?.id ?? ''}
-            onChange={(v) => {
-              setOverrideTarget(null);
-              setLiveFollow(false);
-              setSelectedActionId(v);
-              setStepIdx(0);
-              setPlaying(false);
-            }}
-            size="sm"
-            preferredPlacement="top"
-            className="w-[172px] font-mono-num"
-            ariaLabel="选择SCARA演示动作组"
-            options={filteredActions.map((a, i) => ({
-              value: a.id,
-              badge: `A${i + 1}`,
-              label: a.name,
-              meta: `${a.steps.length}步`,
-            }))}
-          />
-          <button
-            type="button"
-            disabled={!realRunState.running && !canRealExec}
-            onClick={() => void handleRunActionReal()}
-            className={`wb-btn !py-1 !px-2 text-[10px] font-black ${
-              realRunState.running ? 'wb-btn-primary' : canRealExec ? 'wb-btn-primary' : ''
-            }`}
-            title={
-              realRunState.running
-                ? '立即中止当前实机序列并发送停轨指令'
-                : activeAction?.nativeExec
-                  ? `下发板载原生指令 (${activeAction.nativeExec.kind})`
-                  : '全段预检后按步顺序向 H7 下发 XY + 270°储物盘联控'
-            }
-          >
-            {realRunState.running ? <Square className="w-2.5 h-2.5" /> : <Play className="w-2.5 h-2.5" />}
-            <span>{realRunState.running ? '中止' : '实机运行'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSpeedScale((s) => (s === 1 ? 0.5 : s === 0.5 ? 2 : 1))}
-            className="wb-btn !py-1 !px-1.5 text-[10px] font-mono-num"
-            title="切换 4DOF 演练倍速 (0.5× 慢放检查避让 / 1× 标准 / 2× 速览)"
-          >
-            {speedScale}×
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setOverrideTarget(null);
-              setLiveFollow(false);
-              setPlaying((p) => !p);
-            }}
-            className={`wb-btn !py-1 !px-2 text-[10.5px] ${playing ? 'wb-btn-primary' : 'wb-btn-cyan'}`}
-            title="播放/暂停 4DOF 动作组步进演练"
-          >
-            {playing ? <ConPauseIcon className="w-3 h-3" /> : <ConPlayIcon className="w-3 h-3" />}
-            <span>{playing ? '暂停' : '演练'}</span>
-          </button>
-          <div className="con-tool-strip !shadow-none !border-2">
-            <button
-              type="button"
-              onClick={() => {
-                setOverrideTarget(null);
-                setLiveFollow(false);
-                setPlaying(false);
-                setStepIdx((i) => (i - 1 + (activeAction?.steps.length ?? 1)) % (activeAction?.steps.length ?? 1));
-              }}
-              className="con-tool-cell !h-[24px] !min-w-[24px]"
-              title="上一步"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setOverrideTarget(null);
-                setLiveFollow(false);
-                setPlaying(false);
-                setStepIdx((i) => (i + 1) % (activeAction?.steps.length ?? 1));
-              }}
-              className="con-tool-cell !h-[24px] !min-w-[24px]"
-              title="下一步"
-            >
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setOverrideTarget(null);
-                setLiveFollow(false);
-                setPlaying(false);
-                setStepIdx(0);
-              }}
-              className="con-tool-cell !h-[24px] !min-w-[24px]"
-              title="复位到第 1 步"
-            >
-              <ConResetIcon className="w-3 h-3" />
-            </button>
-          </div>
         </div>
       </div>
 
-      {/* 主体上下黄金双层（58% 俯视+Z尺+正视 | 42% 宽屏PID示波器+紧凑步进表） */}
+      {/* 主体上下黄金双层（上层 54% 观测层 | 下层 46% 作业层：左下动作台 + 右下示波器贴近右侧 PID） */}
       <div className="flex-1 min-h-0 p-2 flex flex-col gap-2 overflow-hidden">
-        {/* 上层 58%：左上(俯视五连杆 + 紧贴 w-[68px] 紧凑 Z 尺) | 右上(常驻 XZ 正视实高视图) */}
-        <div className="flex-[58] min-h-0 grid grid-cols-12 gap-2 overflow-hidden">
+        {/* 上层 54%：左上(俯视五连杆 + 紧贴 w-[68px] 紧凑 Z 尺) | 右上(常驻 XZ 正视实高视图) */}
+        <div className="flex-[54] min-h-0 grid grid-cols-12 gap-2 overflow-hidden">
           <div className="col-span-7 min-h-0 flex gap-2 overflow-hidden">
             {/* 2.1 SCARA 2D 精密俯视蓝图（铺满横比，消除上下大黑边） */}
             <div
@@ -1529,46 +1430,34 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
           </div>
         </div>
 
-        {/* 下层 42%：左下(宽屏双轴 PID 实时示波器) | 右下(读数舱 + 紧凑步进清单) */}
-        <div className="flex-[42] min-h-0 grid grid-cols-12 gap-2 overflow-hidden">
-          <div className="col-span-7 min-h-0 overflow-hidden">
-            <ScaraPidScopeCard />
-          </div>
-
-          <div className="col-span-5 min-h-0 flex flex-col gap-1.5 overflow-hidden">
-            {/* 顶部 3 格等宽 4DOF 实时读数 */}
-            <div className="con-meter-deck w-full shrink-0 font-mono-num">
-              <div className="con-meter-cell flex-1 min-w-0 !py-1">
-                <span className="text-[8px] uppercase" style={{ color: 'var(--text-muted)' }}>EE XYZ (MM)</span>
-                <strong className="text-[10.5px] font-black truncate" style={{ color: 'var(--text-primary)' }}>
-                  {Math.round(displayPose.x_mm)}, {Math.round(displayPose.y_mm)}, {Math.round(displayPose.z_mm)}
-                </strong>
-              </div>
-              <div className="con-meter-cell w-[78px] shrink-0 !py-1">
-                <span className="text-[8px] uppercase" style={{ color: 'var(--text-muted)' }}>θL / θR</span>
-                <strong className="text-[10.5px] font-black whitespace-nowrap" style={{ color: 'var(--accent-text)' }}>
-                  {ik.reachable ? `${ik.thetaLDeg.toFixed(0)}°/${ik.thetaRDeg.toFixed(0)}°` : '--'}
-                </strong>
-              </div>
-              <div className="con-meter-cell w-[68px] shrink-0 text-right !py-1">
-                <span className="text-[8px] uppercase" style={{ color: 'var(--text-muted)' }}>
-                  {overrideTarget ? 'PREVIEW' : 'STEP'}
-                </span>
-                <strong className="text-[10.5px] font-black whitespace-nowrap" style={{ color: overrideTarget ? 'var(--accent-text)' : 'var(--text-primary)' }}>
-                  {overrideTarget ? '工位' : `${safeStepIdx + 1}/${activeAction?.steps.length ?? 0}`}
-                </strong>
-              </div>
-            </div>
-
-            {/* 动作分类快筛 + 临场新建自定义 + 防误触单步直发安全锁 */}
-            <div className="flex items-center justify-between gap-1 shrink-0">
+        {/* 下层 46%：左下 7/12 统一「动作编排与执行台」 | 右下 5/12 双轴 PID 实时示波器（贴近右侧调参） */}
+        <div className="flex-[46] min-h-0 grid grid-cols-12 gap-2 overflow-hidden">
+          <div
+            className="col-span-7 min-h-0 flex flex-col border-[3px] overflow-hidden"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-strong)',
+              boxShadow: '3px 3px 0 var(--border-strong)',
+            }}
+          >
+            {/* 动作台内聚顶栏 第 1 行：分类快筛 6 键 + 新建自定义 */}
+            <div
+              className="px-1.5 py-1 border-b-2 flex items-center gap-1.5 shrink-0"
+              style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
+            >
+              <span
+                className="px-1.5 py-0.5 text-[9px] font-black tracking-wide shrink-0"
+                style={{ backgroundColor: 'var(--color-ink)', color: 'var(--color-gold)' }}
+              >
+                动作台
+              </span>
               <div className="wb-segmented !shadow-none !border flex-1 min-w-0">
-                {(['all', 'mission', 'turntable', 'rings', 'basic', 'finals'] as const).map((g) => (
+                {(['all', 'onboard', 'safety', 'single', 'calib', 'finals'] as const).map((g) => (
                   <button
                     key={g}
                     type="button"
                     onClick={() => setGroupFilter(g)}
-                    className={`wb-seg-btn !py-0.5 !px-1 text-[8.5px] flex-1 whitespace-nowrap ${groupFilter === g ? 'active' : ''}`}
+                    className={`wb-seg-btn !py-0.5 !px-1 text-[9px] flex-1 whitespace-nowrap ${groupFilter === g ? 'active' : ''}`}
                   >
                     {SCARA_ACTION_GROUP_LABELS[g]}
                   </button>
@@ -1577,17 +1466,124 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
               <button
                 type="button"
                 onClick={handleCreateCustomAction}
-                className="wb-btn wb-btn-cyan !py-0.5 !px-1.5 text-[8.5px] shrink-0"
+                className="wb-btn wb-btn-cyan !py-0.5 !px-1.5 text-[9px] shrink-0"
                 title="决赛临场新建自定义动作组（可增删改 XY / 储物盘槽 / 停顿，自动存 localStorage）"
               >
                 <Plus className="w-2.5 h-2.5" />
                 <span>自定</span>
               </button>
+            </div>
+
+            {/* 动作台内聚顶栏 第 2 行：全中文下拉 + 实机运行 + 演练/倍速/步进 + 单步锁 + 步数 */}
+            <div
+              className="px-1.5 py-1 border-b-2 flex items-center gap-1 shrink-0"
+              style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+            >
+              <ConSelect
+                value={activeAction?.id ?? ''}
+                onChange={(v) => {
+                  setOverrideTarget(null);
+                  setLiveFollow(false);
+                  setSelectedActionId(v);
+                  setStepIdx(0);
+                  setPlaying(false);
+                }}
+                size="sm"
+                preferredPlacement="top"
+                className="flex-1 min-w-[155px] font-sans"
+                ariaLabel="选择SCARA动作组"
+                options={filteredActions.map((a, i) => ({
+                  value: a.id,
+                  badge: a.group === 'onboard' ? `A${i}` : String(i + 1),
+                  label: a.name,
+                  meta: `${a.steps.length}步`,
+                }))}
+              />
+              <button
+                type="button"
+                disabled={!realRunState.running && !canRealExec}
+                onClick={() => void handleRunActionReal()}
+                className={`wb-btn !py-0.5 !px-2 text-[9.5px] font-black shrink-0 ${
+                  realRunState.running ? 'wb-btn-primary' : canRealExec ? 'wb-btn-primary' : ''
+                }`}
+                title={
+                  realRunState.running
+                    ? '立即中止当前实机序列并发送停轨指令'
+                    : activeAction?.nativeExec
+                      ? `下发板载原生指令 (${activeAction.nativeExec.kind})`
+                      : '全段预检后按步顺序向 H7 下发 XY + 270°储物盘联控'
+                }
+              >
+                {realRunState.running ? <Square className="w-2.5 h-2.5" /> : <Play className="w-2.5 h-2.5" />}
+                <span>{realRunState.running ? '中止' : '实机运行'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOverrideTarget(null);
+                  setLiveFollow(false);
+                  setPlaying((p) => !p);
+                }}
+                className={`wb-btn !py-0.5 !px-1.5 text-[9.5px] shrink-0 ${playing ? 'wb-btn-primary' : 'wb-btn-cyan'}`}
+                title="播放/暂停 4DOF 动作组步进演练"
+              >
+                {playing ? <ConPauseIcon className="w-2.5 h-2.5" /> : <ConPlayIcon className="w-2.5 h-2.5" />}
+                <span>{playing ? '暂停' : '演练'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSpeedScale((s) => (s === 1 ? 0.5 : s === 0.5 ? 2 : 1))}
+                className="wb-btn !py-0.5 !px-1 text-[9px] font-mono-num shrink-0"
+                title="切换 4DOF 演练倍速 (0.5× / 1× / 2×)"
+              >
+                {speedScale}×
+              </button>
+              <div className="con-tool-strip !shadow-none !border-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOverrideTarget(null);
+                    setLiveFollow(false);
+                    setPlaying(false);
+                    setStepIdx((i) => (i - 1 + (activeAction?.steps.length ?? 1)) % (activeAction?.steps.length ?? 1));
+                  }}
+                  className="con-tool-cell !h-[22px] !min-w-[20px]"
+                  title="上一步"
+                >
+                  <ChevronLeft className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOverrideTarget(null);
+                    setLiveFollow(false);
+                    setPlaying(false);
+                    setStepIdx((i) => (i + 1) % (activeAction?.steps.length ?? 1));
+                  }}
+                  className="con-tool-cell !h-[22px] !min-w-[20px]"
+                  title="下一步"
+                >
+                  <ChevronRight className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOverrideTarget(null);
+                    setLiveFollow(false);
+                    setPlaying(false);
+                    setStepIdx(0);
+                  }}
+                  className="con-tool-cell !h-[22px] !min-w-[20px]"
+                  title="复位到第 1 步"
+                >
+                  <ConResetIcon className="w-2.5 h-2.5" />
+                </button>
+              </div>
               <button
                 type="button"
                 disabled={!canRealExec}
                 onClick={() => setSingleStepUnlocked((v) => !v)}
-                className={`wb-btn !py-0.5 !px-1.5 text-[8.5px] shrink-0 ${singleStepUnlocked ? 'wb-btn-primary' : ''}`}
+                className={`wb-btn !py-0.5 !px-1.5 text-[9px] shrink-0 ${singleStepUnlocked ? 'wb-btn-primary' : ''}`}
                 title={
                   canRealExec
                     ? '安全锁：开启后每步右侧显示「直发」按钮，可逐点控制实机 XY+储物盘'
@@ -1595,19 +1591,22 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
                 }
               >
                 {singleStepUnlocked ? <Unlock className="w-2.5 h-2.5" /> : <Lock className="w-2.5 h-2.5" />}
-                <span>{singleStepUnlocked ? '单步开' : '单步锁'}</span>
+                <span>{singleStepUnlocked ? '开' : '锁'}</span>
               </button>
+              <span
+                className="font-mono-num text-[9.5px] font-black px-1 py-0.5 border shrink-0 whitespace-nowrap"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                  color: overrideTarget ? 'var(--accent-text)' : 'var(--text-primary)',
+                }}
+              >
+                {overrideTarget ? '预览' : `${safeStepIdx + 1}/${activeAction?.steps.length ?? 0}`}
+              </span>
             </div>
 
             {/* 动作组步进序列清单（custom 动作支持内联编辑与 IK 安全校验） */}
-            <div
-              className="flex-1 min-h-0 border-[3px] overflow-y-auto p-1 space-y-1"
-              style={{
-                backgroundColor: 'var(--bg-elevated)',
-                borderColor: 'var(--border-strong)',
-                boxShadow: '3px 3px 0 var(--border-strong)',
-              }}
-            >
+            <div className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-1">
               {activeAction?.source === 'custom' && (
                 <div
                   className="p-1 border-2 flex items-center gap-1 shrink-0"
@@ -1831,6 +1830,10 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          <div className="col-span-5 min-h-0 overflow-hidden">
+            <ScaraPidScopeCard />
           </div>
         </div>
       </div>
