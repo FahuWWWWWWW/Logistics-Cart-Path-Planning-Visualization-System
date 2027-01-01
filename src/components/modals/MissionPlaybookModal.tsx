@@ -55,6 +55,8 @@ const ATOMIC_OPS: StationAtomicOp[] = [
   'pick_to_tray',
   'place_from_tray',
   'place_and_recover',
+  'fold_cage',
+  'unfold_work',
 ];
 
 const SURFACES: StationSurface[] = ['none', 'turntable', 'ground_ring', 'stack_layer2', 'qr_board'];
@@ -112,7 +114,11 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
       const dwellTooShort = scaraMatch ? isSegmentDwellTooShort(seg.dwellMs, scaraMatch.action) : false;
       const taskWord = encodeSegmentTaskWord(seg, scaraManifest, scaraAllowFallback);
       const toMeta = STATION_META[seg.toStation];
-      const isWorkOp = profile.op !== 'none' && profile.op !== 'scan_qr';
+      const isWorkOp =
+        profile.op !== 'none' &&
+        profile.op !== 'scan_qr' &&
+        profile.op !== 'fold_cage' &&
+        profile.op !== 'unfold_work';
       const showSlotSelect =
         profile.op === 'place_from_tray' || profile.op === 'place_and_recover';
       const showTurntableTiming =
@@ -644,7 +650,11 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                     showSlotSelect,
                     showTurntableTiming,
                   } = row;
-                  const hasStationAction = isWorkOp || profile.op === 'scan_qr';
+                  const hasStationAction =
+                    isWorkOp ||
+                    profile.op === 'scan_qr' ||
+                    profile.op === 'fold_cage' ||
+                    profile.op === 'unfold_work';
 
                   return (
                     <tr key={seg.id} className="con-playbook-row align-top">
@@ -692,9 +702,21 @@ const MissionPlaybookModalInner: React.FC<MissionPlaybookModalProps> = ({ isOpen
                           </select>
                           <select
                             value={profile.op}
-                            onChange={(e) =>
-                              planner.updateSegmentTaskProfile(idx, { op: e.target.value as StationAtomicOp })
-                            }
+                            onChange={(e) => {
+                              const nextOp = e.target.value as StationAtomicOp;
+                              if (nextOp === 'fold_cage' || nextOp === 'unfold_work') {
+                                planner.updateSegmentTaskProfile(idx, {
+                                  op: nextOp,
+                                  surface: 'none',
+                                  visionCalib: 'off',
+                                  updateChassisOdom: false,
+                                  colorGroup: 0,
+                                  slotGroup: 0,
+                                });
+                              } else {
+                                planner.updateSegmentTaskProfile(idx, { op: nextOp });
+                              }
+                            }}
                             className="wb-input !border-2 !py-1 !px-1.5 text-[10.5px]"
                             title="到站后执行的原子工作动作"
                           >

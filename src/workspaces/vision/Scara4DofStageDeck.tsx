@@ -83,6 +83,8 @@ interface DemoStep {
   trayServoDeg: number;
   liftServoDeg: number;
   label: string;
+  /** 可选连续关节角目标（用于跨分支 II↔OO 错峰展开/检具框收拢，五次多项式插值避免穿电机奇异） */
+  jointTarget?: { tlDeg: number; trDeg: number };
 }
 
 interface DemoAction {
@@ -90,11 +92,130 @@ interface DemoAction {
   name: string;
   source: 'manifest' | 'builtin';
   scene: 'turntable' | 'rings';
+  noBlocks?: boolean;
   initialRingL1?: boolean;
   branch: 0 | 1 | 2 | 3;
   estDurationMs: number;
   steps: DemoStep[];
 }
+
+function buildStaggeredFoldActions(): DemoAction[] {
+  const foldIk = solveScara21IK(0, 100, 3); // SCARA_BRANCH_II: fl≈-80.82°, fr≈-99.18°
+  const workIk = solveScara21IK(0, 200, 0); // SCARA_BRANCH_OO: wl≈+134.86°(连续-225.14°), wr≈+45.14°
+  const fl = foldIk.thetaLDeg;
+  const fr = foldIk.thetaRDeg;
+  const wlCont = workIk.thetaLDeg > 0 ? workIk.thetaLDeg - 360 : workIk.thetaLDeg;
+  const wr = workIk.thetaRDeg;
+  const midL = 115 - 360; // -245°: 左臂沿 -180° 外侧绕至 +115° 避奇异，右臂保持 fr
+  const midFk = solveScara21FK(midL, fr, 1);
+  const midX = Number(midFk.ee.x.toFixed(1));
+  const midY = Number(midFk.ee.y.toFixed(1));
+
+  return [
+    {
+      id: '__builtin_unfold_stagger',
+      name: 'unfold_stagger_step (2.1 错峰安全展开)',
+      source: 'builtin',
+      scene: 'rings',
+      noBlocks: true,
+      branch: 0,
+      estDurationMs: 2400,
+      steps: [
+        {
+          step: 1,
+          x_mm: 0,
+          y_mm: 100,
+          z_mm: 90,
+          dwell_s: 0.25,
+          gripper: 'NONE',
+          traySlot: 0,
+          trayServoDeg: 0,
+          liftServoDeg: 15,
+          label: '检具收拢起点(II)',
+          jointTarget: { tlDeg: fl, trDeg: fr },
+        },
+        {
+          step: 2,
+          x_mm: midX,
+          y_mm: midY,
+          z_mm: 90,
+          dwell_s: 0.2,
+          gripper: 'NONE',
+          traySlot: 0,
+          trayServoDeg: 0,
+          liftServoDeg: 15,
+          label: '左臂外绕避奇异(+115°)',
+          jointTarget: { tlDeg: midL, trDeg: fr },
+        },
+        {
+          step: 3,
+          x_mm: 0,
+          y_mm: 200,
+          z_mm: 90,
+          dwell_s: 0.35,
+          gripper: 'NONE',
+          traySlot: 0,
+          trayServoDeg: 0,
+          liftServoDeg: 15,
+          label: '作业展开到位(OO)',
+          jointTarget: { tlDeg: wlCont, trDeg: wr },
+        },
+      ],
+    },
+    {
+      id: '__builtin_fold_cage',
+      name: 'fold_cage_step (2.1 300×300 检具框收拢)',
+      source: 'builtin',
+      scene: 'rings',
+      noBlocks: true,
+      branch: 3,
+      estDurationMs: 2400,
+      steps: [
+        {
+          step: 1,
+          x_mm: 0,
+          y_mm: 200,
+          z_mm: 90,
+          dwell_s: 0.25,
+          gripper: 'NONE',
+          traySlot: 0,
+          trayServoDeg: 0,
+          liftServoDeg: 15,
+          label: '作业展开起点(OO)',
+          jointTarget: { tlDeg: wlCont, trDeg: wr },
+        },
+        {
+          step: 2,
+          x_mm: midX,
+          y_mm: midY,
+          z_mm: 90,
+          dwell_s: 0.2,
+          gripper: 'NONE',
+          traySlot: 0,
+          trayServoDeg: 0,
+          liftServoDeg: 15,
+          label: '右臂内收+左外让',
+          jointTarget: { tlDeg: midL, trDeg: fr },
+        },
+        {
+          step: 3,
+          x_mm: 0,
+          y_mm: 100,
+          z_mm: 90,
+          dwell_s: 0.35,
+          gripper: 'NONE',
+          traySlot: 0,
+          trayServoDeg: 0,
+          liftServoDeg: 15,
+          label: '检具框收拢到位(II)',
+          jointTarget: { tlDeg: fl, trDeg: fr },
+        },
+      ],
+    },
+  ];
+}
+
+const STAGGERED_FOLD_ACTIONS = buildStaggeredFoldActions();
 
 /** 内置 3 套严格对齐《物流车2.1.STEP》0°避让 + 90°/180°/270°三槽规范的参考动作组（转盘抓取 / 地面放三环 / 二层码垛） */
 const BUILTIN_STEP_ACTIONS: DemoAction[] = [
@@ -154,6 +275,7 @@ const BUILTIN_STEP_ACTIONS: DemoAction[] = [
       { step: 7, x_mm: 0, y_mm: 145, z_mm: 90, dwell_s: 0.12, gripper: 'NONE', traySlot: 0, trayServoDeg: 0, liftServoDeg: 15, label: '回载台0°避让' },
     ],
   },
+  ...STAGGERED_FOLD_ACTIONS,
 ];
 
 function computeWorldBlocksForStep(
@@ -168,7 +290,7 @@ function computeWorldBlocksForStep(
     ringL2: { 1: null, 2: null, 3: null },
     turntable: [],
   };
-  if (!action) return state;
+  if (!action || action.noBlocks) return state;
 
   if (action.scene === 'turntable') {
     state.turntable = [
@@ -320,7 +442,9 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
 
   const actions = useMemo<DemoAction[]>(() => {
     if (scaraManifest && scaraManifest.actions.length > 0) {
-      return scaraManifest.actions.map(mapManifestActionToDemo);
+      const mapped = scaraManifest.actions.map(mapManifestActionToDemo);
+      const hasFold = mapped.some((a) => /fold|unfold|cage/i.test(a.name));
+      return hasFold ? mapped : [...mapped, ...STAGGERED_FOLD_ACTIONS];
     }
     return BUILTIN_STEP_ACTIONS;
   }, [scaraManifest]);
@@ -355,6 +479,9 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
   const curStep = activeAction?.steps[safeStepIdx] ?? BUILTIN_STEP_ACTIONS[0].steps[0];
 
   const [animPose, setAnimPose] = useState<Scara4DofPose>(() => stepToPose(curStep));
+  const [animJoints, setAnimJoints] = useState<{ tlDeg: number; trDeg: number } | null>(
+    () => curStep.jointTarget ?? null
+  );
   const [motionPhase, setMotionPhase] = useState<ScaraMotionPhase>('idle');
   const [trail, setTrail] = useState<Array<{ x: number; y: number; liftServoDeg: number }>>([]);
   const [liveBlocks, setLiveBlocks] = useState<ScaraWorldBlocksState>(() =>
@@ -363,6 +490,8 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
 
   const poseRef = useRef<Scara4DofPose>(animPose);
   poseRef.current = animPose;
+  const jointsRef = useRef<{ tlDeg: number; trDeg: number } | null>(animJoints);
+  jointsRef.current = animJoints;
   const playingRef = useRef<boolean>(playing);
   playingRef.current = playing;
   const onLiveFrameRef = useRef(onLiveFrame);
@@ -440,6 +569,9 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
       isFirstMountRef.current = false;
       poseRef.current = targetPoseGoal;
       setAnimPose(targetPoseGoal);
+      const initJoints = overrideTarget ? null : (curStep.jointTarget ?? null);
+      jointsRef.current = initJoints;
+      setAnimJoints(initJoints);
       setLiveBlocks(blocksArrived);
       setMotionPhase('idle');
       emitLive(targetPoseGoal, 'idle', [], blocksArrived);
@@ -447,7 +579,28 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
     }
 
     const fromPose: Scara4DofPose = { ...poseRef.current };
-    const durationMs = computeTransitionDurationMs(fromPose, targetPoseGoal, speedScale);
+    const goalJoints = overrideTarget ? null : (curStep.jointTarget ?? null);
+    let fromJoints: { tlDeg: number; trDeg: number } | null = null;
+    if (goalJoints) {
+      if (jointsRef.current) {
+        fromJoints = { ...jointsRef.current };
+      } else {
+        const curIk = solveScara21IK(fromPose.x_mm, fromPose.y_mm, activeBranch);
+        if (curIk.reachable) {
+          fromJoints = {
+            tlDeg: curIk.thetaLDeg > 0 && goalJoints.tlDeg < -150 ? curIk.thetaLDeg - 360 : curIk.thetaLDeg,
+            trDeg: curIk.thetaRDeg,
+          };
+        }
+      }
+    }
+    const useJointInterp = Boolean(fromJoints && goalJoints);
+    const maxJointDelta = useJointInterp
+      ? Math.max(Math.abs(goalJoints!.tlDeg - fromJoints!.tlDeg), Math.abs(goalJoints!.trDeg - fromJoints!.trDeg))
+      : 0;
+    const durationMs = useJointInterp
+      ? Math.max(420, Math.round((Math.max(0.65, maxJointDelta / 120) * 1000) / speedScale))
+      : computeTransitionDurationMs(fromPose, targetPoseGoal, speedScale);
     const dwellMs = Math.max(180, Math.round(((curStep.dwell_s || 0.16) * 1000) / speedScale));
     const t0 = performance.now();
 
@@ -462,10 +615,37 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
     const tick = (now: number) => {
       if (cancelled) return;
       const u = Math.min(1, (now - t0) / Math.max(1, durationMs));
-      const sample = sampleScara4DofTransition(fromPose, targetPoseGoal, u);
-      poseRef.current = sample.pose;
-      setAnimPose(sample.pose);
-      setMotionPhase(sample.phase);
+      let nextPose: Scara4DofPose;
+      let nextPhase: ScaraMotionPhase;
+      if (useJointInterp && fromJoints && goalJoints) {
+        // 五次多项式连续关节角插值：s = 10u³ - 15u⁴ + 6u⁵（零起步/零急停速度冲击）
+        const s = u * u * u * (10 + u * (-15 + 6 * u));
+        const tlDeg = fromJoints.tlDeg + (goalJoints.tlDeg - fromJoints.tlDeg) * s;
+        const trDeg = fromJoints.trDeg + (goalJoints.trDeg - fromJoints.trDeg) * s;
+        const fk = solveScara21FK(tlDeg, trDeg, 1);
+        jointsRef.current = { tlDeg, trDeg };
+        setAnimJoints({ tlDeg, trDeg });
+        nextPose = {
+          x_mm: fk.reachable ? fk.ee.x : fromPose.x_mm + (targetPoseGoal.x_mm - fromPose.x_mm) * s,
+          y_mm: fk.reachable ? fk.ee.y : fromPose.y_mm + (targetPoseGoal.y_mm - fromPose.y_mm) * s,
+          z_mm: targetPoseGoal.z_mm,
+          liftServoDeg: targetPoseGoal.liftServoDeg,
+          trayServoDeg: targetPoseGoal.trayServoDeg,
+          gripperRatio: targetPoseGoal.gripperRatio,
+        };
+        nextPhase = u < 1 ? 'move' : 'idle';
+      } else {
+        if (jointsRef.current) {
+          jointsRef.current = null;
+          setAnimJoints(null);
+        }
+        const sample = sampleScara4DofTransition(fromPose, targetPoseGoal, u);
+        nextPose = sample.pose;
+        nextPhase = sample.phase;
+      }
+      poseRef.current = nextPose;
+      setAnimPose(nextPose);
+      setMotionPhase(nextPhase);
 
       // 物块归属仅在真正到达终点 (u >= 1) 时切换一次，彻底避免下压途中 u=0.9 提前瞬移与重复 setState
       const frameBlocks = u >= 1 ? blocksArrived : blocksMoving;
@@ -474,21 +654,21 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
       if (
         !lastPt ||
         Math.hypot(
-          sample.pose.x_mm - lastPt.x,
-          sample.pose.y_mm - lastPt.y,
-          (sample.pose.liftServoDeg - lastPt.liftServoDeg) * 1.5
+          nextPose.x_mm - lastPt.x,
+          nextPose.y_mm - lastPt.y,
+          (nextPose.liftServoDeg - lastPt.liftServoDeg) * 1.5
         ) >= 3.5
       ) {
         trailBuf.push({
-          x: sample.pose.x_mm,
-          y: sample.pose.y_mm,
-          liftServoDeg: sample.pose.liftServoDeg,
+          x: nextPose.x_mm,
+          y: nextPose.y_mm,
+          liftServoDeg: nextPose.liftServoDeg,
         });
         if (trailBuf.length > 36) trailBuf.shift();
         setTrail([...trailBuf]);
       }
 
-      emitLive(sample.pose, sample.phase, trailBuf, frameBlocks);
+      emitLive(nextPose, nextPhase, trailBuf, frameBlocks);
 
       if (u < 1) {
         rafId = window.requestAnimationFrame(tick);
@@ -497,6 +677,13 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
           ...targetPoseGoal,
           trayServoDeg: normalizeDeg360(targetPoseGoal.trayServoDeg),
         };
+        if (goalJoints) {
+          jointsRef.current = { ...goalJoints };
+          setAnimJoints({ ...goalJoints });
+        } else if (jointsRef.current) {
+          jointsRef.current = null;
+          setAnimJoints(null);
+        }
         poseRef.current = finalPose;
         setAnimPose(finalPose);
         setLiveBlocks(blocksArrived);
@@ -602,8 +789,12 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
       const fk = solveScara21FK(liveScara.j1Deg, liveScara.j2Deg, 1);
       if (fk.reachable) return fk;
     }
+    if (!isLiveMode && animJoints) {
+      const fk = solveScara21FK(animJoints.tlDeg, animJoints.trDeg, 1);
+      if (fk.reachable) return fk;
+    }
     return solveScara21IK(displayPose.x_mm, displayPose.y_mm, activeBranch);
-  }, [isLiveMode, liveScara, displayPose.x_mm, displayPose.y_mm, activeBranch]);
+  }, [isLiveMode, liveScara, animJoints, displayPose.x_mm, displayPose.y_mm, activeBranch]);
 
   // 真实 STEP 储物盘中心位于载台正下方 (0, 82)，三托杯半径 63mm：
   // 旋转角使用连续插值的 displayPose.trayServoDeg，托杯与轮辐平滑旋转到位

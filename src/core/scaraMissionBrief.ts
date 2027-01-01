@@ -544,7 +544,7 @@ export function formatScaraMissionBriefMarkdown(brief: ScaraMissionBrief): strin
     const codeBind =
       b.profile.op === 'scan_qr'
         ? '采集4组'
-        : b.profile.op === 'none'
+        : b.profile.op === 'none' || b.profile.op === 'fold_cage' || b.profile.op === 'unfold_work'
           ? '—'
           : `色组${b.profile.colorGroup || '无'} / 位${b.profile.slotGroup ? `组${b.profile.slotGroup}` : '固定123'}`;
     const actCell =

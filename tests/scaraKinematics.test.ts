@@ -50,4 +50,49 @@ describe('2.1 并联五连杆 SCARA 运动学与可达性校验', () => {
       expect(fk.ee.y).toBeCloseTo(ring.y, 1);
     }
   });
+
+  it('2.1 错峰展开 / 检具框收拢三关键点连续关节角可达无碰撞', () => {
+    const fold = solveScara21IK(0, 100, 3);
+    const work = solveScara21IK(0, 200, 0);
+    expect(fold.reachable).toBe(true);
+    expect(work.reachable).toBe(true);
+
+    const fl = fold.thetaLDeg;
+    const fr = fold.thetaRDeg;
+    const wlCont = work.thetaLDeg > 0 ? work.thetaLDeg - 360 : work.thetaLDeg;
+    const wr = work.thetaRDeg;
+    const midL = 115 - 360;
+
+    // 展开路径：fold -> (midL, fr) -> (wlCont, wr)
+    const keys: Array<[number, number]> = [
+      [fl, fr],
+      [midL, fr],
+      [wlCont, wr],
+    ];
+    for (const [tl, tr] of keys) {
+      const fk = solveScara21FK(tl, tr, 1);
+      expect(fk.reachable).toBe(true);
+      expect(fk.minClearanceMm).toBeGreaterThan(0);
+    }
+
+    const foldFk = solveScara21FK(fl, fr, 1);
+    expect(foldFk.ee.x).toBeCloseTo(0, 1);
+    expect(foldFk.ee.y).toBeCloseTo(100, 1);
+
+    const workFk = solveScara21FK(wlCont, wr, 1);
+    expect(workFk.ee.x).toBeCloseTo(0, 1);
+    expect(workFk.ee.y).toBeCloseTo(200, 1);
+
+    // 验证两段错峰五次多项式插值全程可达且远离奇异
+    for (let seg = 0; seg < 2; seg++) {
+      const [aL, aR] = keys[seg];
+      const [bL, bR] = keys[seg + 1];
+      for (let i = 0; i <= 10; i++) {
+        const u = i / 10;
+        const s = u * u * u * (10 + u * (-15 + 6 * u));
+        const fk = solveScara21FK(aL + (bL - aL) * s, aR + (bR - aR) * s, 1);
+        expect(fk.reachable).toBe(true);
+      }
+    }
+  });
 });

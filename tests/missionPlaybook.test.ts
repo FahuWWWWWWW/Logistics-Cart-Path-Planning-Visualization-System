@@ -138,4 +138,45 @@ describe('missionPlaybook: 正交积木、32-bit task_word 编解码与决赛反
     expect(summary).toContain('储物盘→放置');
     expect(summary).toContain('组1色/组2位');
   });
+
+  it('fold_cage (op=5) 与 unfold_work (op=6) 支持 32-bit task_word 往返编解码与摘要', () => {
+    const foldProfile: SegmentTaskProfile = {
+      op: 'fold_cage',
+      surface: 'none',
+      visionCalib: 'off',
+      updateChassisOdom: false,
+      grabTiming: 'static_first',
+      qrGate: 'skip',
+      colorGroup: 0,
+      slotGroup: 0,
+    };
+    const foldWord = encodeTaskWord(foldProfile, 0);
+    expect((foldWord >>> 1) & 0x7).toBe(5);
+    const foldDec = decodeTaskWord(foldWord);
+    expect(foldDec.valid).toBe(true);
+    expect(foldDec.profile.op).toBe('fold_cage');
+    expect(foldDec.profile.surface).toBe('none');
+    expect(describeSegmentTaskSummary({ action: 'PRESET_ACT_NONE', taskProfile: foldProfile })).toContain('检具框收拢');
+
+    const unfoldProfile: SegmentTaskProfile = { ...foldProfile, op: 'unfold_work' };
+    const unfoldWord = encodeTaskWord(unfoldProfile, 0);
+    expect((unfoldWord >>> 1) & 0x7).toBe(6);
+    const unfoldDec = decodeTaskWord(unfoldWord);
+    expect(unfoldDec.valid).toBe(true);
+    expect(unfoldDec.profile.op).toBe('unfold_work');
+    expect(unfoldDec.profile.surface).toBe('none');
+    expect(describeSegmentTaskSummary({ action: 'PRESET_ACT_NONE', taskProfile: unfoldProfile })).toContain('错峰安全展开');
+
+    const segs = [
+      makeSeg(0, 'parking1', 'PRESET_ACT_NONE', 1000),
+      makeSeg(1, 'parking1', 'PRESET_ACT_RETURN_PARK', 0),
+    ];
+    segs[0].taskProfile = unfoldProfile;
+    segs[1].taskProfile = foldProfile;
+    const natPatches = buildMissionPresetPatches(segs, 'national_auto');
+    expect(natPatches[0].taskProfile.visionCalib).toBe('off');
+    expect(natPatches[0].taskProfile.updateChassisOdom).toBe(false);
+    expect(natPatches[1].taskProfile.visionCalib).toBe('off');
+    expect(natPatches[1].taskProfile.updateChassisOdom).toBe(false);
+  });
 });

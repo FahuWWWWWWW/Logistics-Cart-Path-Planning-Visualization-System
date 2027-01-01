@@ -438,31 +438,60 @@ export const ScaraLiveControlPanel: React.FC = () => {
           />
         </div>
 
-        {/* 零点标定行（带内联二次确认与失能检测） */}
-        <div className="grid grid-cols-2 gap-1">
-          <button
-            type="button"
-            disabled={!canMotion}
-            onClick={() =>
-              void serial
-                .sendScaraCtrl({ action: 'set_zoff', lDeg: 90, rDeg: 90 })
-                .then((ok) => ok && pushToast('已将当前姿态无扰设为软件零偏 +90°/+90°', 'success'))
-            }
-            className="wb-btn !py-1 text-[9.5px] justify-center"
-            title="配合双臂垂直向前 (+Y) 对零 SOP，无扰设软件零偏为 +90°/+90°"
-          >
-            设 +90° 零偏
-          </button>
-          <button
-            type="button"
-            disabled={!canMotion}
-            onClick={() => setConfirmSaveZero(true)}
-            className="wb-btn !py-1 text-[9.5px] justify-center"
-            style={{ color: canMotion ? 'var(--danger)' : undefined }}
-            title="写入 DM-J4310-2EC 掉电零点（固件强校验失能态 + confirm=1）"
-          >
-            写 2EC 零点 ({axisBadgeLabel})
-          </button>
+        {/* 零点标定与基准位块（装臂安全版：不暴露危险「回 0°」，仅提供 +90° 基准 / 设零偏 / 失能写 2EC 零点） */}
+        <div
+          className="p-1.5 border space-y-1"
+          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="flex items-center justify-between gap-1 text-[9.5px] font-mono-num tabular-nums">
+            <span className="font-sans font-semibold" style={{ color: 'var(--text-secondary)' }}>
+              零点 / 基准位
+            </span>
+            <span style={{ color: 'var(--text-muted)' }}>
+              ZOFF {scara ? `L ${scara.zoffL.toFixed(1)}° / R ${scara.zoffR.toFixed(1)}°` : '--'}
+            </span>
+          </div>
+          <div className="text-[9px] leading-tight" style={{ color: 'var(--text-muted)' }}>
+            2EC 绝对值编码器掉电记忆；装臂后勿盲目回 0°（水平朝右易撞），请用 +90° 垂直向前基准对零。
+          </div>
+          <div className="grid grid-cols-3 gap-1">
+            <button
+              type="button"
+              disabled={!canMotion}
+              onClick={() =>
+                void serial
+                  .sendScaraCtrl({ action: 'goto', axis: 'B', lDeg: 90, rDeg: 90, durS: 0.8 })
+                  .then((ok) => ok && pushToast('已下发回 +90°/+90° 垂直向前基准位 (dur=0.8s)', 'info'))
+              }
+              className="wb-btn wb-btn-cyan !py-1 !px-1 text-[9.5px] justify-center"
+              title="双大臂平滑回 +90°/+90° 垂直朝前 (+Y) 基准位验证对零"
+            >
+              回 +90° 基准
+            </button>
+            <button
+              type="button"
+              disabled={!canMotion}
+              onClick={() =>
+                void serial
+                  .sendScaraCtrl({ action: 'set_zoff', lDeg: 90, rDeg: 90 })
+                  .then((ok) => ok && pushToast('已将当前姿态无扰设为软件零偏 +90°/+90°', 'success'))
+              }
+              className="wb-btn !py-1 !px-1 text-[9.5px] justify-center"
+              title="配合双臂垂直向前 (+Y) 对零 SOP，无扰设软件零偏为 +90°/+90°"
+            >
+              设 +90° 零偏
+            </button>
+            <button
+              type="button"
+              disabled={!canMotion}
+              onClick={() => setConfirmSaveZero(true)}
+              className="wb-btn !py-1 !px-1 text-[9.5px] justify-center"
+              style={{ color: canMotion ? 'var(--danger)' : undefined }}
+              title="写入 DM-J4310-2EC 掉电零点（固件强校验失能态 + confirm=1）"
+            >
+              写 2EC 零点
+            </button>
+          </div>
         </div>
 
         {confirmSaveZero && (

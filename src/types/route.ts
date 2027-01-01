@@ -120,7 +120,9 @@ export type StationAtomicOp =
   | 'scan_qr'
   | 'pick_to_tray'
   | 'place_from_tray'
-  | 'place_and_recover';
+  | 'place_and_recover'
+  | 'fold_cage'
+  | 'unfold_work';
 
 export type VisionCalibPolicy = 'off' | 'hybrid_smart' | 'chassis_only';
 

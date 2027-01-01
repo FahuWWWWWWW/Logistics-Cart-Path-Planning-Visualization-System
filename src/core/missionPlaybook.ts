@@ -34,6 +34,8 @@ export const ATOMIC_OP_LABELS: Record<StationAtomicOp, string> = {
   pick_to_tray: '抓→入储物盘',
   place_from_tray: '储物盘→放置',
   place_and_recover: '放置→再抓回',
+  fold_cage: '300×300 检具框收拢',
+  unfold_work: '2.1 错峰安全展开',
 };
 
 export const SURFACE_LABELS: Record<StationSurface, string> = {
@@ -245,7 +247,7 @@ export function resolveSegmentScaraAction(
 /* ==================== 32-bit task_word 紧凑位图编解码 ====================
  * 严格对齐 STM32H7 固件 chassis_preset_route.h / chassis_route_store.h：
  *   bit[0]     : valid (1 = 启用 task_word 正交语义)
- *   bit[3:1]   : op (0=NONE, 1=SCAN_QR, 2=PICK_TO_TRAY, 3=PLACE_FROM_TRAY, 4=PLACE_AND_RECOVER)
+ *   bit[3:1]   : op (0=NONE, 1=SCAN_QR, 2=PICK_TO_TRAY, 3=PLACE_FROM_TRAY, 4=PLACE_AND_RECOVER, 5=FOLD_CAGE, 6=UNFOLD_WORK)
  *   bit[5:4]   : surface (0=NONE/QR, 1=TURNTABLE, 2=GROUND_RING, 3=STACK_LAYER2)
  *   bit[7:6]   : vision_calib (0=OFF, 1=HYBRID_SMART, 2=CHASSIS_ONLY)
  *   bit[8]     : update_odom (1=视觉残差同步修正里程计/IMU零偏)
@@ -263,8 +265,18 @@ const OP_TO_CODE: Record<StationAtomicOp, number> = {
   pick_to_tray: 2,
   place_from_tray: 3,
   place_and_recover: 4,
+  fold_cage: 5,
+  unfold_work: 6,
 };
-const CODE_TO_OP: StationAtomicOp[] = ['none', 'scan_qr', 'pick_to_tray', 'place_from_tray', 'place_and_recover'];
+const CODE_TO_OP: StationAtomicOp[] = [
+  'none',
+  'scan_qr',
+  'pick_to_tray',
+  'place_from_tray',
+  'place_and_recover',
+  'fold_cage',
+  'unfold_work',
+];
 
 const SURFACE_TO_CODE: Record<StationSurface, number> = {
   none: 0,
@@ -326,7 +338,11 @@ export function decodeTaskWord(word: number): {
 
   const op: StationAtomicOp = CODE_TO_OP[opCode] ?? 'none';
   const surface: StationSurface =
-    op === 'scan_qr' ? 'qr_board' : (CODE_TO_SURFACE[surfCode] ?? 'none');
+    op === 'scan_qr'
+      ? 'qr_board'
+      : op === 'fold_cage' || op === 'unfold_work'
+        ? 'none'
+        : (CODE_TO_SURFACE[surfCode] ?? 'none');
   const visionCalib: VisionCalibPolicy = CODE_TO_VISION[visCode] ?? 'off';
   const qrGate: QrGatePolicy =
     op === 'scan_qr' ? (qrStrict ? 'wait_and_send' : 'fallback_sample') : 'skip';
@@ -392,7 +408,11 @@ export function buildMissionPresetPatches(
     const scaraMatch = resolveSegmentScaraAction(seg, manifest, allowSameTypeFallback);
 
     if (mode === 'bench_debug') {
-      const isWork = base.op !== 'none' && base.op !== 'scan_qr';
+      const isWork =
+        base.op !== 'none' &&
+        base.op !== 'scan_qr' &&
+        base.op !== 'fold_cage' &&
+        base.op !== 'unfold_work';
       return {
         segIdx,
         dwellMs: scaraMatch ? scaraMatch.action.recommendedDwellMs : seg.dwellMs,
@@ -411,7 +431,11 @@ export function buildMissionPresetPatches(
     const keepSurface = seg.taskProfile ? seg.taskProfile.surface : nat.surface;
     const keepColor = seg.taskProfile ? seg.taskProfile.colorGroup : nat.colorGroup;
     const keepSlot = seg.taskProfile ? seg.taskProfile.slotGroup : nat.slotGroup;
-    const isWork = keepOp !== 'none' && keepOp !== 'scan_qr';
+    const isWork =
+      keepOp !== 'none' &&
+      keepOp !== 'scan_qr' &&
+      keepOp !== 'fold_cage' &&
+      keepOp !== 'unfold_work';
 
     return {
       segIdx,
@@ -521,6 +545,8 @@ export function describeSegmentTaskSummary(
 ): string {
   const p = resolveSegmentTaskProfile(seg);
   if (p.op === 'none') return '仅停靠 / 入库';
+  if (p.op === 'fold_cage') return '300×300 检具框收拢 (fold)';
+  if (p.op === 'unfold_work') return '2.1 错峰安全展开 (unfold)';
   if (p.op === 'scan_qr') {
     return `扫码 (${QR_GATE_LABELS[p.qrGate]})`;
   }
