@@ -1,4 +1,11 @@
-import { FsmState, HardwareDiagState, TelemetryState } from '../types';
+import {
+  FsmState,
+  HardwareDiagState,
+  LidarCalibData,
+  RcControlMode,
+  ScaraState,
+  TelemetryState,
+} from '../types';
 import { FW_CFG } from './constants';
 
 export const MAX_DIAG_SAMPLES = 90;
@@ -14,12 +21,25 @@ export interface DiagSamplePoint {
 
 export type DiagCheckSeverity = 'pass' | 'warn' | 'fail';
 
+export type PreflightFixAction =
+  | 'connect_mock'
+  | 'pull_diag'
+  | 'reset_fsm'
+  | 'fold_scara'
+  | 'clear_scara_err'
+  | 'retract_lidar'
+  | 'probe_lidar'
+  | 'probe_vision'
+  | 'probe_rc';
+
 export interface HardwarePreflightItem {
   id: string;
   label: string;
   severity: DiagCheckSeverity;
   valueText: string;
   detail: string;
+  fixAction?: PreflightFixAction;
+  fixLabel?: string;
 }
 
 export interface HardwarePreflightSummary {
@@ -74,8 +94,34 @@ export function evaluateHardwarePreflight(params: {
   fsm: FsmState | null;
   qrPortOpen: boolean;
   qrDeliveryState: string;
+  // Sprint 2 可选扩展：全车 11 项赛前体检（传入任意一项或 includeExtendedChecks=true 即启用）
+  scara?: ScaraState | null;
+  lidarCalib?: LidarCalibData | null;
+  visionOnline?: boolean;
+  visionFps?: number | null;
+  visionMapperValid?: boolean | null;
+  visionAutoExposure?: boolean | null;
+  rcMode?: RcControlMode;
+  rcOnline?: boolean;
+  includeExtendedChecks?: boolean;
 }): HardwarePreflightSummary {
-  const { isSerialConnected, telemetry, diag, fsm, qrPortOpen, qrDeliveryState } = params;
+  const {
+    isSerialConnected,
+    telemetry,
+    diag,
+    fsm,
+    qrPortOpen,
+    qrDeliveryState,
+    scara,
+    lidarCalib,
+    visionOnline,
+    visionFps,
+    visionMapperValid,
+    visionAutoExposure,
+    rcMode,
+    rcOnline,
+    includeExtendedChecks,
+  } = params;
   const items: HardwarePreflightItem[] = [];
 
   // 1. STM32H7 通信链路
@@ -85,6 +131,7 @@ export function evaluateHardwarePreflight(params: {
     severity: isSerialConnected ? 'pass' : 'fail',
     valueText: isSerialConnected ? '在线' : '未连接',
     detail: isSerialConnected ? '串口/虚拟链路已建立' : '请先连接 STM32H7 串口或离线虚拟车',
+    ...(!isSerialConnected ? { fixAction: 'connect_mock' as const, fixLabel: '启虚拟车' } : {}),
   });
 
   // 2. 电池总线电压
@@ -127,6 +174,7 @@ export function evaluateHardwarePreflight(params: {
       : diag.hwtOnline
         ? '双 IMU 航向融合正常'
         : 'HWT101 通信丢失，严禁发车',
+    ...(!diag && isSerialConnected ? { fixAction: 'pull_diag' as const, fixLabel: '拉诊断' } : {}),
   });
 
   // 4. IMU / 机械臂温度安全
@@ -193,6 +241,7 @@ export function evaluateHardwarePreflight(params: {
       : fsmBlocked
         ? `当前阻塞于: ${fsm?.blockedBy}`
         : '无阻塞、无保护锁死',
+    ...(fsmBad && isSerialConnected ? { fixAction: 'reset_fsm' as const, fixLabel: '复位恢复' } : {}),
   });
 
   // 7. 独立二维码第二串口
@@ -210,6 +259,194 @@ export function evaluateHardwarePreflight(params: {
           ? '独立 9600 ASCII 通道正常'
           : '如使用扫码模块请先在实车联调中连接',
   });
+
+  // 扩展 4 项上场硬检（仅当显式开启或传入任意扩展参数时追加，确保旧版 7 项调用 100% 兼容）
+  const shouldExtend =
+    includeExtendedChecks === true ||
+    scara !== undefined ||
+    lidarCalib !== undefined ||
+    visionOnline !== undefined ||
+    visionFps !== undefined ||
+    visionMapperValid !== undefined ||
+    visionAutoExposure !== undefined ||
+    rcMode !== undefined ||
+    rcOnline !== undefined;
+
+  if (shouldExtend) {
+    // 8. 双达妙 SCARA 与 300×300 检具收拢
+    if (!scara) {
+      items.push({
+        id: 'scara-cage',
+        label: '双达妙 SCARA 与检具收拢',
+        severity: 'warn',
+        valueText: '待查态',
+        detail: '尚未收到 SCARA_STATE，点击查臂态或执行一键体检',
+        ...(isSerialConnected ? { fixAction: 'pull_diag' as const, fixLabel: '查臂态' } : {}),
+      });
+    } else if (scara.faultCode !== 0 || scara.fsm === 5) {
+      items.push({
+        id: 'scara-cage',
+        label: '双达妙 SCARA 与检具收拢',
+        severity: 'fail',
+        valueText: `故障 F${scara.faultCode}`,
+        detail: '机械臂处于故障保护态，请先清错再执行收拢',
+        fixAction: 'clear_scara_err',
+        fixLabel: '一键清错',
+      });
+    } else if (!scara.onlineL || !scara.onlineR) {
+      items.push({
+        id: 'scara-cage',
+        label: '双达妙 SCARA 与检具收拢',
+        severity: 'fail',
+        valueText: '轴离线',
+        detail: `${!scara.onlineL ? 'M1 左轴' : ''}${!scara.onlineL && !scara.onlineR ? '与' : ''}${!scara.onlineR ? 'M2 右轴' : ''}未响应 FDCAN2`,
+      });
+    } else if (!scara.foldedSafe) {
+      items.push({
+        id: 'scara-cage',
+        label: '双达妙 SCARA 与检具收拢',
+        severity: 'warn',
+        valueText: '未收拢出框',
+        detail: '当前姿态可能超出 300×300 检具框，上场检录前请收拢',
+        fixAction: 'fold_scara',
+        fixLabel: '半错峰收拢',
+      });
+    } else {
+      items.push({
+        id: 'scara-cage',
+        label: '双达妙 SCARA 与检具收拢',
+        severity: 'pass',
+        valueText: '已入300×300框',
+        detail: '双轴在线且处于检具安全收拢态',
+      });
+    }
+
+    // 9. 启停区雷达齿条与 P1/P2 校准
+    if (!lidarCalib) {
+      items.push({
+        id: 'lidar-calib',
+        label: '雷达齿条与 P1/P2 校准',
+        severity: 'warn',
+        valueText: '待查询',
+        detail: '尚未收到 LIDAR_CALIB，请探测雷达状态与齿条位置',
+        ...(isSerialConnected ? { fixAction: 'probe_lidar' as const, fixLabel: '查雷达' } : {}),
+      });
+    } else if (lidarCalib.servoExt) {
+      items.push({
+        id: 'lidar-calib',
+        label: '雷达齿条与 P1/P2 校准',
+        severity: 'fail',
+        valueText: '齿条未收回',
+        detail: '右侧雷达齿条处于伸出态，必超 300×300 检具框且易撞坏',
+        fixAction: 'retract_lidar',
+        fixLabel: '收回检录',
+      });
+    } else if (!lidarCalib.online) {
+      items.push({
+        id: 'lidar-calib',
+        label: '雷达齿条与 P1/P2 校准',
+        severity: 'warn',
+        valueText: '雷达离线',
+        detail: '未检测到 CYQM 雷达通信，请检查供电与串口线',
+        fixAction: 'probe_lidar',
+        fixLabel: '重查',
+      });
+    } else if (!lidarCalib.z1.valid && !lidarCalib.z2.valid) {
+      items.push({
+        id: 'lidar-calib',
+        label: '雷达齿条与 P1/P2 校准',
+        severity: 'warn',
+        valueText: 'P1/P2未校准',
+        detail: '雷达在线且齿条已收回，但两区校准位姿均为空',
+      });
+    } else {
+      const p1 = lidarCalib.z1.valid ? 'P1✓' : 'P1×';
+      const p2 = lidarCalib.z2.valid ? 'P2✓' : 'P2×';
+      items.push({
+        id: 'lidar-calib',
+        label: '雷达齿条与 P1/P2 校准',
+        severity: 'pass',
+        valueText: `FW ${lidarCalib.fw} · ${p1}/${p2}`,
+        detail: '齿条已收回检具框，雷达在线且校准位姿可用',
+      });
+    }
+
+    // 10. 航模遥控器权限归属
+    const effRcMode: RcControlMode = rcMode ?? telemetry.rcMode;
+    const effRcOnline = rcOnline ?? telemetry.rcOnline;
+    if (effRcMode === 'RC_ESTOP') {
+      items.push({
+        id: 'rc-authority',
+        label: '航模遥控器权限归属',
+        severity: 'fail',
+        valueText: '硬急停锁车',
+        detail: 'HT-10A 处于 RC_ESTOP 最高优先级锁车态，请先拨杆解除',
+      });
+    } else if (effRcMode === 'RC_MANUAL') {
+      items.push({
+        id: 'rc-authority',
+        label: '航模遥控器权限归属',
+        severity: 'fail',
+        valueText: '遥控接管中',
+        detail: '当前为 RC_MANUAL 手动接管态，发车前请拨回 AUTO',
+      });
+    } else {
+      items.push({
+        id: 'rc-authority',
+        label: '航模遥控器权限归属',
+        severity: 'pass',
+        valueText: effRcOnline ? 'RC在线·AUTO' : 'AUTO 放行',
+        detail: effRcOnline ? '遥控器在线但未接管，上位机与自动发车可正常放行' : '未接管底盘控制权，自动发车权限正常',
+      });
+    }
+
+    // 11. 视觉服务 FPS / 标定 / 曝光锁
+    if (!visionOnline) {
+      items.push({
+        id: 'vision-isp',
+        label: '视觉服务 FPS / 标定 / 曝光',
+        severity: 'warn',
+        valueText: '视觉离线',
+        detail: '未连上树莓派视觉服务，点击重探或核对 IP',
+        fixAction: 'probe_vision',
+        fixLabel: '重探视觉',
+      });
+    } else if (visionMapperValid === false) {
+      items.push({
+        id: 'vision-isp',
+        label: '视觉服务 FPS / 标定 / 曝光',
+        severity: 'warn',
+        valueText: '缺手眼标定',
+        detail: '树莓派尚未加载有效手眼外参矩阵，请先在标定页保存',
+        fixAction: 'probe_vision',
+        fixLabel: '重探视觉',
+      });
+    } else if (visionAutoExposure === true) {
+      items.push({
+        id: 'vision-isp',
+        label: '视觉服务 FPS / 标定 / 曝光',
+        severity: 'warn',
+        valueText: '自动曝光未锁',
+        detail: '自动曝光易受场地顶灯晃动漂移，建议在视觉 ISP 页锁定手动曝光',
+      });
+    } else if ((visionFps ?? 0) > 0 && (visionFps ?? 0) < 8) {
+      items.push({
+        id: 'vision-isp',
+        label: '视觉服务 FPS / 标定 / 曝光',
+        severity: 'warn',
+        valueText: `${visionFps!.toFixed(0)} FPS 偏低`,
+        detail: '视觉帧率低于 8 FPS，可能影响转盘动态提前量抓取',
+      });
+    } else {
+      items.push({
+        id: 'vision-isp',
+        label: '视觉服务 FPS / 标定 / 曝光',
+        severity: 'pass',
+        valueText: `${visionFps && visionFps > 0 ? `${visionFps.toFixed(0)} FPS` : '在线'} · 标定就绪`,
+        detail: '树莓派视觉服务在线、手眼标定有效、帧率正常',
+      });
+    }
+  }
 
   const decodedFaults = diag ? decodeFaultFlags(diag.faultFlags) : [];
   const failCount = items.filter((i) => i.severity === 'fail').length + (decodedFaults.length > 0 ? 1 : 0);

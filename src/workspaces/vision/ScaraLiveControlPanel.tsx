@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  ClipboardCopy,
   Cpu,
   Crosshair,
   FolderClosed,
@@ -12,6 +15,8 @@ import {
   ShieldCheck,
   Sliders,
   Square,
+  Target,
+  Trash2,
   UnfoldVertical,
 } from 'lucide-react';
 import {
@@ -22,6 +27,14 @@ import {
 } from '../../types';
 import { SCARA_PID_LIMITS } from '../../core/protocolSchema';
 import { solveScara21IK } from '../../core/scaraKinematics';
+import {
+  createAcceptanceSample,
+  formatAcceptanceReportText,
+  loadAcceptanceSamples,
+  saveAcceptanceSamples,
+  ScaraAcceptanceSample,
+  summarizeAcceptanceSamples,
+} from '../../core/scaraAcceptanceStats';
 import { useScaraState, useVisionSnapshot } from '../../core/telemetryStore';
 import { useComm } from '../../contexts/CommContext';
 import { useAppToast } from '../../contexts/AppToastContext';
@@ -74,7 +87,27 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
   const [kdInput, setKdInput] = useState(1.0);
   const [kiInput, setKiInput] = useState(0.8);
   const [confirmSaveZero, setConfirmSaveZero] = useState(false);
+  const [acceptanceSamples, setAcceptanceSamples] = useState<ScaraAcceptanceSample[]>(() =>
+    loadAcceptanceSamples()
+  );
+  const [showAcceptanceDetail, setShowAcceptanceDetail] = useState(false);
+  const [manualEx, setManualEx] = useState(0);
+  const [manualEy, setManualEy] = useState(0);
   const lastPickNonceRef = useRef<number>(0);
+
+  useEffect(() => {
+    saveAcceptanceSamples(acceptanceSamples);
+  }, [acceptanceSamples]);
+
+  const acceptanceSummary = useMemo(
+    () => summarizeAcceptanceSamples(acceptanceSamples),
+    [acceptanceSamples]
+  );
+
+  const visionRadialMm = useMemo(() => {
+    if (!hasVisionOffset || !visionTarget) return null;
+    return Math.hypot(visionTarget.phys_x_mm!, visionTarget.phys_y_mm!);
+  }, [hasVisionOffset, visionTarget]);
 
   // 接收左侧 2D 蓝图点图选点 / 工位预览结果（仅预填输入框 + 提示安全性，不自动发运动指令）
   useEffect(() => {
@@ -162,6 +195,85 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
   const handleSendDirectArmOffset = async () => {
     if (!hasVisionOffset || !visionTarget) return;
     await serial.sendArmOffset(visionTarget.phys_x_mm!, visionTarget.phys_y_mm!, true);
+  };
+
+  // 视觉 → SCARA 一键闭环对准 XY（先预检 IK，安全后直接下发）
+  const handleAutoAlignVisionXy = async () => {
+    if (!hasVisionOffset || !visionTarget) return;
+    const baseX = scara ? scara.xMm : xyX;
+    const baseY = scara ? scara.yMm : xyY;
+    const nx = Number((baseX + visionTarget.phys_x_mm!).toFixed(1));
+    const ny = Number((baseY + visionTarget.phys_y_mm!).toFixed(1));
+    setXyX(nx);
+    setXyY(ny);
+    const ik = solveScara21IK(nx, ny, 0);
+    if (!ik.safe) {
+      pushToast(`已拦截视觉对准 (${nx}, ${ny}mm)：${ik.reason}`, 'warning');
+      return;
+    }
+    const ok = await serial.sendScaraCtrl({
+      action: 'xy',
+      xMm: nx,
+      yMm: ny,
+      durS: xyDurS > 0 ? xyDurS : 0,
+    });
+    if (ok) {
+      pushToast(
+        `已一键对准视觉目标 → (${nx.toFixed(1)}, ${ny.toFixed(1)})mm`,
+        'success'
+      );
+    }
+  };
+
+  const appendAcceptance = (sample: ScaraAcceptanceSample) => {
+    setAcceptanceSamples((prev) => {
+      const next = [...prev, sample];
+      return next.length > 50 ? next.slice(next.length - 50) : next;
+    });
+    const tag = sample.ringLevel > 0 ? `${sample.ringLevel}环(${sample.ringScore}分)` : '脱环(0分)';
+    pushToast(
+      `已记入 ${sample.label}：r=${sample.radialMm.toFixed(2)}mm · ${tag}`,
+      sample.ringLevel === 1 ? 'success' : sample.ringLevel === 2 ? 'info' : 'warning'
+    );
+  };
+
+  const handleRecordVisionAcceptance = () => {
+    if (!hasVisionOffset || !visionTarget) {
+      setShowAcceptanceDetail(true);
+      pushToast('当前未锁定视觉目标，已展开手录验靶栏', 'info');
+      return;
+    }
+    const sample = createAcceptanceSample({
+      source: 'vision',
+      targetXMm: scara ? scara.xMm : xyX,
+      targetYMm: scara ? scara.yMm : xyY,
+      errXMm: visionTarget.phys_x_mm!,
+      errYMm: visionTarget.phys_y_mm!,
+      indexHint: acceptanceSamples.length + 1,
+    });
+    appendAcceptance(sample);
+  };
+
+  const handleRecordManualAcceptance = () => {
+    const sample = createAcceptanceSample({
+      source: 'manual',
+      targetXMm: scara ? scara.xMm : xyX,
+      targetYMm: scara ? scara.yMm : xyY,
+      errXMm: Number(manualEx) || 0,
+      errYMm: Number(manualEy) || 0,
+      indexHint: acceptanceSamples.length + 1,
+    });
+    appendAcceptance(sample);
+  };
+
+  const handleCopyAcceptanceReport = async () => {
+    const text = formatAcceptanceReportText(acceptanceSamples, acceptanceSummary);
+    try {
+      await navigator.clipboard.writeText(text);
+      pushToast('已复制 SCARA 闭环验靶报告到剪贴板', 'success');
+    } catch {
+      pushToast('剪贴板不可用，请检查浏览器权限', 'warning');
+    }
   };
 
   const axisBadgeLabel = axis === 'L' ? 'M1 左' : axis === 'R' ? 'M2 右' : '双轴';
@@ -659,46 +771,209 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
           </button>
         </div>
 
-        {/* 来自『视觉』板块的闭环偏置快捷衔接条 */}
+        {/* 视觉闭环 & 重复定位精度验靶统计卡 */}
         <div
-          className="px-1.5 py-1 border flex flex-col gap-1"
+          className="px-1.5 py-1.5 border-[2px] flex flex-col gap-1"
           style={{
             backgroundColor: hasVisionOffset ? 'rgba(34,160,107,0.08)' : 'var(--bg-surface)',
-            borderColor: hasVisionOffset ? '#22a06b' : 'var(--border-subtle)',
+            borderColor: hasVisionOffset ? '#22a06b' : 'var(--border-strong)',
           }}
         >
           <div className="flex items-center justify-between gap-1 text-[9.5px] font-mono-num tabular-nums">
-            <span className="font-sans font-semibold" style={{ color: 'var(--text-secondary)' }}>
-              视觉闭环偏置
+            <span className="font-sans font-black flex items-center gap-1" style={{ color: 'var(--text-primary)' }}>
+              <Target className="w-3 h-3 shrink-0" style={{ color: hasVisionOffset ? '#22a06b' : 'var(--text-muted)' }} />
+              视觉闭环 &amp; 验靶统计
             </span>
-            <span style={{ color: hasVisionOffset ? 'var(--success)' : 'var(--text-muted)' }}>
+            <span style={{ color: hasVisionOffset ? (visionRadialMm !== null && visionRadialMm <= 1.5 ? '#15803d' : '#92400e') : 'var(--text-muted)' }}>
               {hasVisionOffset
-                ? `${visionTarget!.phys_x_mm! >= 0 ? '+' : ''}${visionTarget!.phys_x_mm!.toFixed(1)}, ${visionTarget!.phys_y_mm! >= 0 ? '+' : ''}${visionTarget!.phys_y_mm!.toFixed(1)} mm`
+                ? `(${visionTarget!.phys_x_mm! >= 0 ? '+' : ''}${visionTarget!.phys_x_mm!.toFixed(1)},${visionTarget!.phys_y_mm! >= 0 ? '+' : ''}${visionTarget!.phys_y_mm!.toFixed(1)}) r=${visionRadialMm!.toFixed(1)}mm`
                 : visionSnap.online
                   ? '搜索目标中…'
                   : '视觉离线'}
             </span>
           </div>
-          <div className="grid grid-cols-2 gap-1">
+
+          <div className="grid grid-cols-3 gap-1">
             <button
               type="button"
-              disabled={!hasVisionOffset}
-              onClick={handleApplyVisionOffsetToXy}
-              className="wb-btn !py-0.5 !px-1 text-[9.5px] justify-center"
-              title="将实时视觉 (dx, dy) 叠加到当前实机 EE 坐标填入上方 XY 框（经 IK 预检后手动下发）"
+              disabled={!canMotion || !hasVisionOffset}
+              onClick={() => void handleAutoAlignVisionXy()}
+              className="wb-btn wb-btn-primary !py-0.5 !px-1 text-[9px] justify-center"
+              title="将实时视觉 (dx, dy) 叠加到当前 EE，经 IK 安全预检后直接下发 XY 对准"
             >
-              叠加EE填入XY
+              一键对准XY
             </button>
             <button
               type="button"
               disabled={!canMotion || !hasVisionOffset}
-              onClick={handleSendDirectArmOffset}
-              className="wb-btn wb-btn-cyan !py-0.5 !px-1 text-[9.5px] justify-center"
+              onClick={() => void handleSendDirectArmOffset()}
+              className="wb-btn wb-btn-cyan !py-0.5 !px-1 text-[9px] justify-center"
               title="将实时视觉物理偏差直接通过 ARM_OFFSET 帧下发给 STM32H7"
             >
-              直发ARM_OFFSET
+              直发偏置
+            </button>
+            <button
+              type="button"
+              onClick={handleRecordVisionAcceptance}
+              className="wb-btn !py-0.5 !px-1 text-[9px] justify-center"
+              title={hasVisionOffset ? '将当前视觉残差记入重复定位精度统计' : '视觉离线，点击展开手录验靶'}
+            >
+              记入验靶
             </button>
           </div>
+
+          {/* 3 格等宽验靶统计 KPI */}
+          <div className="grid grid-cols-3 gap-1 font-mono-num tabular-nums text-[9px]">
+            <div
+              className="px-1 py-0.5 border text-center"
+              style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+              title="累计验靶次数（最多保留最近 50 条）"
+            >
+              <div className="font-sans text-[8px]" style={{ color: 'var(--text-muted)' }}>验靶</div>
+              <div className="font-black" style={{ color: 'var(--text-primary)' }}>{acceptanceSummary.count}次</div>
+            </div>
+            <div
+              className="px-1 py-0.5 border text-center"
+              style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+              title={`1环(≤1.5mm): ${acceptanceSummary.ring1Hits}/${acceptanceSummary.count} · 均分: ${acceptanceSummary.avgScore.toFixed(1)}/15`}
+            >
+              <div className="font-sans text-[8px]" style={{ color: 'var(--text-muted)' }}>1环率</div>
+              <div
+                className="font-black"
+                style={{
+                  color:
+                    acceptanceSummary.count === 0
+                      ? 'var(--text-muted)'
+                      : acceptanceSummary.ring1HitRatePct >= 80
+                        ? '#15803d'
+                        : '#b45309',
+                }}
+              >
+                {acceptanceSummary.count > 0 ? `${acceptanceSummary.ring1HitRatePct.toFixed(0)}%` : '--'}
+              </div>
+            </div>
+            <div
+              className="px-1 py-0.5 border text-center"
+              style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+              title={`均值偏差: (${acceptanceSummary.meanXMm.toFixed(2)}, ${acceptanceSummary.meanYMm.toFixed(2)})mm · 总体RMS: ±${acceptanceSummary.rmsMm.toFixed(2)}mm · 最大: ${acceptanceSummary.maxRadialMm.toFixed(2)}mm`}
+            >
+              <div className="font-sans text-[8px]" style={{ color: 'var(--text-muted)' }}>±重复RMS</div>
+              <div className="font-black" style={{ color: 'var(--text-primary)' }}>
+                {acceptanceSummary.count > 0 ? `${acceptanceSummary.repeatabilityRmsMm.toFixed(2)}mm` : '--'}
+              </div>
+            </div>
+          </div>
+
+          {/* 验靶工具条 */}
+          <div className="flex items-center justify-between gap-1 text-[9px]">
+            <button
+              type="button"
+              onClick={() => setShowAcceptanceDetail((v) => !v)}
+              className="wb-btn !py-0.5 !px-1.5 text-[8.5px]"
+            >
+              {showAcceptanceDetail ? <ChevronUp className="w-2.5 h-2.5" /> : <ChevronDown className="w-2.5 h-2.5" />}
+              <span>明细/手录</span>
+            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={!hasVisionOffset}
+                onClick={handleApplyVisionOffsetToXy}
+                className="wb-btn !py-0.5 !px-1 text-[8.5px]"
+                title="仅将视觉偏置叠加至当前 EE 填入上方 XY 框，不自动动车"
+              >
+                填XY
+              </button>
+              <button
+                type="button"
+                disabled={acceptanceSamples.length === 0}
+                onClick={() => void handleCopyAcceptanceReport()}
+                className="wb-btn !py-0.5 !px-1 text-[8.5px]"
+                title="复制中文验靶统计报告"
+              >
+                <ClipboardCopy className="w-2.5 h-2.5" />
+                <span>报告</span>
+              </button>
+              <button
+                type="button"
+                disabled={acceptanceSamples.length === 0}
+                onClick={() => setAcceptanceSamples([])}
+                className="wb-btn !py-0.5 !px-1 text-[8.5px]"
+                title="清空验靶记录"
+              >
+                <Trash2 className="w-2.5 h-2.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* 折叠展开区：手录残差 + 最近 8 条明细 */}
+          {showAcceptanceDetail && (
+            <div className="pt-1 border-t space-y-1" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="grid grid-cols-3 gap-1 font-mono-num">
+                <input
+                  type="number"
+                  step={0.1}
+                  value={manualEx}
+                  onChange={(e) => setManualEx(Number(e.target.value) || 0)}
+                  className="wb-input !py-0.5 !px-1 text-[9px] text-center"
+                  title="手录 X 误差 ex (mm)"
+                />
+                <input
+                  type="number"
+                  step={0.1}
+                  value={manualEy}
+                  onChange={(e) => setManualEy(Number(e.target.value) || 0)}
+                  className="wb-input !py-0.5 !px-1 text-[9px] text-center"
+                  title="手录 Y 误差 ey (mm)"
+                />
+                <button
+                  type="button"
+                  onClick={handleRecordManualAcceptance}
+                  className="wb-btn wb-btn-gold !py-0.5 !px-1 text-[8.5px] justify-center"
+                >
+                  手录记入
+                </button>
+              </div>
+
+              {acceptanceSamples.length > 0 ? (
+                <div className="max-h-24 overflow-y-auto space-y-0.5 font-mono-num tabular-nums text-[8.5px]">
+                  {[...acceptanceSamples].reverse().slice(0, 8).map((s) => (
+                    <div
+                      key={s.id}
+                      className="px-1 py-0.5 border flex items-center justify-between gap-1"
+                      style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+                    >
+                      <span
+                        className="px-1 font-black shrink-0"
+                        style={{
+                          backgroundColor:
+                            s.ringLevel === 1 ? '#22a06b' : s.ringLevel === 2 ? '#d4a843' : '#cc0000',
+                          color: s.ringLevel === 2 ? '#141414' : '#f2e8d5',
+                        }}
+                      >
+                        {s.ringLevel > 0 ? `${s.ringLevel}环` : '脱'}
+                      </span>
+                      <span className="truncate" style={{ color: 'var(--text-primary)' }}>
+                        ({s.errXMm >= 0 ? '+' : ''}{s.errXMm.toFixed(1)},{s.errYMm >= 0 ? '+' : ''}{s.errYMm.toFixed(1)}) r={s.radialMm.toFixed(1)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAcceptanceSamples((prev) => prev.filter((item) => item.id !== s.id))}
+                        className="px-0.5 opacity-60 hover:opacity-100 shrink-0"
+                        title="删除此条"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[8.5px] text-center py-0.5" style={{ color: 'var(--text-muted)' }}>
+                  暂无验靶记录（可在上方直接手录卡尺偏差）
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-1">

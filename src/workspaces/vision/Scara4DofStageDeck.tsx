@@ -34,7 +34,7 @@ import {
 import { usePlannerContext } from '../../contexts/PlannerContext';
 import { useComm } from '../../contexts/CommContext';
 import { useAppToast } from '../../contexts/AppToastContext';
-import { telemetryStore, useScaraState } from '../../core/telemetryStore';
+import { telemetryStore, useScaraState, useVisionSnapshot } from '../../core/telemetryStore';
 import { ScaraXzFrontCard } from './ScaraXzFrontCard';
 import { ScaraPidScopeCard } from './ScaraPidScopeCard';
 
@@ -301,6 +301,7 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
   // 实机 SCARA_STATE 实时跟随开关（连线并收到首个在线状态时自动切入，点选演练/步进/仿真工位时自动退回仿真态）
   const { serial } = useComm();
   const liveScara = useScaraState();
+  const visionSnap = useVisionSnapshot();
   const hasLiveScara = Boolean(serial.isConnected && liveScara);
   const canRealExec = serial.isConnected && !serial.isRcOverride;
   const [liveFollow, setLiveFollow] = useState<boolean>(false);
@@ -805,6 +806,41 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
     return solveScara21IK(displayPose.x_mm, displayPose.y_mm, activeBranch);
   }, [isLiveMode, liveScara, animJoints, displayPose.x_mm, displayPose.y_mm, activeBranch]);
 
+  // 视觉目标偏移矢量：仅当视觉在线且锁定有效物理偏差 (phys_x_mm, phys_y_mm) 时叠加在 2D 俯视蓝图
+  const visionVector = useMemo(() => {
+    const tgt = visionSnap.online ? visionSnap.health?.target : undefined;
+    if (
+      !tgt?.found ||
+      tgt.phys_x_mm === null ||
+      tgt.phys_x_mm === undefined ||
+      tgt.phys_y_mm === null ||
+      tgt.phys_y_mm === undefined
+    ) {
+      return null;
+    }
+    const dx = Number(tgt.phys_x_mm);
+    const dy = Number(tgt.phys_y_mm);
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return null;
+    const baseX = displayPose.x_mm;
+    const baseY = displayPose.y_mm;
+    const tx = baseX + dx;
+    const ty = baseY + dy;
+    const distMm = Math.hypot(dx, dy);
+    const check = solveScara21IK(tx, ty, 0);
+    return {
+      baseX,
+      baseY,
+      tx,
+      ty,
+      dx,
+      dy,
+      distMm,
+      safe: check.safe,
+      reason: check.reason,
+      inRing1: distMm <= 1.5,
+    };
+  }, [visionSnap, displayPose.x_mm, displayPose.y_mm]);
+
   // 真实 STEP 储物盘中心位于载台正下方 (0, 82)，三托杯半径 63mm：
   // 旋转角使用连续插值的 displayPose.trayServoDeg，托杯与轮辐平滑旋转到位
   const trayCx = 0;
@@ -1284,6 +1320,56 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
                 </g>
               );
             })()}
+
+            {/* 视觉目标偏移矢量叠加层（EE → EE + (dx, dy)，纯几何绘制无拉伸文字） */}
+            {visionVector && (() => {
+              const x1 = sx(visionVector.baseX);
+              const y1 = sy(visionVector.baseY);
+              const x2 = sx(visionVector.tx);
+              const y2 = sy(visionVector.ty);
+              const pdx = x2 - x1;
+              const pdy = y2 - y1;
+              const plen = Math.hypot(pdx, pdy);
+              const vColor = visionVector.safe ? '#4ade80' : '#ff4d4f';
+              let arrowPts = '';
+              if (plen >= 4) {
+                const ux = pdx / plen;
+                const uy = pdy / plen;
+                const headLen = Math.min(7, plen * 0.45);
+                const headHalfW = 3.2;
+                const bx = x2 - ux * headLen;
+                const by = y2 - uy * headLen;
+                const px = -uy * headHalfW;
+                const py = ux * headHalfW;
+                arrowPts = `${x2.toFixed(1)},${y2.toFixed(1)} ${(bx + px).toFixed(1)},${(by + py).toFixed(1)} ${(bx - px).toFixed(1)},${(by - py).toFixed(1)}`;
+              }
+              return (
+                <g className="pointer-events-none">
+                  <line
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    stroke={vColor}
+                    strokeWidth={1.8}
+                    strokeDasharray="4 2"
+                  />
+                  {arrowPts && <polygon points={arrowPts} fill={vColor} />}
+                  <circle
+                    cx={x2}
+                    cy={y2}
+                    r={7.5}
+                    fill="none"
+                    stroke={vColor}
+                    strokeWidth={1.4}
+                    strokeDasharray="2 2"
+                  />
+                  <line x1={x2 - 4.5} y1={y2} x2={x2 + 4.5} y2={y2} stroke={vColor} strokeWidth={1.2} />
+                  <line x1={x2} y1={y2 - 4.5} x2={x2} y2={y2 + 4.5} stroke={vColor} strokeWidth={1.2} />
+                  <circle cx={x2} cy={y2} r={2} fill={vColor} />
+                </g>
+              );
+            })()}
           </svg>
 
           {/* 左上角储物盘实时角标 */}
@@ -1297,6 +1383,21 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
                 ? 'TRAY 0° 避让位'
                 : `TRAY 旋位 ${Math.round(trayDisplayDeg)}°`}
           </div>
+          {/* 视觉目标偏移实时 HTML 角标（锐利不拉伸） */}
+          {visionVector && (
+            <div
+              className="pointer-events-none absolute top-7 left-1.5 px-1.5 py-0.5 text-[9px] font-mono-num font-black tabular-nums"
+              style={{
+                backgroundColor: visionVector.safe ? 'rgba(20,20,20,0.92)' : '#cc0000',
+                color: visionVector.safe ? (visionVector.inRing1 ? '#4ade80' : '#ffd166') : '#f2e8d5',
+                border: `1.5px solid ${visionVector.safe ? (visionVector.inRing1 ? '#22a06b' : '#d4a843') : '#f2e8d5'}`,
+              }}
+            >
+              视觉 Δ({visionVector.dx >= 0 ? '+' : ''}{visionVector.dx.toFixed(1)},
+              {visionVector.dy >= 0 ? '+' : ''}{visionVector.dy.toFixed(1)})mm · r={visionVector.distMm.toFixed(1)}mm ·{' '}
+              {visionVector.safe ? 'IK安全' : '超限'}
+            </div>
+          )}
           {/* 右上角实时运动阶段徽章 */}
           {phaseBadge && (
             <div

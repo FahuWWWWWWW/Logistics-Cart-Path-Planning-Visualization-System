@@ -607,6 +607,7 @@ export function useSerialSession(options: UseSerialSessionOptions) {
 
         case 'LIDAR_CALIB': {
           const calib = parseLidarCalibData(d);
+          telemetryStore.setLidarCalib(calib);
           for (const listener of lidarListenersRef.current) {
             listener.onCalib?.(calib);
           }

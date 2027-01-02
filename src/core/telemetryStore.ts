@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import {
   FsmState,
   HardwareDiagState,
+  LidarCalibData,
   RcControlMode,
   RcStateData,
   ScaraState,
@@ -94,6 +95,7 @@ class TelemetryStore {
   readonly hwDiagCell = new SubscribableCell<HardwareDiagState | null>(null);
   readonly diagHistoryCell = new SubscribableCell<DiagSamplePoint[]>([]);
   readonly rcStateCell = new SubscribableCell<RcStateData | null>(null);
+  readonly lidarCalibCell = new SubscribableCell<LidarCalibData | null>(null);
   /** 仅在遥控器在线/接管模式真正变化时通知订阅者，彻底隔离 10Hz 遥测重渲染 */
   readonly rcAuthorityCell = new SubscribableCell<RcAuthoritySnapshot>(INITIAL_RC_AUTHORITY);
   /** 视觉 ↔ SCARA 跨工作台共享实时识别快照（目标偏差 mm / 转盘 ω·ETA / 低位 Δθ） */
@@ -171,6 +173,10 @@ class TelemetryStore {
     }
   }
 
+  setLidarCalib(next: LidarCalibData | null): void {
+    this.lidarCalibCell.set(next);
+  }
+
   resetOnDisconnect(): void {
     this.telemetryCell.set(INITIAL_TELEMETRY);
     this.scaraCell.set(null);
@@ -178,6 +184,7 @@ class TelemetryStore {
     this.hwDiagCell.set(null);
     this.diagHistoryCell.set([]);
     this.rcStateCell.set(null);
+    this.lidarCalibCell.set(null);
     this.rcAuthorityCell.set(INITIAL_RC_AUTHORITY);
   }
 }
@@ -253,5 +260,13 @@ export function useVisionSnapshot(): VisionBridgeSnapshot {
     telemetryStore.visionSnapshotCell.subscribe,
     telemetryStore.visionSnapshotCell.get,
     telemetryStore.visionSnapshotCell.get
+  );
+}
+
+export function useLidarCalib(): LidarCalibData | null {
+  return useSyncExternalStore(
+    telemetryStore.lidarCalibCell.subscribe,
+    telemetryStore.lidarCalibCell.get,
+    telemetryStore.lidarCalibCell.get
   );
 }
