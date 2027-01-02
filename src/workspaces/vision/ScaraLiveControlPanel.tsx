@@ -35,7 +35,8 @@ import {
   ScaraAcceptanceSample,
   summarizeAcceptanceSamples,
 } from '../../core/scaraAcceptanceStats';
-import { useScaraState, useVisionSnapshot } from '../../core/telemetryStore';
+import { useScaraGlitchCount, useScaraState, useVisionSnapshot } from '../../core/telemetryStore';
+import { applyScaraDisplayDeadband, ScaraDisplayPose } from '../../core/scaraTelemetryFilter';
 import { useComm } from '../../contexts/CommContext';
 import { useAppToast } from '../../contexts/AppToastContext';
 import { ModuleManualButton } from '../../components/ModuleManualModal';
@@ -77,7 +78,18 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
   const { serial } = useComm();
   const { pushToast } = useAppToast();
   const scara = useScaraState();
+  const glitchCount = useScaraGlitchCount();
   const visionSnap = useVisionSnapshot();
+  const stablePoseRef = useRef<ScaraDisplayPose | null>(null);
+  const stableDisplay = useMemo<ScaraDisplayPose | null>(() => {
+    if (!scara) {
+      stablePoseRef.current = null;
+      return null;
+    }
+    const next = applyScaraDisplayDeadband(stablePoseRef.current, scara, 0.05);
+    stablePoseRef.current = next;
+    return next;
+  }, [scara]);
 
   const visionTarget = visionSnap.online ? visionSnap.health?.target : undefined;
   const hasVisionOffset =
@@ -351,16 +363,31 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
               </span>
             )}
           </div>
-          <button
-            type="button"
-            disabled={!isConnected}
-            onClick={() => void serial.sendScaraCtrl({ action: 'status' }, { silent: true })}
-            className="wb-btn !py-0.5 !px-1.5 text-[9.5px] shrink-0"
-            title="立即请求 H7 回推一帧 SCARA_STATE"
-          >
-            <RefreshCw className="w-2.5 h-2.5" />
-            <span>查态</span>
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {glitchCount > 0 && (
+              <span
+                className="px-1 py-px border font-mono-num font-black text-[9px] whitespace-nowrap"
+                style={{
+                  backgroundColor: 'rgba(212,168,67,0.2)',
+                  borderColor: 'var(--color-gold)',
+                  color: '#92400e',
+                }}
+                title="已拦截单帧角度异常突跳或残包，若持续增长请核查 FDCAN2 接线/串口干扰"
+              >
+                滤毛刺 {glitchCount}
+              </span>
+            )}
+            <button
+              type="button"
+              disabled={!isConnected}
+              onClick={() => void serial.sendScaraCtrl({ action: 'status' }, { silent: true })}
+              className="wb-btn !py-0.5 !px-1.5 text-[9.5px] shrink-0"
+              title="立即请求 H7 回推一帧 SCARA_STATE"
+            >
+              <RefreshCw className="w-2.5 h-2.5" />
+              <span>查态</span>
+            </button>
+          </div>
         </div>
 
         {/* M1(L) / M2(R) 双列固定宽读数 */}
@@ -371,7 +398,7 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
                 name: 'M1 左轴 (L)',
                 online: scara?.onlineL ?? false,
                 en: scara?.enL ?? false,
-                deg: scara?.j1Deg,
+                deg: stableDisplay?.j1Deg,
                 err: scara?.errL,
                 tau: scara?.tauL,
                 temp: scara?.tempL,
@@ -381,7 +408,7 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
                 name: 'M2 右轴 (R)',
                 online: scara?.onlineR ?? false,
                 en: scara?.enR ?? false,
-                deg: scara?.j2Deg,
+                deg: stableDisplay?.j2Deg,
                 err: scara?.errR,
                 tau: scara?.tauR,
                 temp: scara?.tempR,
@@ -440,7 +467,7 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
           style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
         >
           <span className="truncate">
-            EE <strong>{scara ? `${scara.xMm.toFixed(1)}, ${scara.yMm.toFixed(1)}` : '--'}</strong> mm
+            EE <strong>{stableDisplay ? `${stableDisplay.xMm.toFixed(1)}, ${stableDisplay.yMm.toFixed(1)}` : '--'}</strong> mm
             {scara ? ` · Z${Math.round(scara.zMm)} · ${scara.gripperOpen ? '开' : '闭'}` : ''}
           </span>
           <span className="shrink-0">

@@ -27,6 +27,7 @@ import {
   PHASE_BADGE,
   stepToPose,
 } from '../../core/scaraStageSimulation';
+import { applyScaraDisplayDeadband, ScaraDisplayPose } from '../../core/scaraTelemetryFilter';
 import { usePlannerContext } from '../../contexts/PlannerContext';
 import { useComm } from '../../contexts/CommContext';
 import { useAppToast } from '../../contexts/AppToastContext';
@@ -147,6 +148,18 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
   const canRealExec = serial.isConnected && !serial.isRcOverride;
   const [liveFollow, setLiveFollow] = useState<boolean>(false);
   const autoEnteredLiveRef = useRef<boolean>(false);
+  const liveDisplayPoseRef = useRef<ScaraDisplayPose | null>(null);
+  const isLiveMode = liveFollow && hasLiveScara && liveScara !== null;
+
+  const liveDisplay = useMemo<ScaraDisplayPose | null>(() => {
+    if (!isLiveMode || !liveScara) {
+      liveDisplayPoseRef.current = null;
+      return null;
+    }
+    const next = applyScaraDisplayDeadband(liveDisplayPoseRef.current, liveScara, 0.05);
+    liveDisplayPoseRef.current = next;
+    return next;
+  }, [isLiveMode, liveScara]);
 
   // 卸载时自动中止序列运行
   useEffect(() => {
@@ -391,6 +404,7 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
 
   // 60fps requestAnimationFrame 真实 4DOF 门型运动插值 + 演练自动衔接 + 同步推送给右侧 YZ 侧视剖面
   useEffect(() => {
+    if (isLiveMode) return;
     const blocksMoving = overrideTarget
       ? overrideTarget.blocks
       : computeWorldBlocksForStep(activeAction, safeStepIdx, false);
@@ -578,6 +592,7 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
       if (dwellTimer !== null) window.clearTimeout(dwellTimer);
     };
   }, [
+    isLiveMode,
     targetPoseGoal,
     overrideTarget,
     curStep,
@@ -603,13 +618,11 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
     }
   }, [playing, motionPhase, activeAction, overrideTarget]);
 
-  const isLiveMode = liveFollow && hasLiveScara && liveScara !== null;
-
   const displayPose = useMemo<Scara4DofPose>(() => {
-    if (!isLiveMode || !liveScara) return animPose;
-    const fk = solveScara21FK(liveScara.j1Deg, liveScara.j2Deg, 1);
-    const ex = fk.reachable ? fk.ee.x : liveScara.xMm;
-    const ey = fk.reachable ? fk.ee.y : liveScara.yMm;
+    if (!isLiveMode || !liveScara || !liveDisplay) return animPose;
+    const fk = solveScara21FK(liveDisplay.j1Deg, liveDisplay.j2Deg, 1);
+    const ex = fk.reachable ? fk.ee.x : liveDisplay.xMm;
+    const ey = fk.reachable ? fk.ee.y : liveDisplay.yMm;
     const z = liveScara.zMm;
     // 与固件 ArmScara_SetLiftServo 档位 1:1 对应
     const liftServoDeg =
@@ -622,26 +635,26 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
       trayServoDeg: liveScara.trayDeg,
       gripperRatio: liveScara.gripperOpen ? 0.2 : 0.9,
     };
-  }, [isLiveMode, liveScara, animPose]);
+  }, [isLiveMode, liveScara, liveDisplay, animPose]);
 
   // 实机跟随模式下将实测位姿实时同步给右侧 XZ 正视图
   useEffect(() => {
-    if (!isLiveMode || !liveScara) return;
+    if (!isLiveMode || !liveScara || !liveDisplay) return;
     onLiveFrameRef.current?.({
       pose: displayPose,
       phase: liveScara.busy ? 'move' : 'idle',
       branch: 0,
       source: 'deck',
       sceneKind: 'rings',
-      label: `LIVE M1=${liveScara.j1Deg.toFixed(1)}° M2=${liveScara.j2Deg.toFixed(1)}°`,
+      label: `LIVE M1=${liveDisplay.j1Deg.toFixed(1)}° M2=${liveDisplay.j2Deg.toFixed(1)}°`,
       blocks: liveBlocks,
       trail: [],
     });
-  }, [isLiveMode, liveScara, displayPose, liveBlocks]);
+  }, [isLiveMode, liveScara, liveDisplay, displayPose, liveBlocks]);
 
   const ik = useMemo(() => {
-    if (isLiveMode && liveScara) {
-      const fk = solveScara21FK(liveScara.j1Deg, liveScara.j2Deg, 1);
+    if (isLiveMode && liveDisplay) {
+      const fk = solveScara21FK(liveDisplay.j1Deg, liveDisplay.j2Deg, 1);
       if (fk.reachable) return fk;
     }
     if (!isLiveMode && animJoints) {
@@ -649,7 +662,7 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
       if (fk.reachable) return fk;
     }
     return solveScara21IK(displayPose.x_mm, displayPose.y_mm, activeBranch);
-  }, [isLiveMode, liveScara, animJoints, displayPose.x_mm, displayPose.y_mm, activeBranch]);
+  }, [isLiveMode, liveDisplay, animJoints, displayPose.x_mm, displayPose.y_mm, activeBranch]);
 
   // 视觉目标偏移矢量：仅当视觉在线且锁定有效物理偏差 (phys_x_mm, phys_y_mm) 时叠加在 2D 俯视蓝图
   const visionVector = useMemo(() => {
@@ -842,7 +855,11 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
             }}
           >
             EE ({Math.round(displayPose.x_mm)},{Math.round(displayPose.y_mm)},{Math.round(displayPose.z_mm)}) ·{' '}
-            {ik.reachable ? `${ik.thetaLDeg.toFixed(0)}°/${ik.thetaRDeg.toFixed(0)}°` : '--'}
+            {isLiveMode && liveDisplay
+              ? `${liveDisplay.j1Deg.toFixed(1)}°/${liveDisplay.j2Deg.toFixed(1)}°`
+              : ik.reachable
+                ? `${ik.thetaLDeg.toFixed(0)}°/${ik.thetaRDeg.toFixed(0)}°`
+                : '--'}
           </span>
         </div>
 
@@ -1253,7 +1270,7 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
             </div>
           )}
           {/* 实机 M1/M2 角读数标章（左下） */}
-          {isLiveMode && liveScara && (
+          {isLiveMode && liveDisplay && (
             <div
               className="pointer-events-none absolute bottom-1.5 left-1.5 px-1.5 py-0.5 text-[9px] font-mono-num font-black tabular-nums"
               style={{
@@ -1262,7 +1279,7 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
                 border: '1.5px solid #4ade80',
               }}
             >
-              M1 {liveScara.j1Deg.toFixed(1)}° · M2 {liveScara.j2Deg.toFixed(1)}°
+              M1 {liveDisplay.j1Deg.toFixed(1)}° · M2 {liveDisplay.j2Deg.toFixed(1)}°
             </div>
           )}
           <div
@@ -1354,12 +1371,17 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
               branch={activeBranch}
               sceneKind={activeSceneKind}
               label={
-                isLiveMode && liveScara
-                  ? `LIVE M1=${liveScara.j1Deg.toFixed(1)}° M2=${liveScara.j2Deg.toFixed(1)}°`
+                isLiveMode && liveDisplay
+                  ? `LIVE M1=${liveDisplay.j1Deg.toFixed(1)}° M2=${liveDisplay.j2Deg.toFixed(1)}°`
                   : activeGoalLabel
               }
               blocks={liveBlocks}
               trail={isLiveMode ? [] : trail}
+              liveJoints={
+                isLiveMode && liveDisplay
+                  ? { j1Deg: liveDisplay.j1Deg, j2Deg: liveDisplay.j2Deg }
+                  : null
+              }
               onPreviewTarget={(pose, label, sceneKind, blocks) => {
                 setPlaying(false);
                 setLiveFollow(false);

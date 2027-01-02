@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, ShieldCheck } from 'lucide-react';
-import { SCARA_21_CFG, solveScara21IK } from '../../core/scaraKinematics';
+import { SCARA_21_CFG, solveScara21FK, solveScara21IK } from '../../core/scaraKinematics';
 import {
   computeFrontTrayDocking,
   evaluateSideProfileClearance,
@@ -195,6 +195,7 @@ export interface ScaraXzFrontCardProps {
   label: string;
   blocks: ScaraWorldBlocksState;
   trail: Array<{ x: number; y: number; liftServoDeg: number }>;
+  liveJoints?: { j1Deg: number; j2Deg: number } | null;
   onPreviewTarget?: (
     pose: Scara4DofPose,
     label: string,
@@ -215,15 +216,19 @@ export const ScaraXzFrontCard: React.FC<ScaraXzFrontCardProps> = ({
   label,
   blocks,
   trail,
+  liveJoints = null,
   onPreviewTarget,
 }) => {
   const [blockHeightMm, setBlockHeightMm] = useState<ScaraBlockHeightOption>(70);
   const [activePresetId, setActivePresetId] = useState<AnchorPreset['id'] | null>(null);
 
-  const liveIk = useMemo(
-    () => solveScara21IK(pose.x_mm, pose.y_mm, branch),
-    [pose.x_mm, pose.y_mm, branch]
-  );
+  const liveIk = useMemo(() => {
+    if (liveJoints) {
+      const fk = solveScara21FK(liveJoints.j1Deg, liveJoints.j2Deg, 1);
+      if (fk.reachable) return fk;
+    }
+    return solveScara21IK(pose.x_mm, pose.y_mm, branch);
+  }, [liveJoints, pose.x_mm, pose.y_mm, branch]);
 
   const trayDock = useMemo(() => computeFrontTrayDocking(pose.trayServoDeg), [pose.trayServoDeg]);
   const trayDegNorm = normalizeDeg360(pose.trayServoDeg);

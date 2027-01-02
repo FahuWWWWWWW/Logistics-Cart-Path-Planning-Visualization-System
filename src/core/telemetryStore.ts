@@ -11,6 +11,7 @@ import {
 } from '../types';
 import { dist2d } from './coords';
 import { appendDiagSample, DiagSamplePoint } from './hardwareDiagnostics';
+import { ScaraTelemetryFilter } from './scaraTelemetryFilter';
 import type { VisionHealthResponse } from './visionClient';
 
 export interface VisionBridgeSnapshot {
@@ -91,6 +92,8 @@ class TelemetryStore {
   readonly telemetryCell = new SubscribableCell<TelemetryState>(INITIAL_TELEMETRY);
   readonly trailCell = new SubscribableCell<WorldPoint[]>([]);
   readonly scaraCell = new SubscribableCell<ScaraState | null>(null);
+  readonly scaraGlitchCountCell = new SubscribableCell<number>(0);
+  private scaraFilter = new ScaraTelemetryFilter();
   readonly fsmCell = new SubscribableCell<FsmState | null>(null);
   readonly hwDiagCell = new SubscribableCell<HardwareDiagState | null>(null);
   readonly diagHistoryCell = new SubscribableCell<DiagSamplePoint[]>([]);
@@ -138,8 +141,25 @@ class TelemetryStore {
     this.trailCell.set([]);
   }
 
+  recordScaraMalformedGlitch(): void {
+    const count = this.scaraFilter.recordMalformedGlitch();
+    this.scaraGlitchCountCell.set(count);
+  }
+
   setScaraState(next: ScaraState | null): void {
-    this.scaraCell.set(next);
+    if (next === null) {
+      this.scaraFilter.reset();
+      this.scaraGlitchCountCell.set(0);
+      this.scaraCell.set(null);
+      return;
+    }
+    const res = this.scaraFilter.ingest(next);
+    if (res.glitchDelta > 0) {
+      this.scaraGlitchCountCell.set(this.scaraFilter.getGlitchCount());
+    }
+    if (res.state !== null) {
+      this.scaraCell.set(res.state);
+    }
   }
 
   setFsmState(next: FsmState | null): void {
@@ -179,6 +199,8 @@ class TelemetryStore {
 
   resetOnDisconnect(): void {
     this.telemetryCell.set(INITIAL_TELEMETRY);
+    this.scaraFilter.reset();
+    this.scaraGlitchCountCell.set(0);
     this.scaraCell.set(null);
     this.fsmCell.set(null);
     this.hwDiagCell.set(null);
@@ -212,6 +234,14 @@ export function useScaraState(): ScaraState | null {
     telemetryStore.scaraCell.subscribe,
     telemetryStore.scaraCell.get,
     telemetryStore.scaraCell.get
+  );
+}
+
+export function useScaraGlitchCount(): number {
+  return useSyncExternalStore(
+    telemetryStore.scaraGlitchCountCell.subscribe,
+    telemetryStore.scaraGlitchCountCell.get,
+    telemetryStore.scaraGlitchCountCell.get
   );
 }
 

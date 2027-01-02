@@ -39,6 +39,7 @@ import {
 } from '../core/protocolSchema';
 import type { CyqmLidarScanPayload } from '../core/cyqmLidar';
 import { telemetryStore, useRcAuthority } from '../core/telemetryStore';
+import { hasValidScaraJointFields } from '../core/scaraTelemetryFilter';
 import { dist2d } from '../core/coords';
 import { downloadTextFile } from '../core/exporter';
 import { encodeSegmentTaskWord } from '../core/missionPlaybook';
@@ -568,6 +569,10 @@ export function useSerialSession(options: UseSerialSessionOptions) {
         }
 
         case 'SCARA_STATE': {
+          if (!hasValidScaraJointFields(d)) {
+            telemetryStore.recordScaraMalformedGlitch();
+            break;
+          }
           telemetryStore.setScaraState(parseScaraStateData(d));
           break;
         }
