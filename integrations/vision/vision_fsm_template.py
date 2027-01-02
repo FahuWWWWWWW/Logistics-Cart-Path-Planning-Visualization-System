@@ -240,6 +240,7 @@ def main() -> None:
     print(f"[视觉模板] 已启动 http://0.0.0.0:{args.port} (编码器: {streamer._encoder_name}) · 串口桥: {args.bridge}")
 
     fsm_state = "IDLE"
+    active_track_color: Optional[str] = None
     last_rx_poll = 0.0
     t0 = time.monotonic()
     fps_est = 0.0
@@ -265,8 +266,24 @@ def main() -> None:
                     for f in rx.get("frames", []):
                         ftype = f.get("type")
                         if ftype == "FIND_BLOCK":
-                            fsm_state = "TRACK_BLOCK"
+                            f_data = f.get("data") or {}
+                            surface = str(f_data.get("surface", "turntable"))
+                            raw_color = str(f_data.get("color", "")).strip()
+                            if surface == "ground_ring":
+                                mapper.set_mode("low")
+                                fsm_state = "TRACK_RING"
+                            elif surface == "stack_l2":
+                                mapper.set_mode("low")
+                                fsm_state = "TRACK_BLOCK"
+                            else:
+                                mapper.set_mode("high")
+                                fsm_state = "TRACK_BLOCK"
+                            if raw_color:
+                                cand = raw_color if raw_color.endswith("_cube") else f"{raw_color}_cube"
+                                if cand in streamer.get_colors():
+                                    active_track_color = cand
                         elif ftype == "FIND_RING":
+                            mapper.set_mode("low")
                             fsm_state = "TRACK_RING"
 
             h, w = raw.shape[:2]
@@ -296,7 +313,11 @@ def main() -> None:
                     if fsm_state == "TRACK_RING":
                         bridge.send_arm_offset(px_mm, py_mm, found=True)
             else:
-                sel_color = streamer.selected_color
+                sel_color = (
+                    active_track_color
+                    if fsm_state == "TRACK_BLOCK" and active_track_color
+                    else streamer.selected_color
+                )
                 lab_range = streamer.get_colors().get(sel_color, DEFAULT_2027_COLORS["red_cube"])
                 found, u, v, area, mask = detect_color_block(raw, lab_range)
                 if found:
