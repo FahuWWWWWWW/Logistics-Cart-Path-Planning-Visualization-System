@@ -17,6 +17,7 @@ import { ManualVelFrame } from '../types';
 import { MANUAL_VEL_LIMITS } from '../core/protocolSchema';
 import { telemetryStore, useRcState } from '../core/telemetryStore';
 import { useComm } from '../contexts/CommContext';
+import { ModuleManualButton } from '../components/ModuleManualModal';
 
 const SEND_INTERVAL_MS = 80; // 12.5 Hz（对齐固件 10~15Hz 与 450ms 看门狗）
 const MANUAL_TTL_MS = 450; // 配合 H7 平滑减速斜坡，抗无线串口偶发丢包（松键仍立即发 0 速）
@@ -315,7 +316,7 @@ const SwitchRow: React.FC<SwitchRowProps> = ({ chLabel, raw, options }) => {
 };
 
 /**
- * 独立懒加载子工作台 · WS-04 手动遥控挪车 (WASD / MANUAL_VEL) & HT-10A SBUS 10 通道监视台
+ * 独立懒加载子工作台 · WS-05 HT-10A 遥控监视与应急挪车台 (WASD / MANUAL_VEL / SBUS 10 通道)
  * - 不含虚拟车入口与顶部里程计 KPI（真机直连核对遥控器与应急挪车）
  * - 不订阅 10Hz 遥测，切离工作台自动停键盘遥控、发全零停车并停 SBUS 轮询，零冗余开销
  * - 右栏 1:1 映射 HT-10A 10 通道物理布局：双摇杆 2D 靶盘 + 四拨杆三段档位 + 双旋钮进度条
@@ -613,9 +614,9 @@ const ManualRcWorkspace: React.FC = () => {
         style={{ borderColor: 'var(--border-strong)' }}
       >
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="con-agitprop-tag text-[11px]">WS-04</span>
+          <span className="con-agitprop-tag text-[11px]">WS-05</span>
           <h2 className="font-display text-sm sm:text-base font-black tracking-wide truncate">
-            HT-10A SBUS 遥控监视 &amp; 键盘应急挪车
+            HT-10A 遥控监视与应急挪车台
           </h2>
           <span
             className={`wb-badge text-[10px] ${
@@ -631,9 +632,10 @@ const ManualRcWorkspace: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <ModuleManualButton manualId="manual-rc-sbus" compact={false} />
           {!isConnected && (
             <span className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
-              请先在「路径 → 实车联调」连接 H7 串口
+              请先在「WS-01 路径 → 实车联调」连接 H7 串口
             </span>
           )}
           {isConnected && isReadonlyObserver && (

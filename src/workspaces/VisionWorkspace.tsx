@@ -644,10 +644,10 @@ const VisionWorkspace: React.FC<VisionWorkspaceProps> = ({ onJumpToScara }) => {
               className="px-1.5 py-0.5 font-display text-[10px] font-black tracking-wider con-angle-neg3 shrink-0"
               style={{ backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)' }}
             >
-              VISION
+              WS-02
             </span>
             <span className="font-display font-black text-xs tracking-wide truncate">
-              视觉矫正 &amp; 参数整定
+              树莓派视觉流与调参台
             </span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">

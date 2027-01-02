@@ -23,6 +23,7 @@ import {
 import { telemetryStore, useScaraState, useVisionSnapshot } from '../core/telemetryStore';
 import { useComm } from '../contexts/CommContext';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
+import { ModuleManualButton } from '../components/ModuleManualModal';
 import { Scara4DofStageDeck } from './vision/Scara4DofStageDeck';
 import { ScaraLiveControlPanel } from './vision/ScaraLiveControlPanel';
 import { ScaraCalibStage } from './vision/ScaraCalibStage';
@@ -331,22 +332,25 @@ const ScaraWorkspace: React.FC<ScaraWorkspaceProps> = ({ onJumpToVision }) => {
               className="px-1.5 py-0.5 font-display text-[10px] font-black tracking-wider con-angle-neg3 shrink-0"
               style={{ backgroundColor: 'var(--color-poster-red)', color: 'var(--color-aged-paper)' }}
             >
-              SCARA
+              WS-03
             </span>
             <span className="font-display font-black text-xs tracking-wide truncate">
-              2.1 双达妙直控 &amp; 验收
+              并联 SCARA 直控与标定台
             </span>
           </div>
-          <span
-            className="px-1.5 py-0.5 text-[10px] font-display font-black tracking-wider shrink-0"
-            style={{
-              backgroundColor: serial.isConnected && scaraState ? 'var(--color-gold)' : 'transparent',
-              color: serial.isConnected && scaraState ? 'var(--color-ink)' : 'var(--color-gold)',
-              border: serial.isConnected && scaraState ? 'none' : '1.5px solid var(--color-gold)',
-            }}
-          >
-            {serial.isConnected && scaraState ? 'ONLINE' : 'STANDBY'}
-          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <ModuleManualButton manualId="scara-workbench" darkHeader />
+            <span
+              className="px-1.5 py-0.5 text-[10px] font-display font-black tracking-wider shrink-0"
+              style={{
+                backgroundColor: serial.isConnected && scaraState ? 'var(--color-gold)' : 'transparent',
+                color: serial.isConnected && scaraState ? 'var(--color-ink)' : 'var(--color-gold)',
+                border: serial.isConnected && scaraState ? 'none' : '1.5px solid var(--color-gold)',
+              }}
+            >
+              {serial.isConnected && scaraState ? 'ONLINE' : 'STANDBY'}
+            </span>
+          </div>
         </div>
 
         <div className="wb-segmented grid grid-cols-2 w-full shrink-0">

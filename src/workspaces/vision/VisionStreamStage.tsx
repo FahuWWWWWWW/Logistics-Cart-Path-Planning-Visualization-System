@@ -404,7 +404,7 @@ export const VisionStreamStage: React.FC<VisionStreamStageProps> = ({
         <div className="flex items-center gap-2 min-w-0">
           <span className="ef-tag">WS-02</span>
           <span className="text-xs font-bold truncate" style={{ color: 'var(--text-primary)' }}>
-            视觉调参 &amp; SCARA 执行验收
+            树莓派视觉流与调参台
           </span>
           {sourceMode === 'remote' && connected && (
             <span className="wb-badge wb-badge-success font-mono-num tabular-nums text-[10px] w-[78px] justify-center whitespace-nowrap shrink-0">

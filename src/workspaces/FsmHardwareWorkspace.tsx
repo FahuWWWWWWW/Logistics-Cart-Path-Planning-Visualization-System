@@ -11,8 +11,8 @@ import { MatchBlackboxTimelineCard } from './diag/MatchBlackboxTimelineCard';
 import { PreflightHardwareCheckCard } from './diag/PreflightHardwareCheckCard';
 
 /**
- * 独立懒加载子工作台 · WS-03 整车状态机联锁与硬件诊断台（构成主义一屏战情示波控制台）
- * - 1280×800 一屏尽览：顶部 4 格大号实时 KPI 仪表舱 + 左 8 列（6 阶段粗黑箭头链 FSM + 墨黑高对比 4 通道示波器）+ 右 4 列（赛前 7 项自检清单）
+ * 独立懒加载子工作台 · WS-04 整车状态机与硬件诊断台（构成主义一屏战情示波控制台）
+ * - 1280×800 一屏尽览：顶部 4 格大号实时 KPI 仪表舱 + 左 8 列（6 阶段粗黑箭头链 FSM + 实时示波/整圈黑匣子双页签）+ 右 4 列（11 项全车赛前体检）
  * - 切入时支持 2Hz 自动按需轮询 REQ_DIAG，切离工作台自动停轮询零开销
  */
 const FsmHardwareWorkspace: React.FC = () => {
@@ -107,9 +107,9 @@ const FsmHardwareWorkspace: React.FC = () => {
         style={{ borderColor: 'var(--border-strong)' }}
       >
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="con-agitprop-tag text-[11px]">WS-03</span>
+          <span className="con-agitprop-tag text-[11px]">WS-04</span>
           <h2 className="font-display text-sm sm:text-base font-black tracking-wide truncate">
-            整车状态机联锁 &amp; 硬件示波诊断台
+            整车状态机与硬件诊断台
           </h2>
           <span
             className={`wb-badge text-[10px] ${

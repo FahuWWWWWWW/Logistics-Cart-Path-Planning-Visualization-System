@@ -949,15 +949,15 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
       {
         id: 'ws-planner',
         category: 'WS',
-        title: '切换工作台：01 底盘路径与实车联调',
-        keywords: 'workspace planner path 路径 工作台',
+        title: '切换工作台：WS-01 底盘路径与实车联调台',
+        keywords: 'workspace ws-01 planner path 路径 工作台',
         action: () => setActiveWorkspace('planner'),
       },
       {
         id: 'ws-vision',
         category: 'WS',
-        title: '切换工作台：02 视觉矫正流与调参台',
-        keywords: 'workspace vision camera lab ring isp 视觉',
+        title: '切换工作台：WS-02 树莓派视觉流与调参台',
+        keywords: 'workspace ws-02 vision camera lab ring isp 视觉',
         action: () => {
           setMonitorMode(false);
           setActiveWorkspace('vision');
@@ -966,8 +966,8 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
       {
         id: 'ws-scara',
         category: 'WS',
-        title: '切换工作台：03 2.1 并联 SCARA 直控与闭环验收台',
-        keywords: 'workspace scara arm pid 机械臂 直控',
+        title: '切换工作台：WS-03 并联 SCARA 直控与标定台',
+        keywords: 'workspace ws-03 scara arm pid 机械臂 直控 标定',
         action: () => {
           setMonitorMode(false);
           setActiveWorkspace('scara');
@@ -976,8 +976,8 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
       {
         id: 'ws-diag',
         category: 'WS',
-        title: '切换工作台：04 整车状态机与硬件诊断台',
-        keywords: 'workspace fsm diag hardware 状态机 诊断',
+        title: '切换工作台：WS-04 整车状态机与硬件诊断台',
+        keywords: 'workspace ws-04 fsm diag hardware blackbox 状态机 诊断 黑匣子',
         action: () => {
           setMonitorMode(false);
           setActiveWorkspace('fsm_diag');
@@ -986,8 +986,8 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
       {
         id: 'ws-manual-rc',
         category: 'WS',
-        title: '切换工作台：05 手动遥控与 SBUS 10 通道监视台',
-        keywords: 'workspace sbus rc manual wasd 遥控 手动',
+        title: '切换工作台：WS-05 HT-10A 遥控监视与应急挪车台',
+        keywords: 'workspace ws-05 sbus rc manual wasd 遥控 手动',
         action: () => {
           setMonitorMode(false);
           setActiveWorkspace('manual_rc');
@@ -1261,11 +1261,11 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
 
         {activeWorkspace === 'vision' && !monitorMode ? (
           <div key="ws-vision" className="lucian-fade-in flex-1 min-w-0 flex overflow-hidden">
-            <SectionErrorBoundary name="视觉矫正流与调参台">
+            <SectionErrorBoundary name="WS-02 树莓派视觉流与调参台">
               <Suspense
                 fallback={
                   <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                    正在加载视觉矫正流与调参工作台…
+                    正在加载 WS-02 树莓派视觉流与调参台…
                   </div>
                 }
               >
@@ -1275,11 +1275,11 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
           </div>
         ) : activeWorkspace === 'scara' && !monitorMode ? (
           <div key="ws-scara" className="lucian-fade-in flex-1 min-w-0 flex overflow-hidden">
-            <SectionErrorBoundary name="2.1 并联 SCARA 联调台">
+            <SectionErrorBoundary name="WS-03 并联 SCARA 直控与标定台">
               <Suspense
                 fallback={
                   <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                    正在加载 2.1 并联 SCARA 直控工作台…
+                    正在加载 WS-03 并联 SCARA 直控与标定台…
                   </div>
                 }
               >
@@ -1289,11 +1289,11 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
           </div>
         ) : activeWorkspace === 'fsm_diag' && !monitorMode ? (
           <div key="ws-fsm-diag" className="lucian-fade-in flex-1 min-w-0 flex overflow-hidden">
-            <SectionErrorBoundary name="整车状态与硬件诊断台">
+            <SectionErrorBoundary name="WS-04 整车状态机与硬件诊断台">
               <Suspense
                 fallback={
                   <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                    正在加载状态机与硬件诊断工作台…
+                    正在加载 WS-04 整车状态机与硬件诊断台…
                   </div>
                 }
               >
@@ -1303,11 +1303,11 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
           </div>
         ) : activeWorkspace === 'manual_rc' && !monitorMode ? (
           <div key="ws-manual-rc" className="lucian-fade-in flex-1 min-w-0 flex overflow-hidden">
-            <SectionErrorBoundary name="手动遥控与 SBUS 监视台">
+            <SectionErrorBoundary name="WS-05 HT-10A 遥控监视与应急挪车台">
               <Suspense
                 fallback={
                   <div className="flex-1 flex items-center justify-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                    正在加载手动遥控与 SBUS 监视工作台…
+                    正在加载 WS-05 HT-10A 遥控监视与应急挪车台…
                   </div>
                 }
               >

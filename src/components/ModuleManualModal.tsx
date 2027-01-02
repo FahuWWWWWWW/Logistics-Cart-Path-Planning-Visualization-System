@@ -4,9 +4,11 @@ import { BookOpen, HelpCircle, X } from 'lucide-react';
 
 export type ModuleManualId =
   | 'vision-preset-offline'
+  | 'scara-workbench'
   | 'scara-vision-acceptance'
   | 'preflight-11'
-  | 'match-blackbox';
+  | 'match-blackbox'
+  | 'manual-rc-sbus';
 
 interface ManualSpec {
   badge: string;
@@ -210,6 +212,95 @@ const BlackboxDiagram: React.FC = () => (
   </svg>
 );
 
+const ScaraWorkbenchDiagram: React.FC = () => (
+  <svg viewBox="0 0 560 156" className="w-full h-auto block border-2" style={{ backgroundColor: '#141414', borderColor: 'var(--border-strong)' }}>
+    <text x="14" y="20" fill="#d4a843" fontSize="10" fontWeight="900" fontFamily={FONT_SANS}>WS-03 并联 SCARA 四象限布局 + +90° 基准对零 SOP</text>
+    {/* 左上：俯视 2D 五连杆 */}
+    <rect x="14" y="28" width="188" height="56" fill="#1c1917" stroke="#d4a843" strokeWidth="1.5" />
+    <text x="22" y="42" fill="#d4a843" fontSize="9" fontWeight="900" fontFamily={FONT_SANS}>左上 · 4DOF 俯视 + Z 轴</text>
+    <line x1="52" y1="74" x2="88" y2="54" stroke="#d4a843" strokeWidth="2.2" />
+    <line x1="154" y1="74" x2="118" y2="54" stroke="#d4a843" strokeWidth="2.2" />
+    <line x1="88" y1="54" x2="103" y2="44" stroke="#f2e8d5" strokeWidth="1.8" />
+    <line x1="118" y1="54" x2="103" y2="44" stroke="#f2e8d5" strokeWidth="1.8" />
+    <circle cx="103" cy="44" r="3" fill="#4ade80" />
+    <text x="108" y="78" textAnchor="middle" fill="#a8a29e" fontSize="8" fontFamily={FONT_MONO}>M1/M2 +90° 垂直向前</text>
+
+    {/* 右上：XZ 实高正视 */}
+    <rect x="208" y="28" width="142" height="56" fill="#1c1917" stroke="#f2e8d5" strokeWidth="1.5" />
+    <text x="216" y="42" fill="#f2e8d5" fontSize="9" fontWeight="900" fontFamily={FONT_SANS}>右上 · XZ 正视实高</text>
+    <line x1="216" y1="52" x2="342" y2="52" stroke="#cc0000" strokeDasharray="3 2" strokeWidth="1.2" />
+    <rect x="236" y="64" width="22" height="14" fill="#cc0000" />
+    <rect x="272" y="64" width="22" height="14" fill="#22a06b" />
+    <rect x="308" y="64" width="22" height="14" fill="#2563eb" />
+    <text x="279" y="61" textAnchor="middle" fill="#fca5a5" fontSize="7.8" fontFamily={FONT_SANS}>400mm 限高与撞块预警</text>
+
+    {/* 左下：22 组动作台 */}
+    <rect x="14" y="90" width="188" height="54" fill="#1c1917" stroke="#22a06b" strokeWidth="1.5" />
+    <text x="22" y="105" fill="#4ade80" fontSize="9" fontWeight="900" fontFamily={FONT_SANS}>左下 · 22 组全中文动作台</text>
+    <text x="22" y="121" fill="#f2e8d5" fontSize="8.3" fontFamily={FONT_SANS}>板载4 / 安全4 / 单点10 / 标定2 / 决赛</text>
+    <text x="22" y="135" fill="#ffd166" fontSize="8.3" fontFamily={FONT_SANS}>先演练验证 → 解锁单步锁 → 实机步进</text>
+
+    {/* 右下：双轴示波器 */}
+    <rect x="208" y="90" width="142" height="54" fill="#1c1917" stroke="#0284c7" strokeWidth="1.5" />
+    <text x="216" y="105" fill="#38bdf8" fontSize="9" fontWeight="900" fontFamily={FONT_SANS}>右下 · 双轴示波 (15s)</text>
+    <polyline points="218,128 242,116 266,132 292,120 318,124 340,124" fill="none" stroke="#22a06b" strokeWidth="1.8" />
+    <polyline points="218,124 242,130 266,118 292,126 318,122 340,123" fill="none" stroke="#d4a843" strokeWidth="1.5" />
+    <text x="279" y="139" textAnchor="middle" fill="#a8a29e" fontSize="8" fontFamily={FONT_SANS}>贴近右侧 Kp/Kd/Ki 调参</text>
+
+    {/* 最右侧：直控 & 标定归因栏 */}
+    <rect x="358" y="28" width="188" height="116" fill="#242424" stroke="#cc0000" strokeWidth="1.8" />
+    <text x="368" y="45" fill="#ffd166" fontSize="9.5" fontWeight="900" fontFamily={FONT_SANS}>右侧 · 直控 &amp; 标定归因</text>
+    <text x="368" y="63" fill="#f2e8d5" fontSize="8.5" fontFamily={FONT_SANS}>• 使能 / 卸力 / ±15° 点动</text>
+    <text x="368" y="79" fill="#f2e8d5" fontSize="8.5" fontFamily={FONT_SANS}>• 卸力后写 2EC 掉电零点</text>
+    <text x="368" y="95" fill="#f2e8d5" fontSize="8.5" fontFamily={FONT_SANS}>• 半错峰收拢 (1.31s 入框)</text>
+    <text x="368" y="111" fill="#4ade80" fontSize="8.5" fontFamily={FONT_SANS}>• 视觉闭环对准 + 验靶统计</text>
+    <text x="368" y="127" fill="#7dd3fc" fontSize="8.5" fontFamily={FONT_SANS}>• 3×3 透视标定 + LOO 剔坏点</text>
+  </svg>
+);
+
+const ManualRcSbusDiagram: React.FC = () => (
+  <svg viewBox="0 0 560 156" className="w-full h-auto block border-2" style={{ backgroundColor: '#141414', borderColor: 'var(--border-strong)' }}>
+    {/* 左侧：最高控制权优先级金字塔 */}
+    <rect x="14" y="14" width="224" height="128" fill="#1c1917" stroke="#cc0000" strokeWidth="1.6" />
+    <text x="24" y="30" fill="#fca5a5" fontSize="10" fontWeight="900" fontFamily={FONT_SANS}>① 全车控制权优先级（铁律）</text>
+    <rect x="28" y="40" width="196" height="24" fill="#cc0000" stroke="#f2e8d5" strokeWidth="1.4" />
+    <text x="126" y="55" textAnchor="middle" fill="#f2e8d5" fontSize="9.5" fontWeight="900" fontFamily={FONT_MONO}>1. RC_ESTOP（硬急停锁死）</text>
+    <rect x="28" y="70" width="196" height="24" fill="#d4a843" stroke="#141414" strokeWidth="1.4" />
+    <text x="126" y="85" textAnchor="middle" fill="#141414" fontSize="9.5" fontWeight="900" fontFamily={FONT_MONO}>2. RC_MANUAL（遥控接管）</text>
+    <rect x="28" y="100" width="196" height="24" fill="#22a06b" stroke="#f2e8d5" strokeWidth="1.2" />
+    <text x="126" y="115" textAnchor="middle" fill="#f2e8d5" fontSize="9.5" fontWeight="900" fontFamily={FONT_MONO}>3. AUTO / HOST_MANUAL</text>
+    <text x="126" y="136" textAnchor="middle" fill="#a8a29e" fontSize="8" fontFamily={FONT_SANS}>实体遥控器权限永远高于 PC / 7寸屏</text>
+
+    {/* 右侧：WASD / 小陀螺 + HT-10A 10 通道映射 */}
+    <rect x="248" y="14" width="298" height="128" fill="#1c1917" stroke="#d4a843" strokeWidth="1.6" />
+    <text x="258" y="30" fill="#d4a843" fontSize="10" fontWeight="900" fontFamily={FONT_SANS}>② HT-10A 10 通道 &amp; 键盘安全挪车</text>
+
+    {/* 左半：WASD 键位 */}
+    <rect x="292" y="42" width="24" height="20" fill="#292524" stroke="#f2e8d5" strokeWidth="1.2" />
+    <text x="304" y="56" textAnchor="middle" fill="#f2e8d5" fontSize="9.5" fontWeight="900" fontFamily={FONT_MONO}>W</text>
+    <rect x="264" y="66" width="24" height="20" fill="#292524" stroke="#f2e8d5" strokeWidth="1.2" />
+    <text x="276" y="80" textAnchor="middle" fill="#f2e8d5" fontSize="9.5" fontWeight="900" fontFamily={FONT_MONO}>A</text>
+    <rect x="292" y="66" width="24" height="20" fill="#292524" stroke="#f2e8d5" strokeWidth="1.2" />
+    <text x="304" y="80" textAnchor="middle" fill="#f2e8d5" fontSize="9.5" fontWeight="900" fontFamily={FONT_MONO}>S</text>
+    <rect x="320" y="66" width="24" height="20" fill="#292524" stroke="#f2e8d5" strokeWidth="1.2" />
+    <text x="332" y="80" textAnchor="middle" fill="#f2e8d5" fontSize="9.5" fontWeight="900" fontFamily={FONT_MONO}>D</text>
+    <rect x="264" y="42" width="24" height="20" fill="#3f3b37" stroke="#d4a843" strokeWidth="1.2" />
+    <text x="276" y="56" textAnchor="middle" fill="#d4a843" fontSize="9.5" fontWeight="900" fontFamily={FONT_MONO}>Q</text>
+    <rect x="320" y="42" width="24" height="20" fill="#3f3b37" stroke="#d4a843" strokeWidth="1.2" />
+    <text x="332" y="56" textAnchor="middle" fill="#d4a843" fontSize="9.5" fontWeight="900" fontFamily={FONT_MONO}>E</text>
+    <rect x="264" y="92" width="80" height="18" fill="#cc0000" stroke="#f2e8d5" strokeWidth="1.2" />
+    <text x="304" y="104" textAnchor="middle" fill="#f2e8d5" fontSize="8.5" fontWeight="900" fontFamily={FONT_MONO}>SPACE 急停</text>
+    <text x="304" y="128" textAnchor="middle" fill="#a8a29e" fontSize="8" fontFamily={FONT_SANS}>12.5Hz 发包 · 450ms 看门狗</text>
+
+    {/* 右半：通道说明 */}
+    <text x="364" y="54" fill="#f2e8d5" fontSize="8.5" fontFamily={FONT_MONO}>CH1~4: 左右摇杆 (横移/前后/旋转)</text>
+    <text x="364" y="72" fill="#ffd166" fontSize="8.5" fontFamily={FONT_MONO}>CH5~6: 模式 / 硬急停开关</text>
+    <text x="364" y="90" fill="#7dd3fc" fontSize="8.5" fontFamily={FONT_MONO}>VRA(CH9): 限速 0.15~1.0 m/s</text>
+    <text x="364" y="108" fill="#4ade80" fontSize="8.5" fontFamily={FONT_MONO}>VRB(CH10): 小陀螺角速 / 切组</text>
+    <text x="364" y="128" fill="#a8a29e" fontSize="8" fontFamily={FONT_SANS}>失焦 / 切页自动补发 0 速停车</text>
+  </svg>
+);
+
 const MANUAL_SPECS: Record<ModuleManualId, ManualSpec> = {
   'vision-preset-offline': {
     badge: 'WS-02 · 视觉',
@@ -228,8 +319,25 @@ const MANUAL_SPECS: Record<ModuleManualId, ManualSpec> = {
       { symptom: '离线调完连上 Pi 没生效', cause: '离线编辑仅在本地浏览器生效', fix: '连上树莓派后务必点一次「全量同步当前参数至树莓派」并保存 YAML。' },
     ],
   },
+  'scara-workbench': {
+    badge: 'WS-03 · SCARA',
+    title: '2.1 并联 SCARA 直控、动作台与标定归因总览',
+    subtitle: '双达妙 DM-J4310-2EC 实机直控 + 22 组动作库步进执行 + 3×3 透视手眼标定一站式工作台。',
+    diagram: <ScaraWorkbenchDiagram />,
+    steps: [
+      { title: '1. 上电查态与 +90° 基准对零', desc: '连上 H7 后自动 5Hz 推流 SCARA_STATE；装臂后切勿盲目回 0°（水平右易撞），先用「+90° 垂直向前基准」设软件零偏，或在卸力态下二次确认写入 2EC 掉电零点。' },
+      { title: '2. 低幅点动 + 实时 PID 示波', desc: '先用 ±1°/±5° 试探双轴方向，调节右侧 Kp/Kd/Ki 时直接盯紧左下角 15s 双轴误差/力矩示波器，避免过冲或高频啸叫。' },
+      { title: '3. 22 组动作台先演练再实机', desc: '左下动作台按「板载 / 安全 / 单点 / 标定 / 决赛」分类；先点「演练」核对俯视五连杆与 XZ 实高零干涉，再解开单步锁逐步下发实机。' },
+      { title: '4. 标定归因与半错峰收拢', desc: '切右侧「标定归因」做三环误差归因或 5 点透视外参标定（支持 LOO 自动剔坏点）；结束作业务必点「半错峰收拢」1.31s 缩回 300×300 检具框。' },
+    ],
+    troubles: [
+      { symptom: '点击「写 2EC 零点」被提示拦截', cause: '电机仍处于使能保持态', fix: '固件强校验写零必须失能：先点「卸力」，手工摆正 +90° 基准后再二次确认写入。' },
+      { symptom: '出现红色 GUARD_WALL 告警徽章', cause: '200Hz 防撞软墙拦截了奇异/超伸轨迹', fix: '查看右上 XZ 视图与俯视净空值，缩短目标 Y 或检查底盘停车位置是否偏远。' },
+      { symptom: '使能/点动/XY 按钮全部变灰', cause: '未连 H7 或航模遥控器处于接管态', fix: '先点顶部虚拟车或连接 H7 串口；若顶部出现红条提示 RC 接管，需将 HT-10A 拨回 AUTO。' },
+    ],
+  },
   'scara-vision-acceptance': {
-    badge: 'WS-02 · SCARA',
+    badge: 'WS-03 · 验靶',
     title: '视觉 → SCARA 一键闭环验靶 & 重复定位精度统计',
     subtitle: '把视觉识别偏差直接叠加到蓝图矢量箭头，用数据区分「手眼系统偏置」与「机构松动抖动」。',
     diagram: <ScaraAcceptanceDiagram />,
@@ -246,7 +354,7 @@ const MANUAL_SPECS: Record<ModuleManualId, ManualSpec> = {
     ],
   },
   'preflight-11': {
-    badge: 'WS-03 · 体检',
+    badge: 'WS-04 · 体检',
     title: '上场前 10 秒 11 项全车主动体检与快捷修复',
     subtitle: '规则每轮仅一次启动机会：上场前点一下串行全车核查，红黄项原地一键修到 PASS。',
     diagram: <PreflightDiagram />,
@@ -263,7 +371,7 @@ const MANUAL_SPECS: Record<ModuleManualId, ManualSpec> = {
     ],
   },
   'match-blackbox': {
-    badge: 'WS-03 · 黑匣子',
+    badge: 'WS-04 · 黑匣子',
     title: '整圈赛程时间轴黑匣子录制与异常回放',
     subtitle: '把底盘、视觉、机械臂与异常打点压进一条时间轴，跑完 30 秒直接定位卡顿与翻车点。',
     diagram: <BlackboxDiagram />,
@@ -277,6 +385,23 @@ const MANUAL_SPECS: Record<ModuleManualId, ManualSpec> = {
       { symptom: '跑完发现时间轴是空的', cause: '自动录包未勾或下位机未上报 phase=2', fix: '确认勾选「自动录包」，或发车前手动点击一次「开始录制」。' },
       { symptom: '出现「阻塞超 1.5s」黄三角', cause: 'FSM 长时间停在某个等待条件', fix: '点开该三角看 blocked_by 字段（如 WAIT_ARM_OFFSET 通常是视觉反光丢目标）。' },
       { symptom: '出现「SCARA 软墙」红点', cause: '200Hz 防撞保护拦截了越界轨迹', fix: '结合同时间点的底盘停靠位姿，排查是不是停车位置偏前/偏远导致机械臂超伸。' },
+    ],
+  },
+  'manual-rc-sbus': {
+    badge: 'WS-05 · 遥控',
+    title: 'HT-10A SBUS 10 通道监视 & 键盘/小陀螺应急挪车',
+    subtitle: '硬件遥控器拥有全车最高权限；等待或验收 SBUS-A 期间，也可用键盘 WASD / 方向垫安全挪车入框。',
+    diagram: <ManualRcSbusDiagram />,
+    steps: [
+      { title: '1. 确认 H7 在线与写主控权', desc: '先在 WS-01 连接 H7（直连 COM 或树莓派远程 WS 桥）；如当前为「只读围观」态，点右上角「接管主控」后方可驱动底盘。' },
+      { title: '2. 开启 SBUS 5Hz 通道验收', desc: '右侧点「开启 5Hz 监视」实时拉取 REQ_RC → RC_STATE，逐一拨动 HT-10A 左右摇杆、模式开关与 VRA/VRB 旋钮核对 172~1811 行程与 rx_inv。' },
+      { title: '3. 启用键盘 WASD 或鼠标点动', desc: '打开「启用键盘遥控」后按 W/S/A/D 平移、Q/E 旋转、Space 一键急停；精细微调入启停区可用屏幕方向垫短按，松手立即补发 0 速。' },
+      { title: '4. 小陀螺模式安全使用', desc: '切入「逆/顺时针小陀螺」时自动锁定当前航向为正前基准，且默认转速为 0（防突然甩头）；缓慢拉动陀螺角速滑块即可边自转边平移。' },
+    ],
+    troubles: [
+      { symptom: '按键没反应且弹 manual_vel_blocked', cause: '车辆在自动跑图或硬件遥控器已接管', fix: '核对顶部控制权徽章：若为 RC_MANUAL / RC_ESTOP 需先将实体遥控器拨回 AUTO。' },
+      { symptom: '切窗口或点输入框时车立刻停了', cause: '安全机制自动触发失焦/切页急停', fix: '这是防误触保护（含 450ms 看门狗），重新点回页面且焦点不在输入框即可继续操控。' },
+      { symptom: 'SBUS 通道全灰或显示离线', cause: '接收机未上电或反相配置不匹配', fix: '检查 SBUS-A 供电与串口接线，观察 rx_inv 与 frames 计数是否随拨杆递增。' },
     ],
   },
 };

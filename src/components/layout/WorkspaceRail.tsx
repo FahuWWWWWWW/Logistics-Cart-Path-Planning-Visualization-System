@@ -43,7 +43,7 @@ const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
   }> = [
     {
       id: 'planner',
-      label: '底盘路径与实车联调',
+      label: '底盘路径与实车联调台',
       short: '路径',
       icon: ConRouteIcon,
       dotColor:
@@ -54,39 +54,39 @@ const WorkspaceRail: React.FC<WorkspaceRailProps> = ({
               ? 'var(--cyan)'
               : 'var(--success)'
             : undefined,
-      title: '01 · 底盘路径规划、物理仿真、实车联调与固件导出',
+      title: 'WS-01 · 底盘路径与实车联调台（路径规划、物理仿真、实车联调与固件导出）',
     },
     {
       id: 'vision',
-      label: '视觉矫正流与调参',
+      label: '树莓派视觉流与调参台',
       short: '视觉',
       icon: ConCameraIcon,
       dotColor: visionOnline ? 'var(--success)' : undefined,
-      title: '02 · 树莓派高清视觉流、LAB 吸管取色、圆环阈值与相机 ISP 调参',
+      title: 'WS-02 · 树莓派视觉流与调参台（高清流、光照预设、6 色 LAB 体检、离线调图与 ISP）',
     },
     {
       id: 'scara',
-      label: '2.1 并联 SCARA 联调台',
+      label: '并联 SCARA 直控与标定台',
       short: 'SCARA',
       icon: ScaraArmIcon,
       dotColor: isSerialConnected ? 'var(--success)' : undefined,
-      title: '03 · 2.1 并联 SCARA 双达妙实机直控、孪生摆臂、视觉偏置闭环与正视验收',
+      title: 'WS-03 · 并联 SCARA 直控与标定台（双达妙直控、22 组动作台、视觉闭环验靶与 5 点透视标定）',
     },
     {
       id: 'fsm_diag',
-      label: '整车状态与硬件诊断',
+      label: '整车状态机与硬件诊断台',
       short: '诊断',
       icon: ConDiagIcon,
       dotColor: isSerialConnected ? 'var(--cyan)' : undefined,
-      title: '04 · 整车赛场状态机联锁监控 (FSM_STATE) 与硬件传感器诊断 (HW_DIAG)',
+      title: 'WS-04 · 整车状态机与硬件诊断台（FSM 联锁、4 通道示波、11 项主动体检与黑匣子时间轴）',
     },
     {
       id: 'manual_rc',
-      label: '手动遥控与 SBUS 监视',
-      short: 'SBUS',
+      label: 'HT-10A 遥控监视与应急挪车台',
+      short: '遥控',
       icon: ConRcIcon,
       dotColor: isSerialConnected ? 'var(--cyan)' : undefined,
-      title: '05 · 键盘遥控挪车 (WASD / MANUAL_VEL) 与 HT-10A SBUS 10 通道监视',
+      title: 'WS-05 · HT-10A 遥控监视与应急挪车台（SBUS 10 通道监视、键盘 WASD 与小陀螺挪车）',
     },
   ];
 

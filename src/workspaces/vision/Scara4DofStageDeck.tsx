@@ -243,7 +243,7 @@ const LIFT_MARKS = [
 ] as const;
 
 /**
- * WS-02 左下 40% 常驻「2.1 SCARA 4DOF 精密双视图 & 动作组步进演练台」
+ * WS-03 主舞台「2.1 SCARA 4DOF 精密双视图 & 22 组动作台」
  * - 复用 Tools/scara_sim 同源几何参数（L0=200/L1=145/L2=255 + 0°避让 / 90°/180°/270° 三托杯储物盘 + Z 升降标尺）
  * - 自动接入全局已导入 scara_actions_manifest.json，未导入时内置 STEP 参考动作组开箱演示
  */
