@@ -1,0 +1,14 @@
+{
+  "schema": "gc2027-ota-manifest-v1",
+  "repo": "FahuWWWWWWW/Logistics-Cart-Path-Planning-Visualization-System",
+  "buildId": "8c8196f",
+  "appVersion": "2.6.1",
+  "minShellVersion": "2.4.0",
+  "publishedAt": "2027-01-02T14:35:03.224Z",
+  "commitTitle": "feat(sbus): 同步HT-10A摇杆通道重映射(左杆CH3/CH4平动+右杆CH1转向/CH2 ±15%实时调速)",
+  "fileCount": 25,
+  "bundleFile": "bundle-8c8196f.json.gz",
+  "bundleSizeBytes": 870496,
+  "sha256": "2bb89e106a6b166746895df6c018f13b09404157920fdfd3fdf04b144e1b8bfb",
+  "releaseUrl": "https://github.com/FahuWWWWWWW/Logistics-Cart-Path-Planning-Visualization-System/releases"
+}
