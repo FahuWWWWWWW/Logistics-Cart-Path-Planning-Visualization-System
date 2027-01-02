@@ -29,7 +29,8 @@ const SBUS_MID = 992;
 const SBUS_MAX = 1811;
 const SBUS_SPAN = 820;
 const SBUS_KNOB_SPAN = SBUS_MAX - SBUS_MIN; // 1639
-const STICK_DEADBAND = 0.06; // 6% 摇杆死区
+const STICK_DEADBAND = 0.06; // CH3/CH4/CH1 摇杆死区 ±6%
+const TRIM_DEADBAND = 0.15; // CH2 右摇杆上下 ±15% 死区（防打 CH1 转向误触）
 const MANUAL_V_MIN_MPS = 0.15;
 const MANUAL_V_MAX_MPS = 1.0;
 const SPIN_KNOB_DEADBAND = 0.08; // VRB < 8% 视为 0 速静止，不空转
@@ -54,6 +55,40 @@ function clamp(v: number, lo: number, hi: number): number {
 
 function normSbus(raw: number): number {
   return clamp((raw - SBUS_MID) / SBUS_SPAN, -1, 1);
+}
+
+function applyDeadband(norm: number, db: number): number {
+  const abs = Math.abs(norm);
+  if (abs <= db) return 0;
+  const scaled = (abs - db) / (1 - db);
+  return norm >= 0 ? scaled : -scaled;
+}
+
+function describeCh2Trim(
+  rawCh2: number | null,
+  swbPos: -1 | 0 | 1 | null,
+  vrbSpinWz: number | null
+): { active: boolean; text: string } {
+  if (rawCh2 === null) return { active: false, text: '±15% 死区' };
+  const trim = applyDeadband(normSbus(rawCh2), TRIM_DEADBAND);
+  const isSpin = swbPos === 0 || swbPos === 1;
+  if (trim === 0) {
+    return {
+      active: false,
+      text: isSpin ? '±0.00 r/s (死区)' : '1.00× 基准 (死区)',
+    };
+  }
+  if (isSpin) {
+    if ((vrbSpinWz ?? 0) > 0) {
+      return { active: true, text: `陀螺 ${trim >= 0 ? '+' : ''}${trim.toFixed(2)} r/s` };
+    }
+    return trim > 0
+      ? { active: true, text: `点动陀螺 +${(trim * 1.5).toFixed(2)} r/s` }
+      : { active: false, text: '陀螺 0.00 r/s' };
+  }
+  return trim > 0
+    ? { active: true, text: `提速 ${(1 + 0.8 * trim).toFixed(2)}×` }
+    : { active: true, text: `慢挪 ${(1 + 0.75 * trim).toFixed(2)}×` };
 }
 
 function knobSbus01(raw: number): number {
@@ -138,17 +173,33 @@ interface StickPadProps {
   rawX: number | null;
   rawY: number | null;
   failsafe: boolean;
+  deadbandX?: number;
+  deadbandY?: number;
+  note?: string;
+  noteActive?: boolean;
 }
 
-/** 2D 墨黑高对比摇杆十字靶盘（含 6% 死区虚线框，对齐固件 MANUAL_STICK_DEADBAND） */
-const StickPad: React.FC<StickPadProps> = ({ title, xLabel, yLabel, rawX, rawY, failsafe }) => {
+/** 2D 墨黑高对比摇杆十字靶盘（支持独立 X/Y 死区虚线框，对齐固件 CH1~CH4 死区定义） */
+const StickPad: React.FC<StickPadProps> = ({
+  title,
+  xLabel,
+  yLabel,
+  rawX,
+  rawY,
+  failsafe,
+  deadbandX = STICK_DEADBAND,
+  deadbandY = STICK_DEADBAND,
+  note,
+  noteActive = false,
+}) => {
   const hasData = rawX !== null && rawY !== null;
   const nx = hasData ? normSbus(rawX) : 0;
   const ny = hasData ? normSbus(rawY) : 0;
-  const inDeadband = Math.abs(nx) <= STICK_DEADBAND && Math.abs(ny) <= STICK_DEADBAND;
+  const inDeadband = Math.abs(nx) <= deadbandX && Math.abs(ny) <= deadbandY;
   const leftPct = 50 + nx * 44;
   const topPct = 50 - ny * 44;
-  const dbSizePct = STICK_DEADBAND * 88;
+  const dbWPct = deadbandX * 88;
+  const dbHPct = deadbandY * 88;
 
   return (
     <div
@@ -184,15 +235,15 @@ const StickPad: React.FC<StickPadProps> = ({ title, xLabel, yLabel, rawX, rawY, 
             className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2"
             style={{ backgroundColor: 'rgba(242, 232, 213, 0.28)' }}
           />
-          {/* 6% 死区虚线框 */}
+          {/* 独立 X/Y 死区虚线框 */}
           <div
             className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 border border-dashed"
             style={{
-              width: `${Math.max(12, dbSizePct)}%`,
-              height: `${Math.max(12, dbSizePct)}%`,
+              width: `${Math.max(12, dbWPct)}%`,
+              height: `${Math.max(12, dbHPct)}%`,
               borderColor: 'rgba(212, 168, 67, 0.75)',
             }}
-            title="固件死区 ±6%"
+            title={`固件死区 X ±${Math.round(deadbandX * 100)}% / Y ±${Math.round(deadbandY * 100)}%`}
           />
           {/* 落点方块 */}
           {hasData && (
@@ -252,6 +303,19 @@ const StickPad: React.FC<StickPadProps> = ({ title, xLabel, yLabel, rawX, rawY, 
           </span>
         </div>
       </div>
+
+      {note && (
+        <div
+          className="px-2 py-0.5 border font-mono-num text-[9.5px] font-bold text-center truncate"
+          style={{
+            backgroundColor: noteActive ? 'rgba(204,0,0,0.1)' : 'var(--bg-surface)',
+            borderColor: noteActive ? 'var(--color-poster-red)' : 'var(--border-subtle)',
+            color: noteActive ? 'var(--color-poster-red)' : 'var(--text-muted)',
+          }}
+        >
+          {note}
+        </div>
+      )}
     </div>
   );
 };
@@ -601,6 +665,9 @@ const ManualRcWorkspace: React.FC = () => {
   const vrb01 = vrbRaw !== null ? knobSbus01(vrbRaw) : null;
   const vrbGroup = vrb01 !== null ? Math.min(3, Math.floor(vrb01 * 4)) : null;
   const vrbSpinWz = vrb01 !== null ? computeSpinWzFromKnob(vrb01) : null;
+  const swbRaw = chRaw(5);
+  const swbPos = swbRaw !== null ? switch3Pos(swbRaw) : null;
+  const ch2TrimInfo = describeCh2Trim(chRaw(1), swbPos, vrbSpinWz);
   const isRcManualActive = rcState?.mode === 'RC_MANUAL';
 
   return (
@@ -1150,22 +1217,29 @@ const ManualRcWorkspace: React.FC = () => {
 
           {/* 物理分组区：双摇杆 + 四拨杆 + 双旋钮 */}
           <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2.5 content-start">
-            {/* 双摇杆 2D 十字靶盘 (CH1~CH4) */}
+            {/* 双摇杆 2D 十字靶盘 (左手平动 CH3/CH4 + 右手转向 CH1 / 调速 CH2) */}
             <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <StickPad
-                title="左摇杆 · 自转 / 预留"
-                xLabel="CH4 旋转"
-                yLabel="CH3 预留"
+                title="左摇杆 · 平动控制"
+                xLabel="CH4 左右"
+                yLabel="CH3 前后"
                 rawX={chRaw(3)}
                 rawY={chRaw(2)}
+                deadbandX={STICK_DEADBAND}
+                deadbandY={STICK_DEADBAND}
+                note="切入 MANUAL 须 CH3/CH4/CH1 回中解锁"
                 failsafe={Boolean(rcState?.failsafe)}
               />
               <StickPad
-                title="右摇杆 · 平动控制"
-                xLabel="CH1 左右"
-                yLabel="CH2 前后"
+                title="右摇杆 · 转向 / 调速"
+                xLabel="CH1 转向"
+                yLabel="CH2 调速"
                 rawX={chRaw(0)}
                 rawY={chRaw(1)}
+                deadbandX={STICK_DEADBAND}
+                deadbandY={TRIM_DEADBAND}
+                note={ch2TrimInfo.text}
+                noteActive={ch2TrimInfo.active}
                 failsafe={Boolean(rcState?.failsafe)}
               />
             </div>
@@ -1345,7 +1419,8 @@ const ManualRcWorkspace: React.FC = () => {
             <span className="flex items-center gap-1.5">
               <ShieldAlert className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--color-poster-red)' }} />
               <span>
-                脉宽 <strong>172 ~ 1811</strong>（中位 <strong>992</strong>）· 死区 <strong>6%</strong> ·
+                脉宽 <strong>172 ~ 1811</strong>（中位 <strong>992</strong>）· 摇杆 CH3/CH4/CH1 死区{' '}
+                <strong>±6%</strong> · CH2 调速死区 <strong>±15%</strong> · 切入 MANUAL 须回中防暴走 ·
                 三段阈值 <strong>±0.40</strong>
               </span>
             </span>

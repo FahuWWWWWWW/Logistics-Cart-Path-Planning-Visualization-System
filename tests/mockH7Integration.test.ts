@@ -381,7 +381,9 @@ describe('SerialBridge + MOCK://STM32H7 + QrSerialBridge 全链路协议集成�
     expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.status).toBe(0);
 
     await bridge.sendJsonFrame('REQ_RC', {});
-    expect([...frames].reverse().find((f) => f.type === 'RC_STATE')?.data.mode).toBe('RC_MANUAL');
+    const rcFrame = [...frames].reverse().find((f) => f.type === 'RC_STATE')?.data;
+    expect(rcFrame?.mode).toBe('RC_MANUAL');
+    expect(rcFrame?.ch?.slice(0, 4)).toEqual([992, 992, 992, 992]);
 
     await bridge.sendJsonFrame('ROUTE_BEGIN', { name: 'Flash During RC', parking: 1, persist: 1, seg_count: 1 });
     await bridge.sendJsonFrame('ROUTE_SEG', { idx: 0, waypoints: [{ x: 1.2, y: 0.25 }] });

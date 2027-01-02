@@ -338,10 +338,10 @@ const ManualRcSbusDiagram: React.FC = () => (
     <text x="304" y="128" textAnchor="middle" fill="#a8a29e" fontSize="8" fontFamily={FONT_SANS}>12.5Hz 发包 · 450ms 看门狗</text>
 
     {/* 右半：通道说明 */}
-    <text x="364" y="54" fill="#f2e8d5" fontSize="8.5" fontFamily={FONT_MONO}>CH1~4: 左右摇杆 (横移/前后/旋转)</text>
-    <text x="364" y="72" fill="#ffd166" fontSize="8.5" fontFamily={FONT_MONO}>CH5~6: 模式 / 硬急停开关</text>
-    <text x="364" y="90" fill="#7dd3fc" fontSize="8.5" fontFamily={FONT_MONO}>VRA(CH9): 限速 0.15~1.0 m/s</text>
-    <text x="364" y="108" fill="#4ade80" fontSize="8.5" fontFamily={FONT_MONO}>VRB(CH10): 小陀螺角速 / 切组</text>
+    <text x="364" y="54" fill="#f2e8d5" fontSize="8.5" fontFamily={FONT_MONO}>左杆 CH3/CH4: 前后/横移 (±6%)</text>
+    <text x="364" y="72" fill="#ffd166" fontSize="8.5" fontFamily={FONT_MONO}>右杆 CH1/CH2: 转向(±6%)/调速(±15%)</text>
+    <text x="364" y="90" fill="#7dd3fc" fontSize="8.5" fontFamily={FONT_MONO}>CH5~8: 模式/陀螺/启停/雷达齿条</text>
+    <text x="364" y="108" fill="#4ade80" fontSize="8.5" fontFamily={FONT_MONO}>VRA/VRB: 基准速 / 陀螺底速与切组</text>
     <text x="364" y="128" fill="#a8a29e" fontSize="8" fontFamily={FONT_SANS}>失焦 / 切页自动补发 0 速停车</text>
   </svg>
 );
@@ -456,11 +456,12 @@ const MANUAL_SPECS: Record<ModuleManualId, ManualSpec> = {
     diagram: <ManualRcSbusDiagram />,
     steps: [
       { title: '1. 确认 H7 在线与写主控权', desc: '先在 WS-01 连接 H7（直连 COM 或树莓派远程 WS 桥）；如当前为「只读围观」态，点右上角「接管主控」后方可驱动底盘。' },
-      { title: '2. 开启 SBUS 5Hz 通道验收', desc: '右侧点「开启 5Hz 监视」实时拉取 REQ_RC → RC_STATE，逐一拨动 HT-10A 左右摇杆、模式开关与 VRA/VRB 旋钮核对 172~1811 行程与 rx_inv。' },
+      { title: '2. 开启 SBUS 5Hz 通道验收', desc: '右侧点「5Hz 实时监视」核对新映射：左杆 CH3 前后 / CH4 横移 (±6%)，右杆 CH1 转向 (±6%) / CH2 实时增减速或陀螺调速 (±15% 死区，普通车体 0.25×~1.8×，陀螺 ±1.00 r/s 或静止点动 ≤1.50 r/s)，以及 VRA/VRB 与 rx_inv。' },
       { title: '3. 启用键盘 WASD 或鼠标点动', desc: '打开「启用键盘遥控」后按 W/S/A/D 平移、Q/E 旋转、Space 一键急停；精细微调入启停区可用屏幕方向垫短按，松手立即补发 0 速。' },
       { title: '4. 小陀螺模式安全使用', desc: '切入「逆/顺时针小陀螺」时自动锁定当前航向为正前基准，且默认转速为 0（防突然甩头）；缓慢拉动陀螺角速滑块即可边自转边平移。' },
     ],
     troubles: [
+      { symptom: '切入 RC_MANUAL 后推杆车不动', cause: '触发了固件切入回中防暴走锁', fix: '先松开左右摇杆让 CH3 / CH4 / CH1 均回到 ±6% 死区内，解锁后即可正常输出。' },
       { symptom: '按键没反应且弹 manual_vel_blocked', cause: '车辆在自动跑图或硬件遥控器已接管', fix: '核对顶部控制权徽章：若为 RC_MANUAL / RC_ESTOP 需先将实体遥控器拨回 AUTO。' },
       { symptom: '切窗口或点输入框时车立刻停了', cause: '安全机制自动触发失焦/切页急停', fix: '这是防误触保护（含 450ms 看门狗），重新点回页面且焦点不在输入框即可继续操控。' },
       { symptom: 'SBUS 通道全灰或显示离线', cause: '接收机未上电或反相配置不匹配', fix: '检查 SBUS-A 供电与串口接线，观察 rx_inv 与 frames 计数是否随拨杆递增。' },
