@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { solveScara21FK, solveScara21IK } from '../src/core/scaraKinematics';
 import {
   analyzeThreeRingErrors,
+  computeEyeInHandOffset,
+  DEFAULT_HANDEYE_SAMPLE_HIGH,
+  DEFAULT_HANDEYE_SAMPLE_LOW,
   evalRingScore,
   makeDemoRingErrors,
   solveMultiPointHandEye,
@@ -175,5 +178,49 @@ describe('scaraCalibration: 三环双模型归因与多点手眼标定', () => {
     const fit = solveMultiPointHandEye(points, { imageCx: 320, imageCy: 240, flipY: true });
     expect(fit.valid).toBe(true);
     expect(fit.outlierIndices).toContain(2);
+  });
+
+  it('Eye-in-Hand 固定靶心求差方向正确，cam_rot_deg 不反号且不暴冲 +245mm', () => {
+    const refTarget = { x: 0, y: 245 };
+    const trueScale = 0.3; // mm/px
+    const trueOx = 4.0;
+    const trueOy = -8.0;
+    // 机械臂去 5 个绝对位姿，夹爪相对靶标偏移 dx = refX - eeX, dy = refY - eeY
+    const eePoses = [
+      { x: -120, y: 245 }, // 靶标在夹爪右侧 (+120)，图像上应位于右侧 u > 320
+      { x: 0, y: 245 },
+      { x: 120, y: 245 },
+      { x: 0, y: 175 },
+      { x: 0, y: 320 },
+    ];
+    const points = eePoses.map((ee, idx) => {
+      const { dx, dy } = computeEyeInHandOffset(refTarget, ee);
+      // 逆向算出对应图像像素 (flipY=true => y = -(v - cy) * scale + oy)
+      const u = (dx - trueOx) / trueScale + 320;
+      const v = -(dy - trueOy) / trueScale + 240;
+      return { id: idx + 1, u, v, x: dx, y: dy };
+    });
+
+    const fit = solveMultiPointHandEye(points, { imageCx: 320, imageCy: 240, flipY: true });
+    expect(fit.valid).toBe(true);
+    expect(fit.mm_per_px).toBeCloseTo(trueScale, 4);
+    expect(Math.abs(fit.cam_rot_deg)).toBeLessThan(0.5);
+    expect(fit.cam_offset_x_mm).toBeCloseTo(trueOx, 2);
+    expect(fit.cam_offset_y_mm).toBeCloseTo(trueOy, 2);
+
+    const highFit = solveMultiPointHandEye(DEFAULT_HANDEYE_SAMPLE_HIGH, {
+      imageCx: 320,
+      imageCy: 240,
+      flipY: true,
+    });
+    const lowFit = solveMultiPointHandEye(DEFAULT_HANDEYE_SAMPLE_LOW, {
+      imageCx: 320,
+      imageCy: 240,
+      flipY: true,
+    });
+    expect(highFit.valid).toBe(true);
+    expect(lowFit.valid).toBe(true);
+    expect(Math.abs(highFit.cam_offset_y_mm)).toBeLessThan(35);
+    expect(Math.abs(lowFit.cam_offset_y_mm)).toBeLessThan(35);
   });
 });

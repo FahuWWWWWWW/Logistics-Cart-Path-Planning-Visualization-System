@@ -23,6 +23,7 @@ import {
   sanitizePersistedGroupsStore,
 } from '../core/routeGroupBuilder';
 import { DEFAULT_MISSION_GLOBAL_CONFIG, sanitizeMissionGlobalConfig } from '../core/missionPlaybook';
+import { loadScaraManifestFromStorage } from '../core/scaraManifest';
 import {
   CyqmLidarScanPayload,
   evaluateLidarReplanSafety,
@@ -314,6 +315,20 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
       void pullSharedRoutesToPi(false);
     });
   }, [subscribeRouteStoreUpdates, pullSharedRoutesToPi]);
+
+  // 串口桥 / 网络闪断重连恢复后自动对账最新共享路线版本 rev
+  useEffect(() => {
+    if (serial.isConnected) {
+      void pullSharedRoutesToPi(true);
+    }
+  }, [serial.isConnected, pullSharedRoutesToPi]);
+
+  /** 7 寸屏赛前维护/收臂动作前若处于只读围观态，先自动抢回主控权，防台下僵尸锁拦截 */
+  const ensurePiWriteControl = useCallback(async () => {
+    if (serialStateRef.current.isConnected && serialStateRef.current.isReadonlyObserver) {
+      await serial.claimControl('Pi 7寸屏');
+    }
+  }, [serial.claimControl]);
 
   const [selectedParking, setSelectedParking] = useState<ParkingId>(initialStore.activeGroup.startParking);
   const [lidarEnabled, setLidarEnabled] = useState<boolean>(
@@ -618,6 +633,8 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
           startYawRad: degToRad(startPose.yawDeg),
           segments: safety.group.segments,
           autoRun: true,
+          scaraManifest: loadScaraManifestFromStorage(),
+          scaraAllowFallback: true,
         });
         setLaunchPhase(ok ? 'running' : 'fallback_running');
       } else {
@@ -698,7 +715,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
 
   /** 7 寸屏赛前维护指令：伸出调平 / 收回检录 / 免拔线校准 P1/P2 / 查状态 */
   const handlePiLidarCtrl = useCallback(
-    (action: LidarCtrlAction, zone?: 1 | 2) => {
+    async (action: LidarCtrlAction, zone?: 1 | 2) => {
       if (!serialStateRef.current.isConnected) {
         pushToast('H7 串口未连接，无法执行雷达维护指令', 'warning');
         return;
@@ -707,13 +724,16 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
         pushToast(`航模遥控器接管中 (${serialStateRef.current.rcMode})，禁止执行伸出/校准`, 'warning');
         return;
       }
+      if (action !== 'status') {
+        await ensurePiWriteControl();
+      }
       const servoMs = initialStore.missionCfg.lidarServoExtendMs ?? 300;
       if (action === 'calibrate') {
         setLidarCalibFrame(0);
       }
       void sendLidarCtrl(action, { zone, servoMs });
     },
-    [sendLidarCtrl, initialStore.missionCfg.lidarServoExtendMs, pushToast]
+    [sendLidarCtrl, ensurePiWriteControl, initialStore.missionCfg.lidarServoExtendMs, pushToast]
   );
 
   // 挂载到 window 调试钩子，便于现场排查
@@ -983,10 +1003,13 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
                   calibFrame={lidarCalibFrame}
                   rcOverrideMode={serial.isRcOverride ? serial.rcMode : null}
                   onFoldScara={() => {
-                    void serial.sendScaraCtrl({ action: 'fold' });
-                    window.setTimeout(() => {
-                      void serial.sendScaraCtrl({ action: 'status' }, { silent: true });
-                    }, 1500);
+                    void (async () => {
+                      await ensurePiWriteControl();
+                      await serial.sendScaraCtrl({ action: 'fold' });
+                      window.setTimeout(() => {
+                        void serial.sendScaraCtrl({ action: 'status' }, { silent: true });
+                      }, 1500);
+                    })();
                   }}
                   onLidarCtrl={handlePiLidarCtrl}
                   onLaunchConfirmed={handleLaunchConfirmed}

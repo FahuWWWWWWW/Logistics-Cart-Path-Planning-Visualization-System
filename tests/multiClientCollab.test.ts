@@ -155,6 +155,54 @@ describe('multiClientCollab: 视觉 + 电控 + 树莓派多端协同主控锁与
     expect(piReclaimed.controllerLabel).toBe('Pi 7寸屏');
   });
 
+  it('WebSocket 心跳巡检：半开假死僵尸主控无 pong 响应时自动踢出并回落主控权给 Pi 7寸屏', async () => {
+    const bridge = new SerialBridge();
+    await bridge.init();
+
+    const server = http.createServer();
+    const wss = bridge.attachToServer(server, '/ws/serial', { pingIntervalMs: 50 });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address() as { port: number };
+    const wsUrl = `ws://127.0.0.1:${addr.port}/ws/serial`;
+
+    const sockets: WebSocket[] = [];
+    cleanups.push(async () => {
+      for (const s of sockets) {
+        try { s.close(); } catch { /* ignore */ }
+      }
+      await bridge.closePort('test end');
+      await new Promise<void>((res) => wss.close(() => res()));
+      await new Promise<void>((res) => server.close(() => res()));
+    });
+
+    const wsPi = new WebSocket(wsUrl);
+    sockets.push(wsPi);
+    await waitForMsg(wsPi, (m) => m.kind === 'welcome');
+    await sendReq(wsPi, 1, { kind: 'hello', role: 'pi', label: 'Pi 7寸屏' });
+
+    const wsPc = new WebSocket(wsUrl);
+    sockets.push(wsPc);
+    await waitForMsg(wsPc, (m) => m.kind === 'welcome');
+    const claimRes = await sendReq(wsPc, 2, {
+      kind: 'claim_control',
+      role: 'pc',
+      label: '合盖笔记本',
+    });
+    expect(claimRes.isController).toBe(true);
+
+    // 模拟笔记本合盖 / Wi-Fi 断网的半开假死：停止回复 pong 且不再发消息
+    const piReclaimedP = waitForMsg(
+      wsPi,
+      (m) => m.kind === 'control' && m.isController === true,
+      1500
+    );
+    (wsPc as any).pong = () => {};
+
+    const reclaimed = await piReclaimedP;
+    expect(reclaimed.controllerRole).toBe('pi');
+    expect(reclaimed.controllerLabel).toBe('Pi 7寸屏');
+  });
+
   it('routeStore 服务端共享真源：原子落盘、版本号自增、非法数据拦截', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc2027-route-store-'));
     const storeFile = path.join(tmpDir, 'route-store.json');

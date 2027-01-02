@@ -696,8 +696,38 @@ export class SerialBridge {
     }
   }
 
-  attachToServer(httpServer, path = '/ws/serial') {
+  attachToServer(httpServer, path = '/ws/serial', options = {}) {
     const wss = new WebSocketServer({ noServer: true });
+    const pingIntervalMs =
+      Number.isFinite(Number(options?.pingIntervalMs)) && Number(options.pingIntervalMs) > 0
+        ? Number(options.pingIntervalMs)
+        : 10000;
+    const aliveMap = new WeakMap();
+
+    // 定期心跳巡检：清理合盖/断 Wi-Fi 导致的半开僵尸连接，自动将唯一写主控回落给在线的 Pi 7寸屏
+    const pingTimer = setInterval(() => {
+      for (const clientWs of this.clients) {
+        if (aliveMap.get(clientWs) === false) {
+          try {
+            clientWs.terminate();
+          } catch {
+            // ignore
+          }
+          continue;
+        }
+        aliveMap.set(clientWs, false);
+        try {
+          clientWs.ping();
+        } catch {
+          // ignore
+        }
+      }
+    }, pingIntervalMs);
+    pingTimer.unref?.();
+
+    wss.on('close', () => {
+      clearInterval(pingTimer);
+    });
 
     httpServer.on('upgrade', (req, socket, head) => {
       const reqPath = (req.url || '').split('?')[0];
@@ -709,6 +739,10 @@ export class SerialBridge {
 
     wss.on('connection', async (ws) => {
       this.clients.add(ws);
+      aliveMap.set(ws, true);
+      ws.on('pong', () => {
+        aliveMap.set(ws, true);
+      });
       this.clientSeq += 1;
       const defaultMeta = {
         id: `c${this.clientSeq}`,
@@ -733,6 +767,7 @@ export class SerialBridge {
       this.broadcastControlState();
 
       ws.on('message', async (raw) => {
+        aliveMap.set(ws, true);
         let msg;
         try {
           msg = JSON.parse(String(raw));

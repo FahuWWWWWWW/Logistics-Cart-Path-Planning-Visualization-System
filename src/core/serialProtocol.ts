@@ -1,4 +1,5 @@
 import {
+  AckPayload,
   BridgeMeta,
   BridgePortInfo,
   LogEntry,
@@ -14,9 +15,23 @@ import {
   WorldPoint,
 } from '../types';
 import { MockH7Device, MOCK_H7_PORT_PATH } from '../../server/mockH7Device.mjs';
-import { MANUAL_VEL_LIMITS, parseIncomingProtocolLine, validateOutgoingFrame } from './protocolSchema';
+import {
+  MANUAL_VEL_LIMITS,
+  parseAckData,
+  parseIncomingProtocolLine,
+  validateOutgoingFrame,
+} from './protocolSchema';
 import { FW_CFG } from './constants';
 import { degToRad } from './coords';
+
+/** 高频后台轮询帧集合：仅更新状态面板/外部 store，不刷入 logs 避免挤掉关键指令与触发全树重渲染 */
+const SILENT_RX_LOG_TYPES = new Set([
+  'TELEMETRY',
+  'SCARA_STATE',
+  'HEARTBEAT_ACK',
+  'HW_DIAG',
+  'RC_STATE',
+]);
 
 /**
  * STM32H7 USB-CDC 串口协议管理器（三传输模式：Web Serial 本机直连 + WebSocket 远程串口桥 + 离线本地共享 MOCK）
@@ -42,6 +57,11 @@ export class H7SerialClient {
     number,
     { resolve: (msg: any) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }
   >();
+  private ackWaiters = new Map<
+    number,
+    { resolve: (ack: AckPayload) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }
+  >();
+  private silentAckSeqs = new Set<number>();
 
   private seqCounter = 0;
   private logIdCounter = 0;
@@ -133,6 +153,7 @@ export class H7SerialClient {
       },
       onDisconnect: (reason: string) => {
         if (this.localMock === dev) {
+          this.clearPendingAckWaiters(reason || '离线虚拟车已断开');
           this.localMock = null;
           this.activeMode = null;
           this.stopHeartbeat();
@@ -337,6 +358,7 @@ export class H7SerialClient {
     ws.onclose = () => {
       if (this.ws === ws) {
         this.clearPendingBridgeReqs('WebSocket 串口桥连接已断开');
+        this.clearPendingAckWaiters('WebSocket 串口桥连接已断开');
         this.ws = null;
         this.wsBridgeConnected = false;
         this.activeMode = null;
@@ -431,6 +453,23 @@ export class H7SerialClient {
     this.pendingReqs.clear();
   }
 
+  private clearPendingAckWaiters(reason: string): void {
+    for (const [, waiter] of this.ackWaiters) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error(reason));
+    }
+    this.ackWaiters.clear();
+    this.silentAckSeqs.clear();
+  }
+
+  private markSilentAckSeq(seq: number): void {
+    if (this.silentAckSeqs.size > 64) {
+      const oldest = this.silentAckSeqs.values().next().value;
+      if (oldest !== undefined) this.silentAckSeqs.delete(oldest);
+    }
+    this.silentAckSeqs.add(seq);
+  }
+
   private handleBridgeMessage(raw: any, onWelcome?: (msg: any) => void): void {
     let msg: any;
     try {
@@ -506,6 +545,7 @@ export class H7SerialClient {
           controllerLabel: msg.controllerLabel ?? null,
         });
         if (!msg.open && this.wsBridgeConnected) {
+          this.clearPendingAckWaiters(msg.reason || '远程串口已关闭');
           this.wsBridgeConnected = false;
           this.stopHeartbeat();
           this.onConnCb?.(false);
@@ -536,10 +576,19 @@ export class H7SerialClient {
       case 'tx_echo':
         if (typeof msg.line === 'string' && msg.line.trim()) {
           const rawLine = msg.line.trim();
-          // 过滤他端高频心跳与手动遥控回显，避免拖累 7 寸屏 setLogs 重渲染
+          // 过滤他端高频心跳/手动遥控/后台查态回显，避免拖累 7 寸屏 setLogs 重渲染
           const parsedEcho = parseIncomingProtocolLine(rawLine);
-          const echoType = parsedEcho.ok && parsedEcho.frame ? parsedEcho.frame.type : '';
-          if (echoType !== 'HEARTBEAT' && echoType !== 'MANUAL_VEL') {
+          const echoFrame = parsedEcho.ok ? parsedEcho.frame : null;
+          const echoType = echoFrame ? echoFrame.type : '';
+          const isSilentScaraStatus =
+            echoType === 'SCARA_CTRL' && echoFrame?.data?.action === 'status';
+          if (
+            echoType !== 'HEARTBEAT' &&
+            echoType !== 'MANUAL_VEL' &&
+            echoType !== 'REQ_DIAG' &&
+            echoType !== 'REQ_RC' &&
+            !isSilentScaraStatus
+          ) {
             this.emitLog('TX', `[他端] ${rawLine}`, rawLine, 'ECHO');
           }
         }
@@ -557,6 +606,7 @@ export class H7SerialClient {
     const prevMode = this.activeMode;
     this.isReading = false;
     this.stopHeartbeat();
+    this.clearPendingAckWaiters('连接已断开');
     this.writeQueue = [];
 
     if (prevMode === 'local-mock') {
@@ -686,11 +736,102 @@ export class H7SerialClient {
       data,
     };
     const raw = JSON.stringify(frame);
+    if (options?.silent) {
+      this.markSilentAckSeq(seq);
+    }
     await this.sendRaw(raw, options?.priority);
     if (!options?.silent) {
       this.emitLog('TX', raw, raw, type);
     }
     return seq;
+  }
+
+  /**
+   * 发送控制帧并严格等待 H7 回传匹配 seq 的 ACK(ok:true)：
+   * - 必须先注册 ackWaiters 再调用 sendRaw（兼容 local-mock 同步回传 ACK 时序）；
+   * - 超时自动重发 retries 次；若收到明确 NACK (ok:false) 则立即抛错不盲目重试。
+   */
+  async sendFrameAndWaitAck(
+    type: TxFrameType,
+    data: Record<string, unknown>,
+    options?: {
+      timeoutMs?: number;
+      retries?: number;
+      priority?: boolean;
+      silent?: boolean;
+    }
+  ): Promise<AckPayload> {
+    const check = validateOutgoingFrame(type, data);
+    if (!check.ok) {
+      throw new Error(check.error ?? `非法协议帧: ${type}`);
+    }
+    const timeoutMs = Math.max(80, Math.round(options?.timeoutMs ?? 600));
+    const maxRetries = Math.max(0, Math.round(options?.retries ?? 1));
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      const seq = ++this.seqCounter;
+      const frame: ProtocolFrame = {
+        ver: PROTOCOL_VERSION,
+        type,
+        seq,
+        ts: Date.now(),
+        data,
+      };
+      const raw = JSON.stringify(frame);
+
+      let isTimeout = false;
+      const ackPromise = new Promise<AckPayload>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.ackWaiters.delete(seq);
+          this.silentAckSeqs.delete(seq);
+          isTimeout = true;
+          reject(new Error(`等待 H7 ${type} 确认超时 (${timeoutMs}ms)`));
+        }, timeoutMs);
+        this.ackWaiters.set(seq, { resolve, reject, timer });
+      });
+
+      if (options?.silent) {
+        this.markSilentAckSeq(seq);
+      }
+
+      try {
+        await this.sendRaw(raw, options?.priority);
+      } catch (err) {
+        const waiter = this.ackWaiters.get(seq);
+        if (waiter) {
+          clearTimeout(waiter.timer);
+          this.ackWaiters.delete(seq);
+        }
+        this.silentAckSeqs.delete(seq);
+        // 避免挂起的 ackPromise 产生 unhandledRejection
+        ackPromise.catch(() => {});
+        throw err;
+      }
+
+      if (!options?.silent) {
+        this.emitLog(
+          'TX',
+          attempt > 0 ? `[重发#${attempt}] ${raw}` : raw,
+          raw,
+          type
+        );
+      }
+
+      try {
+        const ack = await ackPromise;
+        if (!ack.ok) {
+          throw new Error(`H7 拒绝 ${type}: ${ack.msg || `status=${ack.status}`}`);
+        }
+        return ack;
+      } catch (err) {
+        if (isTimeout && attempt < maxRetries) {
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    throw new Error(`等待 H7 ${type} 确认超时 (${timeoutMs}ms)`);
   }
 
   async sendMetricPath(params: {
@@ -996,6 +1137,122 @@ export class H7SerialClient {
     return this.sendFrame('ROUTE_CLEAR', {});
   }
 
+  private buildRouteBeginData(params: {
+    name: string;
+    parking: 1 | 2;
+    startX: number;
+    startY: number;
+    startYawRad: number;
+    segCount: number;
+    persist?: 0 | 1;
+    groupId?: number;
+  }): Record<string, number | string> {
+    const data: Record<string, number | string> = {
+      name: params.name.slice(0, 30),
+      parking: params.parking,
+      start_x: Number(params.startX.toFixed(4)),
+      start_y: Number(params.startY.toFixed(4)),
+      start_yaw: Number(params.startYawRad.toFixed(4)),
+      seg_count: params.segCount,
+    };
+    if (params.persist === 0 || params.persist === 1) {
+      data.persist = params.persist;
+    }
+    if (typeof params.groupId === 'number' && Number.isInteger(params.groupId)) {
+      data.group_id = params.groupId;
+    }
+    return data;
+  }
+
+  private buildRouteSegData(params: {
+    idx: number;
+    waypoints: WorldPoint[];
+    cornerRadiusM: number;
+    maxVelMps: number;
+    goalYawDeg: number;
+    dwellMs: number;
+    actionCode: number;
+    taskWord?: number;
+  }): Record<string, unknown> {
+    const targetPts = params.waypoints.length > 1 ? params.waypoints.slice(1) : params.waypoints;
+    const goalYawRad = Number(degToRad(params.goalYawDeg).toFixed(4));
+    const wps = targetPts.map((pt, i) => {
+      const obj: Record<string, number> = {
+        x: Number(pt.x.toFixed(4)),
+        y: Number(pt.y.toFixed(4)),
+      };
+      if (i === targetPts.length - 1) {
+        obj.theta = goalYawRad;
+      }
+      return obj;
+    });
+    return {
+      idx: params.idx,
+      radius: Number(params.cornerRadiusM.toFixed(3)),
+      max_vel: Number(params.maxVelMps.toFixed(3)),
+      goal_yaw: goalYawRad,
+      dwell_ms: Math.max(0, Math.round(params.dwellMs)),
+      action: params.actionCode,
+      task_word: (params.taskWord ?? 0) >>> 0,
+      waypoints: wps,
+    };
+  }
+
+  private buildRouteCommitData(opts?: {
+    persist?: 0 | 1;
+    autoRun?: 0 | 1;
+    groupId?: number;
+  }): Record<string, number> {
+    const data: Record<string, number> = {};
+    if (opts?.persist === 0 || opts?.persist === 1) data.persist = opts.persist;
+    if (opts?.autoRun === 0 || opts?.autoRun === 1) data.auto_run = opts.autoRun;
+    if (typeof opts?.groupId === 'number' && Number.isInteger(opts.groupId)) data.group_id = opts.groupId;
+    return data;
+  }
+
+  async sendRouteBeginAck(
+    params: {
+      name: string;
+      parking: 1 | 2;
+      startX: number;
+      startY: number;
+      startYawRad: number;
+      segCount: number;
+      persist?: 0 | 1;
+      groupId?: number;
+    },
+    ackOpts?: { timeoutMs?: number; retries?: number }
+  ): Promise<AckPayload> {
+    return this.sendFrameAndWaitAck('ROUTE_BEGIN', this.buildRouteBeginData(params), ackOpts);
+  }
+
+  async sendRouteSegAck(
+    params: {
+      idx: number;
+      waypoints: WorldPoint[];
+      cornerRadiusM: number;
+      maxVelMps: number;
+      goalYawDeg: number;
+      dwellMs: number;
+      actionCode: number;
+      taskWord?: number;
+    },
+    ackOpts?: { timeoutMs?: number; retries?: number }
+  ): Promise<AckPayload> {
+    return this.sendFrameAndWaitAck('ROUTE_SEG', this.buildRouteSegData(params), ackOpts);
+  }
+
+  async sendRouteCommitAck(
+    opts?: { persist?: 0 | 1; autoRun?: 0 | 1; groupId?: number },
+    ackOpts?: { timeoutMs?: number; retries?: number }
+  ): Promise<AckPayload> {
+    return this.sendFrameAndWaitAck('ROUTE_COMMIT', this.buildRouteCommitData(opts), ackOpts);
+  }
+
+  async sendRouteClearAck(ackOpts?: { timeoutMs?: number; retries?: number }): Promise<AckPayload> {
+    return this.sendFrameAndWaitAck('ROUTE_CLEAR', {}, ackOpts);
+  }
+
   private startHeartbeat(): void {
     this.stopHeartbeat();
     this.heartbeatTimer = setInterval(() => {
@@ -1046,8 +1303,26 @@ export class H7SerialClient {
   private handleIncomingLine(line: string): void {
     const parsed = parseIncomingProtocolLine(line);
     if (parsed.ok && parsed.frame) {
-      // 10Hz TELEMETRY / 5Hz SCARA_STATE 仅驱动外部 telemetryStore，不刷入 logs 列表，避免触发 CommProvider 全树重渲染
-      if (parsed.frame.type !== 'TELEMETRY' && parsed.frame.type !== 'SCARA_STATE') {
+      let isSilentAck = false;
+      if (parsed.frame.type === 'ACK') {
+        const ack = parseAckData(parsed.frame);
+        if (this.silentAckSeqs.delete(ack.seq)) {
+          isSilentAck = true;
+        } else if (
+          parsed.frame.data?.msg === 'pong' ||
+          parsed.frame.data?.cmd === 'HEARTBEAT'
+        ) {
+          isSilentAck = true;
+        }
+        const waiter = this.ackWaiters.get(ack.seq);
+        if (waiter) {
+          clearTimeout(waiter.timer);
+          this.ackWaiters.delete(ack.seq);
+          waiter.resolve(ack);
+        }
+      }
+      // 高频后台轮询帧仅驱动外部 store / 状态面板，不刷入 logs 避免挤掉关键指令与引发全树重渲染
+      if (!SILENT_RX_LOG_TYPES.has(parsed.frame.type) && !isSilentAck) {
         this.emitLog('RX', line, line, parsed.frame.type);
       }
       this.onFrameCb?.(parsed.frame);

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   CalibModelKey,
+  computeEyeInHandOffset,
   DEFAULT_HANDEYE_SAMPLE_HIGH,
   DEFAULT_HANDEYE_SAMPLE_LOW,
   generateCalibrationExportCode,
@@ -40,6 +41,8 @@ export interface CalibHandEyeCfg {
   imageCy: number;
   endYawDeg: number;
   flipY: boolean;
+  refTargetX: number;
+  refTargetY: number;
 }
 
 interface ScaraCalibPanelProps {
@@ -182,16 +185,20 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
       return;
     }
     const nextId = activePoints.reduce((m, p) => Math.max(m, p.id), 0) + 1;
+    const { dx, dy } = computeEyeInHandOffset(
+      { x: handEyeCfg.refTargetX, y: handEyeCfg.refTargetY },
+      { x: scara.xMm, y: scara.yMm }
+    );
     const pt: HandEyePoint = {
       id: nextId,
       u: Number(target.u.toFixed(1)),
       v: Number(target.v.toFixed(1)),
-      x: Number(scara.xMm.toFixed(2)),
-      y: Number(scara.yMm.toFixed(2)),
+      x: dx,
+      y: dy,
     };
     onUpdateHandEyePoints(heightMode, [...activePoints, pt]);
     pushToast(
-      `已采集${heightMode === 'high' ? '高位' : '低位'}点 #${activePoints.length + 1}: px(${pt.u},${pt.v}) → (${pt.x},${pt.y})mm`,
+      `已采集${heightMode === 'high' ? '高位' : '低位'}点 #${activePoints.length + 1}: px(${pt.u},${pt.v}) → Δ(${dx},${dy})mm [靶(${handEyeCfg.refTargetX},${handEyeCfg.refTargetY})-EE]`,
       'success'
     );
   };
@@ -265,12 +272,18 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
 
         if (foundU !== null && foundV !== null) {
           const sc = telemetryStore.scaraCell.get();
+          const eeX = sc?.xMm ?? pt.x;
+          const eeY = sc?.yMm ?? pt.y;
+          const { dx, dy } = computeEyeInHandOffset(
+            { x: handEyeCfg.refTargetX, y: handEyeCfg.refTargetY },
+            { x: eeX, y: eeY }
+          );
           captured.push({
             id: i + 1,
             u: foundU,
             v: foundV,
-            x: Number((sc?.xMm ?? pt.x).toFixed(2)),
-            y: Number((sc?.yMm ?? pt.y).toFixed(2)),
+            x: dx,
+            y: dy,
           });
         }
       }
@@ -312,7 +325,7 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
 
   const handleAddBlankPoint = () => {
     const nextId = activePoints.reduce((m, p) => Math.max(m, p.id), 0) + 1;
-    onUpdateHandEyePoints(heightMode, [...activePoints, { id: nextId, u: 320, v: 240, x: 0, y: 245 }]);
+    onUpdateHandEyePoints(heightMode, [...activePoints, { id: nextId, u: 320, v: 240, x: 0, y: 0 }]);
   };
 
   const handlePatchPoint = (id: number, key: 'u' | 'v' | 'x' | 'y', val: number) => {
@@ -758,6 +771,49 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
               </button>
             </div>
 
+            {/* Eye-in-Hand 固定靶心坐标 (X_靶, Y_靶)，采点时自动求差 Δ = 靶心 - EE */}
+            <div className="grid grid-cols-12 gap-1 font-mono-num text-[9px] items-end">
+              <label className="col-span-4 space-y-0.5">
+                <span style={{ color: 'var(--text-muted)' }}>靶心X(mm)</span>
+                <input
+                  type="number"
+                  step={0.5}
+                  value={handEyeCfg.refTargetX}
+                  onChange={(e) =>
+                    onChangeHandEyeCfg(heightMode, { refTargetX: Number(e.target.value) || 0 })
+                  }
+                  className="wb-input w-full !py-0.5 !px-1 text-[9.5px] text-center"
+                />
+              </label>
+              <label className="col-span-4 space-y-0.5">
+                <span style={{ color: 'var(--text-muted)' }}>靶心Y(mm)</span>
+                <input
+                  type="number"
+                  step={0.5}
+                  value={handEyeCfg.refTargetY}
+                  onChange={(e) =>
+                    onChangeHandEyeCfg(heightMode, { refTargetY: Number(e.target.value) || 0 })
+                  }
+                  className="wb-input w-full !py-0.5 !px-1 text-[9.5px] text-center"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={!serial.isConnected || !scara}
+                onClick={() => {
+                  if (!scara) return;
+                  const rx = Number(scara.xMm.toFixed(2));
+                  const ry = Number(scara.yMm.toFixed(2));
+                  onChangeHandEyeCfg(heightMode, { refTargetX: rx, refTargetY: ry });
+                  pushToast(`已锁定固定靶心为当前夹爪位姿 (${rx}, ${ry}) mm`, 'success');
+                }}
+                className="wb-btn col-span-4 !py-1 !px-1 text-[9px] justify-center font-sans"
+                title="将夹爪对准固定靶标中心后点击，一键锁定靶心基准坐标"
+              >
+                取当前EE
+              </button>
+            </div>
+
             {/* 采点按钮行：一键自动5点 / 采实机点 / 示范5点 / +行 */}
             <div className="grid grid-cols-12 gap-1">
               <button
@@ -794,8 +850,8 @@ export const ScaraCalibPanel: React.FC<ScaraCalibPanelProps> = ({
                 <span>#</span>
                 <span>像素u</span>
                 <span>像素v</span>
-                <span>物理X</span>
-                <span>物理Y</span>
+                <span>偏移ΔX</span>
+                <span>偏移ΔY</span>
                 <span />
               </div>
               {activePoints.map((pt, idx) => {

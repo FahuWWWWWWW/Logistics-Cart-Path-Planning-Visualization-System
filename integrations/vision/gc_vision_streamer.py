@@ -197,6 +197,7 @@ class VisionStreamer:
         t_lead_ms: int = 280,
         params_save_path: str = "vision_params.json",
         capture_dir: str = "captures",
+        max_capture_files: int = 120,
         on_params_change: Optional[Callable[[Dict[str, Any]], None]] = None,
         on_isp_change: Optional[Callable[[Dict[str, Any]], None]] = None,
         on_sim_task: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
@@ -209,6 +210,7 @@ class VisionStreamer:
         self.port = int(port)
         self.params_save_path = params_save_path
         self.capture_dir = capture_dir
+        self.max_capture_files = max(12, int(max_capture_files))
         self.on_params_change = on_params_change
         self.on_isp_change = on_isp_change
         self.on_sim_task = on_sim_task
@@ -953,7 +955,29 @@ class VisionStreamer:
             fpath = os.path.join(self.capture_dir, f"{prefix}_{name}.png")
             cv2.imwrite(fpath, img)
             files.append(fpath)
-        return {"ok": True, "prefix": prefix, "files": files}
+
+        # 自动轮转清理超出容量上限的最旧抓拍图片，防止写满树莓派 SD 卡
+        pruned = 0
+        try:
+            entries: List[Tuple[float, str]] = []
+            for entry in os.scandir(self.capture_dir):
+                if not entry.is_file():
+                    continue
+                if entry.name.lower().endswith((".png", ".jpg")):
+                    entries.append((entry.stat().st_mtime, entry.path))
+            overflow = len(entries) - self.max_capture_files
+            if overflow > 0:
+                entries.sort(key=lambda item: item[0])
+                for _, old_path in entries[:overflow]:
+                    try:
+                        os.remove(old_path)
+                        pruned += 1
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+        return {"ok": True, "prefix": prefix, "files": files, "pruned": pruned}
 
 
 class H7BridgeClient:

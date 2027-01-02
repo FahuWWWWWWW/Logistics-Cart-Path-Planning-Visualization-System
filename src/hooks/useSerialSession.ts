@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, useCallback } from 'react';
+import { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import {
   AckPayload,
   BlackboxReport,
@@ -632,7 +632,12 @@ export function useSerialSession(options: UseSerialSessionOptions) {
         case 'ACK': {
           const ack = parseAckData(frame);
           const { msg, ok } = ack;
-          setLastAck(ack);
+          // 1Hz 心跳回包不覆盖最后一条真实控制 ACK，也不触发无关 React 重渲染
+          const isHeartbeatAck =
+            ok && (msg === 'pong' || frame.data?.cmd === 'HEARTBEAT');
+          if (!isHeartbeatAck) {
+            setLastAck(ack);
+          }
 
           if (!ok && msg === 'manual_vel_blocked') {
             const now = Date.now();
@@ -1216,31 +1221,34 @@ function pickPreferredMcuPort(ports: BridgePortInfo[]): string {
       };
       setFlashSyncing(true);
       try {
-        await client.sendRouteBegin({
-          name: params.name,
-          parking: params.parking,
-          startX: params.startX,
-          startY: params.startY,
-          startYawRad: params.startYawRad,
-          segCount: params.segments.length,
-        });
-        await new Promise((r) => setTimeout(r, 45));
+        await client.sendRouteBeginAck(
+          {
+            name: params.name,
+            parking: params.parking,
+            startX: params.startX,
+            startY: params.startY,
+            startYawRad: params.startYawRad,
+            segCount: params.segments.length,
+          },
+          { timeoutMs: 800, retries: 1 }
+        );
         for (let i = 0; i < params.segments.length; i++) {
           const seg = params.segments[i];
-          await client.sendRouteSeg({
-            idx: i,
-            waypoints: seg.waypoints,
-            cornerRadiusM: seg.cornerRadiusM,
-            maxVelMps: seg.maxVelMps,
-            goalYawDeg: seg.goalYawDeg,
-            dwellMs: seg.dwellMs,
-            actionCode: actionMap[seg.action] ?? 0,
-            taskWord: encodeSegmentTaskWord(seg, params.scaraManifest, params.scaraAllowFallback ?? true),
-          });
-          await new Promise((r) => setTimeout(r, 45));
+          await client.sendRouteSegAck(
+            {
+              idx: i,
+              waypoints: seg.waypoints,
+              cornerRadiusM: seg.cornerRadiusM,
+              maxVelMps: seg.maxVelMps,
+              goalYawDeg: seg.goalYawDeg,
+              dwellMs: seg.dwellMs,
+              actionCode: actionMap[seg.action] ?? 0,
+              taskWord: encodeSegmentTaskWord(seg, params.scaraManifest, params.scaraAllowFallback ?? true),
+            },
+            { timeoutMs: 800, retries: 1 }
+          );
         }
-        await client.sendRouteCommit();
-        await new Promise((r) => setTimeout(r, 120));
+        await client.sendRouteCommitAck(undefined, { timeoutMs: 2000, retries: 1 });
         onToast?.(
           `已将「${params.name}」(${params.segments.length}段) 固化至 MCU W25Q64 Flash，掉电保存生效！`,
           'success'
@@ -1293,36 +1301,43 @@ function pickPreferredMcuPort(ports: BridgePortInfo[]): string {
       };
       setFlashSyncing(true);
       try {
-        await client.sendRouteBegin({
-          name: params.name,
-          parking: params.parking,
-          startX: params.startX,
-          startY: params.startY,
-          startYawRad: params.startYawRad,
-          segCount: params.segments.length,
-          persist: 0,
-          groupId: 0,
-        });
-        await new Promise((r) => setTimeout(r, 15));
+        await client.sendRouteBeginAck(
+          {
+            name: params.name,
+            parking: params.parking,
+            startX: params.startX,
+            startY: params.startY,
+            startYawRad: params.startYawRad,
+            segCount: params.segments.length,
+            persist: 0,
+            groupId: 0,
+          },
+          { timeoutMs: 400, retries: 1 }
+        );
         for (let i = 0; i < params.segments.length; i++) {
           const seg = params.segments[i];
-          await client.sendRouteSeg({
-            idx: i,
-            waypoints: seg.waypoints,
-            cornerRadiusM: seg.cornerRadiusM,
-            maxVelMps: seg.maxVelMps,
-            goalYawDeg: seg.goalYawDeg,
-            dwellMs: seg.dwellMs,
-            actionCode: actionMap[seg.action] ?? 0,
-            taskWord: encodeSegmentTaskWord(seg, params.scaraManifest, params.scaraAllowFallback ?? true),
-          });
-          await new Promise((r) => setTimeout(r, 15));
+          await client.sendRouteSegAck(
+            {
+              idx: i,
+              waypoints: seg.waypoints,
+              cornerRadiusM: seg.cornerRadiusM,
+              maxVelMps: seg.maxVelMps,
+              goalYawDeg: seg.goalYawDeg,
+              dwellMs: seg.dwellMs,
+              actionCode: actionMap[seg.action] ?? 0,
+              taskWord: encodeSegmentTaskWord(seg, params.scaraManifest, params.scaraAllowFallback ?? true),
+            },
+            { timeoutMs: 400, retries: 1 }
+          );
         }
-        await client.sendRouteCommit({
-          persist: 0,
-          autoRun: params.autoRun === false ? 0 : 1,
-          groupId: 0,
-        });
+        await client.sendRouteCommitAck(
+          {
+            persist: 0,
+            autoRun: params.autoRun === false ? 0 : 1,
+            groupId: 0,
+          },
+          { timeoutMs: 500, retries: 1 }
+        );
         onToast?.(
           `RAM 极速下发完成：「${params.name}」(${params.segments.length}段 · ${params.autoRun === false ? '待发车' : '已自动放行'})`,
           'success'
@@ -1345,7 +1360,7 @@ function pickPreferredMcuPort(ports: BridgePortInfo[]): string {
     }
     setFlashSyncing(true);
     try {
-      await client.sendRouteClear();
+      await client.sendRouteClearAck({ timeoutMs: 1500, retries: 1 });
       onToast?.('已擦除 MCU W25Q64 Flash 路线，恢复内置 .h 默认路线组', 'info');
     } catch (err: any) {
       onToast?.(`清空 Flash 失败: ${err?.message ?? err}`, 'error');
@@ -1592,80 +1607,160 @@ function pickPreferredMcuPort(ports: BridgePortInfo[]): string {
     return res;
   }, [bridgeUrl]);
 
-  return {
-    client,
-    isSupported: H7SerialClient.isWebSerialSupported(),
-    transportMode,
-    setTransportMode,
-    bridgeUrl,
-    setBridgeUrl,
-    bridgePorts,
-    selectedBridgePort,
-    setSelectedBridgePort,
-    bridgeMeta,
-    bridgeLoading,
-    refreshBridgePorts,
-    isController,
-    isReadonlyObserver,
-    claimControl,
-    releaseControl,
-    sharedRouteMeta,
-    publishRouteStoreToBridge,
-    fetchRouteStoreFromBridge,
-    subscribeRouteStoreUpdates,
-    serialConfig,
-    setSerialConfig,
-    isConnected,
-    isMockSession,
-    rcMode: rcAuth.mode,
-    rcOnline: rcAuth.online,
-    isRcOverride,
-    mockFaults,
-    updateMockFaults,
-    resetMockDevice,
-    connectLocalMock,
-    logs,
-    lastAck,
-    raceRunner,
-    connect,
-    disconnect,
-    sendSingleSegment,
-    startSequentialRace,
-    stopSequentialRace,
-    advanceNextSegment,
-    emergencyStop,
-    sendTargetPose,
-    sendArmOffset,
-    sendScaraCtrl,
-    sendLidarCtrl,
-    sendManualVel,
-    sendReqRc,
-    sendRawLine,
-    mcuAutoConnectOnBoot,
-    setMcuAutoConnectOnBoot,
-    stopMcuReconnect,
-    flashSyncing,
-    saveRouteToFlash,
-    dispatchRouteToRam,
-    clearFlashRoute,
-    subscribeLidarEvents,
-    blackbox,
-    blackboxLoading,
-    requestBlackbox,
-    clearBlackbox,
-    clearLogs,
-    appendSystemLog,
-    clearTrail,
-    exportLogs,
-    autoRecord,
-    setAutoRecord,
-    isRecording,
-    recordingFrameCount,
-    activeRecording,
-    startRecording,
-    stopRecording,
-    clearRecording,
-    exportRecordingJson,
-    importRecordingJson,
-  };
+  const isSupported = useMemo(() => H7SerialClient.isWebSerialSupported(), []);
+
+  return useMemo(
+    () => ({
+      client,
+      isSupported,
+      transportMode,
+      setTransportMode,
+      bridgeUrl,
+      setBridgeUrl,
+      bridgePorts,
+      selectedBridgePort,
+      setSelectedBridgePort,
+      bridgeMeta,
+      bridgeLoading,
+      refreshBridgePorts,
+      isController,
+      isReadonlyObserver,
+      claimControl,
+      releaseControl,
+      sharedRouteMeta,
+      publishRouteStoreToBridge,
+      fetchRouteStoreFromBridge,
+      subscribeRouteStoreUpdates,
+      serialConfig,
+      setSerialConfig,
+      isConnected,
+      isMockSession,
+      rcMode: rcAuth.mode,
+      rcOnline: rcAuth.online,
+      isRcOverride,
+      mockFaults,
+      updateMockFaults,
+      resetMockDevice,
+      connectLocalMock,
+      logs,
+      lastAck,
+      raceRunner,
+      connect,
+      disconnect,
+      sendSingleSegment,
+      startSequentialRace,
+      stopSequentialRace,
+      advanceNextSegment,
+      emergencyStop,
+      sendTargetPose,
+      sendArmOffset,
+      sendScaraCtrl,
+      sendLidarCtrl,
+      sendManualVel,
+      sendReqRc,
+      sendRawLine,
+      mcuAutoConnectOnBoot,
+      setMcuAutoConnectOnBoot,
+      stopMcuReconnect,
+      flashSyncing,
+      saveRouteToFlash,
+      dispatchRouteToRam,
+      clearFlashRoute,
+      subscribeLidarEvents,
+      blackbox,
+      blackboxLoading,
+      requestBlackbox,
+      clearBlackbox,
+      clearLogs,
+      appendSystemLog,
+      clearTrail,
+      exportLogs,
+      autoRecord,
+      setAutoRecord,
+      isRecording,
+      recordingFrameCount,
+      activeRecording,
+      startRecording,
+      stopRecording,
+      clearRecording,
+      exportRecordingJson,
+      importRecordingJson,
+    }),
+    [
+      client,
+      isSupported,
+      transportMode,
+      setTransportMode,
+      bridgeUrl,
+      setBridgeUrl,
+      bridgePorts,
+      selectedBridgePort,
+      setSelectedBridgePort,
+      bridgeMeta,
+      bridgeLoading,
+      refreshBridgePorts,
+      isController,
+      isReadonlyObserver,
+      claimControl,
+      releaseControl,
+      sharedRouteMeta,
+      publishRouteStoreToBridge,
+      fetchRouteStoreFromBridge,
+      subscribeRouteStoreUpdates,
+      serialConfig,
+      setSerialConfig,
+      isConnected,
+      isMockSession,
+      rcAuth.mode,
+      rcAuth.online,
+      isRcOverride,
+      mockFaults,
+      updateMockFaults,
+      resetMockDevice,
+      connectLocalMock,
+      logs,
+      lastAck,
+      raceRunner,
+      connect,
+      disconnect,
+      sendSingleSegment,
+      startSequentialRace,
+      stopSequentialRace,
+      advanceNextSegment,
+      emergencyStop,
+      sendTargetPose,
+      sendArmOffset,
+      sendScaraCtrl,
+      sendLidarCtrl,
+      sendManualVel,
+      sendReqRc,
+      sendRawLine,
+      mcuAutoConnectOnBoot,
+      setMcuAutoConnectOnBoot,
+      stopMcuReconnect,
+      flashSyncing,
+      saveRouteToFlash,
+      dispatchRouteToRam,
+      clearFlashRoute,
+      subscribeLidarEvents,
+      blackbox,
+      blackboxLoading,
+      requestBlackbox,
+      clearBlackbox,
+      clearLogs,
+      appendSystemLog,
+      clearTrail,
+      exportLogs,
+      autoRecord,
+      setAutoRecord,
+      isRecording,
+      recordingFrameCount,
+      activeRecording,
+      startRecording,
+      stopRecording,
+      clearRecording,
+      exportRecordingJson,
+      importRecordingJson,
+    ]
+  );
 }

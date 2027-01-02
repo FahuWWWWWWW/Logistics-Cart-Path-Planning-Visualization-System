@@ -84,12 +84,27 @@ export const DEFAULT_HANDEYE_SAMPLE_LOW: HandEyePoint[] = [
 ];
 
 export const DEFAULT_HANDEYE_SAMPLE_HIGH: HandEyePoint[] = [
-  { id: 1, u: 320, v: 240, x: 0.0, y: 278.0 },
-  { id: 2, u: 170, v: 140, x: -98.0, y: 342.5 },
-  { id: 3, u: 470, v: 140, x: 97.5, y: 343.2 },
-  { id: 4, u: 170, v: 340, x: -97.2, y: 213.4 },
-  { id: 5, u: 470, v: 340, x: 98.1, y: 212.9 },
+  { id: 1, u: 320, v: 240, x: 4.5, y: -12.0 },
+  { id: 2, u: 166, v: 240, x: -95.6, y: -13.8 },
+  { id: 3, u: 474, v: 240, x: 104.5, y: -10.3 },
+  { id: 4, u: 320, v: 86, x: 2.7, y: 88.1 },
+  { id: 5, u: 320, v: 394, x: 6.2, y: -112.1 },
 ];
+
+/**
+ * Eye-in-Hand 末端相机固定靶心求差：
+ * 靶标固定在物理坐标 refTarget (X_靶, Y_靶)，当夹爪位于 eePose (X_ee, Y_ee) 时，
+ * 夹爪对准靶心所需移动的物理偏移为 (dx = X_靶 - X_ee, dy = Y_靶 - Y_ee)。
+ */
+export function computeEyeInHandOffset(
+  refTarget: { x: number; y: number },
+  eePose: { x: number; y: number }
+): { dx: number; dy: number } {
+  return {
+    dx: Number((refTarget.x - eePose.x).toFixed(2)),
+    dy: Number((refTarget.y - eePose.y).toFixed(2)),
+  };
+}
 
 export function evalRingScore(ex: number, ey: number): RingScoreResult {
   const r = Math.hypot(ex, ey);

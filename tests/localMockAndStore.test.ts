@@ -31,6 +31,59 @@ describe('Phase 2 架构能力回归：前端离线 local-mock / telemetryStore 
     expect(client.isConnected()).toBe(false);
   });
 
+  it('sendFrameAndWaitAck / 路由事务闭环：正常确认通过、dropAck 超时报错、NACK 立即拒绝不假成功', async () => {
+    const client = new H7SerialClient();
+    await client.connectLocalMock({ telemetryIntervalMs: 0, speedScale: 2.0 });
+
+    // 1. 正常 ROUTE_BEGIN -> ROUTE_SEG -> ROUTE_COMMIT 逐帧同步 ACK 闭环通过
+    const beginAck = await client.sendRouteBeginAck(
+      {
+        name: 'ACK闭环测试',
+        parking: 1,
+        startX: 2.25,
+        startY: 0.15,
+        startYawRad: Math.PI,
+        segCount: 1,
+      },
+      { timeoutMs: 250, retries: 1 }
+    );
+    expect(beginAck.ok).toBe(true);
+
+    const segAck = await client.sendRouteSegAck(
+      {
+        idx: 0,
+        waypoints: [
+          { x: 2.25, y: 0.15 },
+          { x: 1.2, y: 0.25 },
+        ],
+        cornerRadiusM: 0.16,
+        maxVelMps: 1.0,
+        goalYawDeg: 180,
+        dwellMs: 400,
+        actionCode: 1,
+      },
+      { timeoutMs: 250, retries: 1 }
+    );
+    expect(segAck.ok).toBe(true);
+
+    const commitAck = await client.sendRouteCommitAck(undefined, { timeoutMs: 300, retries: 1 });
+    expect(commitAck.ok).toBe(true);
+
+    // 2. dropAck 故障注入：超时重发后必须抛错，绝不假报成功
+    client.setLocalMockFaults({ dropAck: true });
+    await expect(
+      client.sendFrameAndWaitAck('ROUTE_CLEAR', {}, { timeoutMs: 90, retries: 1 })
+    ).rejects.toThrow(/超时/);
+
+    // 3. 显式 NACK（如未开始 ROUTE_BEGIN 直接 ROUTE_COMMIT）：立即抛错拒绝
+    client.setLocalMockFaults({ dropAck: false });
+    await expect(
+      client.sendFrameAndWaitAck('ROUTE_COMMIT', {}, { timeoutMs: 200, retries: 1 })
+    ).rejects.toThrow(/拒绝/);
+
+    await client.disconnect();
+  });
+
   it('telemetryStore 局部订阅精准通知且不污染未订阅切片', () => {
     telemetryStore.resetOnDisconnect();
     telemetryStore.clearTrail();
