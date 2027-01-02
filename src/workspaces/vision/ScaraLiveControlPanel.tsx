@@ -48,6 +48,14 @@ const TRAY_SLOTS: ReadonlyArray<{ slot: 0 | 1 | 2 | 3; label: string; deg: numbe
   { slot: 3, label: '270° S3', deg: 270 },
 ];
 
+const LIFT_PRESETS: ReadonlyArray<{ label: string; deg: number; zMm: number }> = [
+  { label: '巡航90', deg: 15, zMm: 90 },
+  { label: '载台40', deg: 55, zMm: 40 },
+  { label: '转盘30', deg: 65, zMm: 30 },
+  { label: '二层70', deg: 85, zMm: 70 },
+  { label: '地面0', deg: 120, zMm: 0 },
+];
+
 const FSM_BADGE_STYLE: Record<string, React.CSSProperties> = {
   neutral: { backgroundColor: 'var(--bg-surface)', color: 'var(--text-muted)', borderColor: 'var(--border-subtle)' },
   success: { backgroundColor: 'rgba(22,101,52,0.16)', color: '#166534', borderColor: '#22a06b' },
@@ -433,6 +441,7 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
         >
           <span className="truncate">
             EE <strong>{scara ? `${scara.xMm.toFixed(1)}, ${scara.yMm.toFixed(1)}` : '--'}</strong> mm
+            {scara ? ` · Z${Math.round(scara.zMm)} · ${scara.gripperOpen ? '开' : '闭'}` : ''}
           </span>
           <span className="shrink-0">
             盘 <strong>{scara ? `${Math.round(scara.trayDeg)}°` : '--'}</strong>
@@ -1020,6 +1029,56 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
                 {s.label}
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* Z 轴升降 (PE13) & 夹爪 (PA2) 点动 */}
+        <div className="pt-1 border-t space-y-1" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div className="flex items-center justify-between text-[9.5px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+            <span>Z 轴升降 (PE13) &amp; 夹爪 (PA2)</span>
+            <span className="font-mono-num text-[9px]" style={{ color: 'var(--text-muted)' }}>
+              {scara ? `Z ${Math.round(scara.zMm)}mm · ${scara.gripperOpen ? '开' : '闭'}` : '--'}
+            </span>
+          </div>
+          <div className="grid grid-cols-5 gap-1 font-mono-num">
+            {LIFT_PRESETS.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                disabled={!canMotion}
+                onClick={() => void serial.sendScaraCtrl({ action: 'lift', deg: p.deg, zMm: p.zMm, moveMs: 220 })}
+                className={`wb-btn !py-1 !px-0.5 text-[8.5px] justify-center ${
+                  scara && Math.abs(scara.zMm - p.zMm) < 4 ? 'wb-btn-active' : ''
+                }`}
+                title={`下发 SCARA_CTRL lift deg=${p.deg}° / z_mm=${p.zMm}mm`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-1 font-mono-num">
+            <button
+              type="button"
+              disabled={!canMotion}
+              onClick={() => void serial.sendScaraCtrl({ action: 'grip', open: true, deg: 35, moveMs: 160 })}
+              className={`wb-btn !py-1 !px-1 text-[9.5px] justify-center ${
+                scara && scara.gripperOpen ? 'wb-btn-active' : ''
+              }`}
+              title="下发 SCARA_CTRL grip open=true deg=35°"
+            >
+              张开 35°
+            </button>
+            <button
+              type="button"
+              disabled={!canMotion}
+              onClick={() => void serial.sendScaraCtrl({ action: 'grip', open: false, deg: 115, moveMs: 160 })}
+              className={`wb-btn !py-1 !px-1 text-[9.5px] justify-center ${
+                scara && !scara.gripperOpen ? 'wb-btn-active' : ''
+              }`}
+              title="下发 SCARA_CTRL grip open=false deg=115°"
+            >
+              夹紧 115°
+            </button>
           </div>
         </div>
       </div>

@@ -35,7 +35,8 @@ export const FsmInterlockFlowCard: React.FC = () => {
   ).toUpperCase();
   const isFault = currentState === 'FAULT' || telemetry.matchPhase === 3;
   const isPaused = currentState === 'PAUSED';
-  const isBlocked = Boolean(fsm?.blockedBy);
+  const isUnfolding = fsm?.blockedBy === 'ARM_UNFOLDING';
+  const isBlocked = Boolean(fsm?.blockedBy) && !isUnfolding;
   const activeIdx = FSM_STAGES.findIndex((s) => s.id === currentState);
 
   const sendFsmCmd = async (cmd: string, label: string) => {
@@ -175,7 +176,9 @@ export const FsmInterlockFlowCard: React.FC = () => {
               <span>联锁状态</span>
             </span>
             <span className="text-[11px] font-black truncate">
-              {fsm?.blockedBy || fsm?.errorMsg || (isFault ? '急停/硬件保护' : '畅通无阻塞')}
+              {isUnfolding
+                ? '兜底展臂中 (ARM_UNFOLDING)'
+                : fsm?.blockedBy || fsm?.errorMsg || (isFault ? '急停/硬件保护' : '畅通无阻塞')}
             </span>
           </div>
 

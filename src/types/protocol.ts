@@ -239,7 +239,9 @@ export type ScaraCtrlAction =
   | 'set_zoff'
   | 'set_pid'
   | 'run_action'
-  | 'tray';
+  | 'tray'
+  | 'lift'
+  | 'grip';
 
 /** 2.1 并联 SCARA 下行控制参数（对齐 H7 json_protocol_dispatch.c SCARA_CTRL 契约） */
 export interface ScaraCtrlParams {
@@ -251,6 +253,8 @@ export interface ScaraCtrlParams {
   rDeg?: number;
   xMm?: number;
   yMm?: number;
+  zMm?: number;
+  open?: boolean;
   confirm?: 0 | 1;
   kp?: number;
   kd?: number;

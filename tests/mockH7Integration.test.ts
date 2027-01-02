@@ -459,28 +459,58 @@ describe('SerialBridge + MOCK://STM32H7 + QrSerialBridge 全链路协议集成�
     await bridge.sendJsonFrame('SCARA_CTRL', { action: 'tray', slot: 2, move_ms: 220 });
     expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.tray_deg).toBe(180);
 
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'lift', deg: 55, z_mm: 40, move_ms: 220 });
+    expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.z_mm).toBeCloseTo(40, 1);
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'lift', deg: 120, move_ms: 220 });
+    expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.z_mm).toBeCloseTo(0, 1);
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'grip', open: false, deg: 115, move_ms: 160 });
+    expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.gripper_open).toBe(false);
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'grip', open: 1, move_ms: 160 });
+    expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.gripper_open).toBe(true);
+
     await bridge.sendJsonFrame('SCARA_CTRL', { action: 'run_action', action_id: 0 });
     expect([...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data.action_id).toBe(0);
 
-    // 4) RC_MANUAL 拦截运动指令但放行 status / disable / stop
+    // 4) RC_MANUAL 拦截运动指令（含 lift/grip）但放行 status / disable / stop
     bridge.mockDevice.rcState.online = 1;
     bridge.mockDevice.rcState.mode = 'RC_MANUAL';
     await bridge.sendJsonFrame('SCARA_CTRL', { action: 'xy', x_mm: 0, y_mm: 245 });
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.msg).toBe('rc_override_active');
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'lift', deg: 15, z_mm: 90 });
+    expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.msg).toBe('rc_override_active');
+    await bridge.sendJsonFrame('SCARA_CTRL', { action: 'grip', open: false });
     expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.msg).toBe('rc_override_active');
     await bridge.sendJsonFrame('SCARA_CTRL', { action: 'status' });
     expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.status).toBe(0);
     await bridge.sendJsonFrame('SCARA_CTRL', { action: 'stop' });
     expect([...frames].reverse().find((f) => f.type === 'ACK')?.data.status).toBe(0);
 
-    // 5) EMERGENCY_STOP 双达妙即时卸力
+    // 5) EMERGENCY_STOP 双达妙即时卸力且 FSM_STATE.blocked_by 为空（避免误触发 WS-04 >=1.5s 阻塞黄标）
     await bridge.sendJsonFrame('SCARA_CTRL', { action: 'enable', axis: 'B' }); // 仍在 RC 拦截
     bridge.mockDevice.rcState.mode = 'AUTO';
     await bridge.sendJsonFrame('SCARA_CTRL', { action: 'enable', axis: 'B' });
     await bridge.sendJsonFrame('EMERGENCY_STOP', {}, true);
     const estopScara = [...frames].reverse().find((f) => f.type === 'SCARA_STATE')?.data;
+    const estopFsm = [...frames].reverse().find((f) => f.type === 'FSM_STATE')?.data;
     expect(estopScara?.en_l).toBe(0);
     expect(estopScara?.en_r).toBe(0);
     expect(estopScara?.fsm).toBe(1);
+    expect(bridge.getMockState().matchPhase).toBe(3);
+    expect(estopFsm?.state).toBe('FAULT');
+    expect(estopFsm?.blocked_by).toBe('');
+
+    // 5b) RESET 默认全清任务码/计数，keep_task:1 保留任务码并支持对齐 P2 起点
+    await bridge.sendJsonFrame('TASK_CODE', { code: '156+123+516+231' });
+    expect(bridge.getMockState().lastTaskCode?.code).toBe('156+123+516+231');
+    await bridge.sendJsonFrame('RESET', { parking: 2, keep_task: 1 });
+    expect(bridge.getMockState().lastTaskCode?.code).toBe('156+123+516+231');
+    expect(bridge.getMockState().pose.x).toBeCloseTo(0.15, 2);
+    expect(bridge.getMockState().pose.y).toBeCloseTo(0.15, 2);
+    expect(bridge.getMockState().picked).toBe(0);
+    expect(bridge.getMockState().placed).toBe(0);
+    expect(bridge.getMockState().matchPhase).toBe(1);
+    await bridge.sendJsonFrame('RESET', {});
+    expect(bridge.getMockState().lastTaskCode).toBeNull();
 
     // 6) H7SerialClient 过滤 5Hz SCARA_STATE 日志但保留帧回调
     const client = new H7SerialClient();

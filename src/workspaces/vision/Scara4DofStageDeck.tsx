@@ -610,11 +610,15 @@ export const Scara4DofStageDeck: React.FC<Scara4DofStageDeckProps> = ({
     const fk = solveScara21FK(liveScara.j1Deg, liveScara.j2Deg, 1);
     const ex = fk.reachable ? fk.ee.x : liveScara.xMm;
     const ey = fk.reachable ? fk.ee.y : liveScara.yMm;
+    const z = liveScara.zMm;
+    // 与固件 ArmScara_SetLiftServo 档位 1:1 对应
+    const liftServoDeg =
+      z >= 85 ? 15 : z >= 60 ? 85 : z >= 35 ? 55 : z >= 15 ? 65 : 120;
     return {
       x_mm: ex,
       y_mm: ey,
-      z_mm: liveScara.zMm,
-      liftServoDeg: animPose.liftServoDeg,
+      z_mm: z,
+      liftServoDeg,
       trayServoDeg: liveScara.trayDeg,
       gripperRatio: liveScara.gripperOpen ? 0.2 : 0.9,
     };

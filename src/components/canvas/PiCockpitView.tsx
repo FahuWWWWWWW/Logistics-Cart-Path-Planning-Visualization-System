@@ -844,8 +844,17 @@ export const PiTelemetryMiniPanel: React.FC<{
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           <span className="font-sans" style={{ color: 'var(--text-muted)' }}>抓 / 放</span>
-          <span style={{ color: 'var(--text-primary)' }}>
-            <strong>{telemetry.picked}</strong> / <strong>{telemetry.placed}</strong>
+          <span className="inline-flex items-center gap-1" style={{ color: 'var(--text-primary)' }}>
+            <span><strong>{telemetry.picked}</strong>/6 · <strong>{telemetry.placed}</strong>/6</span>
+            {telemetry.placed >= 3 && (
+              <span
+                className="px-1 font-mono-num text-[8.5px] font-black border"
+                style={{ backgroundColor: 'var(--color-gold)', borderColor: 'var(--border-strong)', color: 'var(--color-ink)' }}
+                title="车尾 WS2812B 已切显第 2 批"
+              >
+                B2
+              </span>
+            )}
           </span>
         </div>
       </div>

@@ -903,7 +903,7 @@ export class H7SerialClient {
     params: ScaraCtrlParams,
     options?: { silent?: boolean }
   ): Promise<number> {
-    const data: Record<string, string | number> = { action: params.action };
+    const data: Record<string, string | number | boolean> = { action: params.action };
     switch (params.action) {
       case 'disable':
       case 'enable':
@@ -956,6 +956,26 @@ export class H7SerialClient {
         }
         if (typeof params.moveMs === 'number' && Number.isFinite(params.moveMs)) {
           data.move_ms = Math.max(50, Math.round(params.moveMs));
+        }
+        break;
+      case 'lift':
+        if (typeof params.deg === 'number' && Number.isFinite(params.deg)) {
+          data.deg = Number(params.deg.toFixed(1));
+        }
+        if (typeof params.zMm === 'number' && Number.isFinite(params.zMm)) {
+          data.z_mm = Number(params.zMm.toFixed(1));
+        }
+        if (typeof params.moveMs === 'number' && Number.isFinite(params.moveMs)) {
+          data.move_ms = Math.max(0, Math.round(params.moveMs));
+        }
+        break;
+      case 'grip':
+        data.open = Boolean(params.open);
+        if (typeof params.deg === 'number' && Number.isFinite(params.deg)) {
+          data.deg = Number(params.deg.toFixed(1));
+        }
+        if (typeof params.moveMs === 'number' && Number.isFinite(params.moveMs)) {
+          data.move_ms = Math.max(0, Math.round(params.moveMs));
         }
         break;
       case 'status':
@@ -1039,8 +1059,15 @@ export class H7SerialClient {
     return this.sendFrame('REQ_BLACKBOX', {});
   }
 
-  async sendReset(): Promise<number> {
-    return this.sendFrame('RESET', {});
+  async sendReset(options?: { parking?: 1 | 2; keepTask?: boolean }): Promise<number> {
+    const data: Record<string, number> = {};
+    if (options?.parking === 1 || options?.parking === 2) {
+      data.parking = options.parking;
+    }
+    if (options?.keepTask) {
+      data.keep_task = 1;
+    }
+    return this.sendFrame('RESET', data);
   }
 
   /** 发送赛前 CYQM 雷达齿条点动、免拔线两点校准或状态查询 (LIDAR_CTRL) */

@@ -47,6 +47,8 @@ const SCARA_CTRL_ACTIONS = new Set([
   'set_pid',
   'run_action',
   'tray',
+  'lift',
+  'grip',
 ]);
 
 /** 判断 SCARA_CTRL 动作是否属于安全/查询类（含 RC 接管态与只读围观态始终放行） */
@@ -586,6 +588,39 @@ export function validateOutgoingFrame(
       }
       if (hasDeg && !Number.isFinite(Number(data.deg))) {
         return { ok: false, error: 'SCARA_CTRL(tray) deg 必须为合法数值' };
+      }
+    }
+    if (action === 'lift') {
+      const hasDeg = data.deg !== undefined;
+      const hasZ = data.z_mm !== undefined;
+      if (!hasDeg && !hasZ) {
+        return { ok: false, error: 'SCARA_CTRL(lift) 必须提供 deg (0..180) 或 z_mm (0..95)' };
+      }
+      if (hasDeg) {
+        const deg = Number(data.deg);
+        if (!Number.isFinite(deg) || deg < 0 || deg > 180) {
+          return { ok: false, error: 'SCARA_CTRL(lift) deg 必须在 0..180 范围内' };
+        }
+      }
+      if (hasZ) {
+        const z = Number(data.z_mm);
+        if (!Number.isFinite(z) || z < 0 || z > 95) {
+          return { ok: false, error: 'SCARA_CTRL(lift) z_mm 必须在 0..95 范围内' };
+        }
+      }
+    }
+    if (action === 'grip') {
+      const rawOpen = data.open;
+      const openValid =
+        typeof rawOpen === 'boolean' || rawOpen === 0 || rawOpen === 1;
+      if (!openValid) {
+        return { ok: false, error: 'SCARA_CTRL(grip) 必须提供合法 open (boolean 或 0/1)' };
+      }
+      if (data.deg !== undefined) {
+        const deg = Number(data.deg);
+        if (!Number.isFinite(deg) || deg < 0 || deg > 180) {
+          return { ok: false, error: 'SCARA_CTRL(grip) deg 必须在 0..180 范围内' };
+        }
       }
     }
   }

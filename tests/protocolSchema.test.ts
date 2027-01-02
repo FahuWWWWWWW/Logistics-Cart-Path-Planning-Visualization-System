@@ -368,6 +368,15 @@ describe('protocolSchema 协议解析与防崩溃校验', () => {
     expect(validateOutgoingFrame('SCARA_CTRL', { action: 'run_action', action_id: 4 }).ok).toBe(false);
     expect(validateOutgoingFrame('SCARA_CTRL', { action: 'tray', slot: 3, move_ms: 220 }).ok).toBe(true);
     expect(validateOutgoingFrame('SCARA_CTRL', { action: 'tray', slot: 9 }).ok).toBe(false);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'lift', deg: 55, z_mm: 40, move_ms: 220 }).ok).toBe(true);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'lift', z_mm: 30 }).ok).toBe(true);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'lift' }).ok).toBe(false);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'lift', deg: 200 }).ok).toBe(false);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'lift', z_mm: 120 }).ok).toBe(false);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'grip', open: true, deg: 35, move_ms: 160 }).ok).toBe(true);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'grip', open: 0 }).ok).toBe(true);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'grip' }).ok).toBe(false);
+    expect(validateOutgoingFrame('SCARA_CTRL', { action: 'grip', open: true, deg: -5 }).ok).toBe(false);
     expect(validateOutgoingFrame('SCARA_CTRL', { action: 'bogus' }).ok).toBe(false);
   });
 });

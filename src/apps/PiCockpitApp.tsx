@@ -218,7 +218,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
   const { pushToast } = useAppToast();
   const { theme, cycleTheme, effectiveTheme } = useTheme();
   const uiScale = useUiScale((pct) => pushToast(`界面缩放已调整为 ${pct}%`, 'info'), 'pi');
-  const { serial, qrScanner, taskCode, taskInfo, visionUrl } = useComm();
+  const { serial, qrScanner, taskCode, taskInfo, visionUrl, clearTaskCode, resetStats } = useComm();
   const {
     client: serialClient,
     fetchRouteStoreFromBridge,
@@ -809,7 +809,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
     sendDirectStart,
   ]);
 
-  /** 一键复位 / 重开新圈（跑完一圈或急停后原地复跑，无需切回 PC 模式） */
+  /** 一键复位 / 重开新圈（跑完一圈或急停后原地复跑，无需切回 PC 模式；默认全清任务码防误命中上一把缓存） */
   const handleResetNewRun = useCallback(() => {
     clearLaunchTimers();
     setLaunchPhase('ready');
@@ -818,11 +818,27 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
     setLiveBlockedEdges(initialStore.activeGroup.blockedEdges);
     setLiveObstacles(initialStore.activeGroup.obstacles);
     clearTrail();
+    clearTaskCode();
+    resetStats();
     if (serialStateRef.current.isConnected) {
-      void serialClient.sendFrame('RESET', {}, { silent: true }).catch(() => {});
+      const parkingNum: 1 | 2 = selectedParking === 'parking1' ? 1 : 2;
+      void (async () => {
+        await ensurePiWriteControl();
+        await serialClient.sendReset({ parking: parkingNum }).catch(() => {});
+      })();
     }
-    pushToast('已复位本轮赛程与轨迹，可重新选区并按住 0.5s 发起新圈', 'success');
-  }, [clearLaunchTimers, initialStore.activeGroup, clearTrail, serialClient, pushToast]);
+    pushToast('已复位本轮赛程、任务码与轨迹，可重新选区并按住 0.5s 发起新圈', 'success');
+  }, [
+    clearLaunchTimers,
+    initialStore.activeGroup,
+    clearTrail,
+    clearTaskCode,
+    resetStats,
+    selectedParking,
+    ensurePiWriteControl,
+    serialClient,
+    pushToast,
+  ]);
 
   const piLidarOverlay: LidarCanvasOverlay | null = useMemo(() => {
     if (launchPhase === 'ready' && !lastLidarScan) return null;

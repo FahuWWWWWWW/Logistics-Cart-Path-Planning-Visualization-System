@@ -431,8 +431,8 @@ export class MockH7Device {
         this.fsm = {
           state: 'FAULT',
           step_idx: this.fsm.step_idx,
-          sub_step: '急停保护',
-          blocked_by: 'EMERGENCY_STOP',
+          sub_step: 'ESTOP',
+          blocked_by: '',
           elapsed_ms: 0,
           error_msg: '触发紧急制动',
         };
@@ -442,7 +442,7 @@ export class MockH7Device {
         this.emitFrame('FSM_STATE', { ...this.fsm });
         break;
 
-      case 'RESET':
+      case 'RESET': {
         if (this.rcState.mode === 'RC_ESTOP' && this.rcState.online) {
           this.emitAck(seq, false, 'rc_estop_active', { cmd: 'RESET' });
           break;
@@ -450,19 +450,35 @@ export class MockH7Device {
         if (this.rcState.mode === 'RC_ESTOP' && !this.rcState.online) {
           this.rcState.mode = 'AUTO';
         }
+        const keepTask = d.keep_task === true || Number(d.keep_task) === 1;
+        if (Number(d.parking) === 1 || Number(d.parking) === 2) {
+          this.pose = Number(d.parking) === 2
+            ? { x: 0.15, y: 0.15, yawDeg: 180.0 }
+            : { x: 2.25, y: 0.15, yawDeg: 180.0 };
+        }
+        if (!keepTask) {
+          this.lastTaskCode = null;
+        }
+        this.picked = 0;
+        this.placed = 0;
+        this.lastArmOffset = null;
+        this.ramRoute = null;
+        this.scara.tray_deg = 0;
         this.activeMotion = null;
         this.matchPhase = 1;
         this.fsm = {
           state: 'READY',
           step_idx: 0,
-          sub_step: '复位完成',
+          sub_step: 'RESET',
           blocked_by: '',
           elapsed_ms: 0,
           error_msg: '',
         };
+        this.emitFrame('FSM_STATE', { ...this.fsm });
         this.emitAck(seq, true, 'reset ok', { cmd: 'RESET' });
         this.emitTelemetry();
         break;
+      }
 
       case 'START': {
         if (this.isRcOverride()) {
@@ -475,6 +491,8 @@ export class MockH7Device {
           this.activeRouteIdx = Math.max(0, Math.trunc(Number(d.route_idx)));
         }
         this.pose = parking === 2 ? { x: 0.15, y: 0.15, yawDeg: 180.0 } : { x: 2.25, y: 0.15, yawDeg: 180.0 };
+        this.picked = 0;
+        this.placed = 0;
         this.blackbox.lap += 1;
         this.blackbox.done = 0;
         this.blackbox.fin = 0;
@@ -1068,6 +1086,48 @@ export class MockH7Device {
             }
             this.scara.last_res = 0;
             emitScaraOk(`scara tray ${this.scara.tray_deg}deg`);
+            break;
+          }
+          case 'lift': {
+            const zHint = d.z_mm !== undefined && Number.isFinite(Number(d.z_mm)) ? Number(d.z_mm) : -1;
+            let deg = 15.0;
+            if (d.deg !== undefined && Number.isFinite(Number(d.deg))) {
+              deg = clamp(Number(d.deg), 0, 180);
+            } else if (zHint >= 0) {
+              const zc = clamp(zHint, 0, 90);
+              deg = 15.0 + (90.0 - zc) * (105.0 / 90.0);
+            }
+            let nextZ = 90.0;
+            if (zHint >= 0) {
+              nextZ = clamp(zHint, 0, 95);
+            } else if (deg <= 25.0) {
+              nextZ = 90.0;
+            } else if (deg >= 45.0 && deg < 60.0) {
+              nextZ = 40.0;
+            } else if (deg >= 60.0 && deg < 75.0) {
+              nextZ = 30.0;
+            } else if (deg >= 75.0 && deg <= 100.0) {
+              nextZ = 70.0;
+            } else if (deg > 100.0) {
+              nextZ = 0.0;
+            } else {
+              nextZ = clamp(90.0 - (deg - 15.0) * (90.0 / 105.0), 0, 95);
+            }
+            this.scara.z_mm = Number(nextZ.toFixed(1));
+            this.scara.last_res = 0;
+            emitScaraOk('scara_lift_moved');
+            break;
+          }
+          case 'grip': {
+            let open = true;
+            if (typeof d.open === 'boolean') {
+              open = d.open;
+            } else if (Number.isFinite(Number(d.open))) {
+              open = Number(d.open) !== 0;
+            }
+            this.scara.gripper_open = open;
+            this.scara.last_res = 0;
+            emitScaraOk('scara_grip_moved');
             break;
           }
           default:

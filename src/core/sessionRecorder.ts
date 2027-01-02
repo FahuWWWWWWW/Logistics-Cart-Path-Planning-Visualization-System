@@ -100,6 +100,9 @@ export function classifyChassisLane(
   if (matchPhase === 3 || fsmState === 'FAULT') {
     return { label: '故障/保护', tone: 'danger', active: false };
   }
+  if (blockedBy === 'ARM_UNFOLDING') {
+    return { label: '兜底展臂', tone: 'info', active: true };
+  }
   if (blockedBy) {
     return { label: `阻塞:${blockedBy}`, tone: 'warning', active: false };
   }

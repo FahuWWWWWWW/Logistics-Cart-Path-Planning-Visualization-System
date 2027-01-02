@@ -84,8 +84,21 @@ export const TelemetryOverviewCard: React.FC = () => {
             </div>
           </div>
           <div className="text-right text-[10px]" style={{ color: 'var(--text-muted)' }}>
-            <div>夹取 <span style={{ color: 'var(--text-primary)' }}>{telemetry.picked}</span></div>
-            <div>放置 <span style={{ color: 'var(--text-primary)' }}>{telemetry.placed}</span></div>
+            <div>
+              夹取 <span style={{ color: 'var(--text-primary)' }}>{telemetry.picked}/6</span>
+            </div>
+            <div className="inline-flex items-center gap-1 justify-end">
+              <span>放置 <span style={{ color: 'var(--text-primary)' }}>{telemetry.placed}/6</span></span>
+              {telemetry.placed >= 3 && (
+                <span
+                  className="px-1 font-mono-num text-[8.5px] font-black border"
+                  style={{ backgroundColor: 'var(--color-gold)', borderColor: 'var(--border-strong)', color: 'var(--color-ink)' }}
+                  title="已完成第 1 批放置（>=3），车尾 WS2812B 已切显第 2 批"
+                >
+                  B2
+                </span>
+              )}
+            </div>
           </div>
         </div>
       </div>

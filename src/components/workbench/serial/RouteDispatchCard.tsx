@@ -52,7 +52,7 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
   onOpenBlackboxCalibration,
   onSelectSegment,
 }) => {
-  const { serial, resetLiveSession } = useComm();
+  const { serial, taskInfo, resetLiveSession } = useComm();
   const { planner, scaraManifest, scaraAllowFallback } = usePlannerContext();
   const { pushToast } = useAppToast();
   const isChassisBenchMode = planner.missionConfig.mode === 'chassis_only';
@@ -276,10 +276,13 @@ export const RouteDispatchCard: React.FC<RouteDispatchCardProps> = ({
             <span>查位姿</span>
           </button>
           <button
-            onClick={() => serial.client.sendReset().catch(() => {})}
+            onClick={() => {
+              const parkNum: 1 | 2 = planner.startParking === 'parking1' ? 1 : 2;
+              serial.client.sendReset({ parking: parkNum, keepTask: Boolean(taskInfo?.valid) }).catch(() => {});
+            }}
             disabled={writeLocked}
             className="wb-btn text-[11px]"
-            title="仅向下位机发送 RESET 帧"
+            title="向下位机发送 RESET 对齐当前起点；若当前已有有效任务码，自动携带 keep_task:1 保留模拟码（需全清请点下方「重置本轮联调现场」）"
           >
             <RotateCcw className="w-3 h-3" />
             <span>RESET</span>
