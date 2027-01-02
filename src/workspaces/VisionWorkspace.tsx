@@ -38,6 +38,7 @@ import { useComm } from '../contexts/CommContext';
 import { useAppToast } from '../contexts/AppToastContext';
 import ConSelect from '../components/ui/ConSelect';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
+import { ModuleManualButton } from '../components/ModuleManualModal';
 import { VideoSourceMode, VisionStreamStage } from './vision/VisionStreamStage';
 import { LabColorTunerTab } from './vision/LabColorTunerTab';
 import { RingTunerTab } from './vision/RingTunerTab';
@@ -649,16 +650,19 @@ const VisionWorkspace: React.FC<VisionWorkspaceProps> = ({ onJumpToScara }) => {
               视觉矫正 &amp; 参数整定
             </span>
           </div>
-          <span
-            className="px-1.5 py-0.5 text-[10px] font-display font-black tracking-wider shrink-0"
-            style={{
-              backgroundColor: connected ? 'var(--color-gold)' : 'transparent',
-              color: connected ? 'var(--color-ink)' : 'var(--color-gold)',
-              border: connected ? 'none' : '1.5px solid var(--color-gold)',
-            }}
-          >
-            {connected ? 'ONLINE' : 'STANDBY'}
-          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <ModuleManualButton manualId="vision-preset-offline" darkHeader />
+            <span
+              className="px-1.5 py-0.5 text-[10px] font-display font-black tracking-wider shrink-0"
+              style={{
+                backgroundColor: connected ? 'var(--color-gold)' : 'transparent',
+                color: connected ? 'var(--color-ink)' : 'var(--color-gold)',
+                border: connected ? 'none' : '1.5px solid var(--color-gold)',
+              }}
+            >
+              {connected ? 'ONLINE' : 'STANDBY'}
+            </span>
+          </div>
         </div>
 
         {/* 多场景光照预设档案条（1 秒热切 / 调崩秒回退） */}

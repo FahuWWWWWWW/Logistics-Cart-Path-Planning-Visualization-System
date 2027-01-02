@@ -38,6 +38,7 @@ import {
 import { useScaraState, useVisionSnapshot } from '../../core/telemetryStore';
 import { useComm } from '../../contexts/CommContext';
 import { useAppToast } from '../../contexts/AppToastContext';
+import { ModuleManualButton } from '../../components/ModuleManualModal';
 
 const JOG_STEPS = [-15, -5, -1, 1, 5, 15] as const;
 const TRAY_SLOTS: ReadonlyArray<{ slot: 0 | 1 | 2 | 3; label: string; deg: number }> = [
@@ -783,6 +784,7 @@ export const ScaraLiveControlPanel: React.FC<ScaraLiveControlPanelProps> = ({ pi
             <span className="font-sans font-black flex items-center gap-1" style={{ color: 'var(--text-primary)' }}>
               <Target className="w-3 h-3 shrink-0" style={{ color: hasVisionOffset ? '#22a06b' : 'var(--text-muted)' }} />
               视觉闭环 &amp; 验靶统计
+              <ModuleManualButton manualId="scara-vision-acceptance" className="ml-0.5" />
             </span>
             <span style={{ color: hasVisionOffset ? (visionRadialMm !== null && visionRadialMm <= 1.5 ? '#15803d' : '#92400e') : 'var(--text-muted)' }}>
               {hasVisionOffset

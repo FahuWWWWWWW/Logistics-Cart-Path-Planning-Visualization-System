@@ -16,6 +16,7 @@ import {
 import { fetchVisionHealth, fetchVisionParams } from '../../core/visionClient';
 import { useComm } from '../../contexts/CommContext';
 import { useAppToast } from '../../contexts/AppToastContext';
+import { ModuleManualButton } from '../../components/ModuleManualModal';
 import {
   telemetryStore,
   useFsmState,
@@ -298,6 +299,7 @@ export const PreflightHardwareCheckCard: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <ModuleManualButton manualId="preflight-11" darkHeader />
           <button
             type="button"
             disabled={scanning}

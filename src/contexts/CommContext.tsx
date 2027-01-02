@@ -1,6 +1,7 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { ParkingId, WorkbenchRole } from '../types';
 import { getDefaultVisionBaseUrl } from '../core/visionClient';
+import { matchSessionRecorder } from '../core/sessionRecorder';
 import { parseTaskCode } from '../utils/taskCode';
 import { useTaskCodeState } from '../hooks/useTaskCodeState';
 import { useRaceStats } from '../hooks/useRaceStats';
@@ -120,6 +121,15 @@ export const CommProvider: React.FC<{
     },
     [serial, resetStats, clearTaskCode, pushToast]
   );
+
+  // 全局后台挂载整圈赛程黑匣子录制器（切页不丢帧，零侵入 10Hz 遥测渲染）
+  useEffect(() => matchSessionRecorder.attachToTelemetryStore(), []);
+
+  useEffect(() => {
+    if (serial.lastAck && !serial.lastAck.ok) {
+      matchSessionRecorder.recordAck(serial.lastAck);
+    }
+  }, [serial.lastAck]);
 
   const value = useMemo<CommContextValue>(
     () => ({

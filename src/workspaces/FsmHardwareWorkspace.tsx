@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Cpu, Radio, RefreshCw, RotateCcw, Thermometer, Wrench, Zap } from 'lucide-react';
+import { Activity, Cpu, Film, Radio, RefreshCw, RotateCcw, Thermometer, Wrench, Zap } from 'lucide-react';
 import { useComm } from '../contexts/CommContext';
 import { useAppToast } from '../contexts/AppToastContext';
 import { useHardwareDiag, useTelemetrySnapshot } from '../core/telemetryStore';
+import { useMatchBlackbox } from '../core/sessionRecorder';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
 import { FsmInterlockFlowCard } from './diag/FsmInterlockFlowCard';
 import { HardwareWaveformCard } from './diag/HardwareWaveformCard';
+import { MatchBlackboxTimelineCard } from './diag/MatchBlackboxTimelineCard';
 import { PreflightHardwareCheckCard } from './diag/PreflightHardwareCheckCard';
 
 /**
@@ -18,7 +20,9 @@ const FsmHardwareWorkspace: React.FC = () => {
   const { pushToast } = useAppToast();
   const telemetry = useTelemetrySnapshot();
   const diag = useHardwareDiag();
+  const blackbox = useMatchBlackbox();
   const [autoPoll, setAutoPoll] = useState(true);
+  const [lowerTab, setLowerTab] = useState<'scope' | 'blackbox'>('scope');
 
   const requestDiagOnce = useCallback(
     async (silent = false) => {
@@ -341,10 +345,50 @@ const FsmHardwareWorkspace: React.FC = () => {
             </SectionErrorBoundary>
           </div>
 
-          <div className="flex-1 min-h-[260px] flex flex-col">
-            <SectionErrorBoundary name="多通道硬件实时波形" compact>
-              <HardwareWaveformCard />
-            </SectionErrorBoundary>
+          <div className="flex-1 min-h-[260px] flex flex-col gap-1.5 overflow-hidden">
+            {/* 左下双页签：[实时示波器 | 整圈黑匣子时间轴] */}
+            <div className="flex items-center justify-between gap-2 shrink-0">
+              <div className="wb-segmented">
+                <button
+                  type="button"
+                  onClick={() => setLowerTab('scope')}
+                  className={`wb-seg-btn !py-0.5 !px-2.5 text-[10.5px] ${lowerTab === 'scope' ? 'active' : ''}`}
+                >
+                  <Activity className="w-3 h-3" />
+                  <span>实时示波器</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLowerTab('blackbox')}
+                  className={`wb-seg-btn !py-0.5 !px-2.5 text-[10.5px] ${lowerTab === 'blackbox' ? 'active' : ''}`}
+                >
+                  <Film className="w-3 h-3" />
+                  <span>整圈黑匣子时间轴</span>
+                  {blackbox.recording && (
+                    <span className="ml-1 w-1.5 h-1.5 inline-block bg-red-500 animate-pulse" />
+                  )}
+                </button>
+              </div>
+              <span className="text-[9.5px] font-mono-num text-[var(--text-muted)] truncate">
+                {blackbox.recording
+                  ? `后台录制中 · ${(blackbox.elapsedMs / 1000).toFixed(1)}s`
+                  : blackbox.activeFile
+                    ? `已存黑匣子 · ${(blackbox.activeFile.durationMs / 1000).toFixed(1)}s · ${blackbox.activeFile.markers.length}打点`
+                    : '后台自动录包已待命'}
+              </span>
+            </div>
+
+            <div className="flex-1 min-h-0 flex flex-col">
+              {lowerTab === 'scope' ? (
+                <SectionErrorBoundary name="多通道硬件实时波形" compact>
+                  <HardwareWaveformCard />
+                </SectionErrorBoundary>
+              ) : (
+                <SectionErrorBoundary name="整圈赛程黑匣子时间轴" compact>
+                  <MatchBlackboxTimelineCard />
+                </SectionErrorBoundary>
+              )}
+            </div>
           </div>
         </div>
 
