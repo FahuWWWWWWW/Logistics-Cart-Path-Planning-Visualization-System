@@ -783,3 +783,28 @@ export function useMatchBlackbox(): MatchBlackboxUiState {
     matchSessionRecorder.getSnapshot
   );
 }
+
+/**
+ * 在黑匣子采样序列中查找距离目标时刻 tMs 最近的位姿快照（供 2.4×2.4m 迷你场地缩略定位）
+ */
+export function findBlackboxSampleAt(
+  samples: readonly BlackboxSample[],
+  tMs: number
+): BlackboxSample | null {
+  if (samples.length === 0) return null;
+  let lo = 0;
+  let hi = samples.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].tMs < tMs) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo > 0) {
+    const prev = samples[lo - 1];
+    const curr = samples[lo];
+    if (Math.abs(prev.tMs - tMs) <= Math.abs(curr.tMs - tMs)) {
+      return prev;
+    }
+  }
+  return samples[lo];
+}

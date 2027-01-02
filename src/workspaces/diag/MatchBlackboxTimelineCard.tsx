@@ -16,6 +16,7 @@ import {
   BlackboxMarker,
   BlackboxSegment,
   BlackboxTone,
+  findBlackboxSampleAt,
   matchSessionRecorder,
   parseMatchBlackboxJson,
   useMatchBlackbox,
@@ -44,6 +45,15 @@ const MARKER_COLOR: Record<BlackboxMarker['severity'], string> = {
 };
 
 const fmtSec = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+const mapX = (xm: number) => 6 + (Math.max(0, Math.min(2.4, xm)) / 2.4) * 108;
+const mapY = (ym: number) => 114 - (Math.max(0, Math.min(2.4, ym)) / 2.4) * 108;
+
+const MINI_ZONES = [
+  { x: 0.65, y: 0.50, w: 0.40, h: 0.45 },
+  { x: 1.35, y: 0.50, w: 0.40, h: 0.45 },
+  { x: 0.65, y: 1.35, w: 0.40, h: 0.45 },
+  { x: 1.35, y: 1.35, w: 0.40, h: 0.45 },
+] as const;
 
 type SelectedItem =
   | { kind: 'segment'; item: BlackboxSegment }
@@ -128,6 +138,25 @@ export const MatchBlackboxTimelineCard: React.FC = () => {
   };
 
   const hasData = Boolean(activeFile && (activeFile.segments.length > 0 || activeFile.markers.length > 0));
+
+  // 迷你场地缩略图当前高亮位姿（优先选中打点时刻，其次选中区间中点，否则末帧）
+  const focusSample = useMemo(() => {
+    if (!activeFile || activeFile.samples.length === 0) return null;
+    if (selected?.kind === 'marker') {
+      return findBlackboxSampleAt(activeFile.samples, selected.item.tMs);
+    }
+    if (selected?.kind === 'segment') {
+      return findBlackboxSampleAt(activeFile.samples, (selected.item.startMs + selected.item.endMs) * 0.5);
+    }
+    return activeFile.samples[activeFile.samples.length - 1];
+  }, [activeFile, selected]);
+
+  const trailPolyline = useMemo(() => {
+    if (!activeFile || activeFile.samples.length < 2) return '';
+    return activeFile.samples
+      .map((s) => `${mapX(s.x).toFixed(1)},${mapY(s.y).toFixed(1)}`)
+      .join(' ');
+  }, [activeFile]);
 
   return (
     <div
@@ -304,91 +333,177 @@ export const MatchBlackboxTimelineCard: React.FC = () => {
             </button>
           </div>
         ) : (
-          <div className="space-y-1.5">
-            {/* 时间标尺 */}
-            <div className="flex items-center gap-2 text-[8.5px] font-mono-num text-stone-400">
-              <div className="w-[62px] shrink-0 text-right">时间轴</div>
-              <div className="flex-1 flex justify-between">
-                {ticks.map((t, i) => (
-                  <span key={i}>{fmtSec(t)}</span>
-                ))}
+          <div className="flex-1 min-h-0 flex items-center gap-2.5 overflow-hidden">
+            {/* 左：4 泳道甘特时间轴 */}
+            <div className="flex-1 min-w-0 space-y-1.5">
+              {/* 时间标尺 */}
+              <div className="flex items-center gap-2 text-[8.5px] font-mono-num text-stone-400">
+                <div className="w-[62px] shrink-0 text-right">时间轴</div>
+                <div className="flex-1 flex justify-between">
+                  {ticks.map((t, i) => (
+                    <span key={i}>{fmtSec(t)}</span>
+                  ))}
+                </div>
               </div>
-            </div>
 
-            {/* 3 条状态泳道 */}
-            {LANE_META.map((lane) => (
-              <div key={lane.id} className="flex items-center gap-2">
-                <div className="w-[62px] shrink-0 text-right text-[9.5px] font-black text-stone-200">
-                  {lane.label}
+              {/* 3 条状态泳道 */}
+              {LANE_META.map((lane) => (
+                <div key={lane.id} className="flex items-center gap-2">
+                  <div className="w-[62px] shrink-0 text-right text-[9.5px] font-black text-stone-200">
+                    {lane.label}
+                  </div>
+                  <div
+                    className="flex-1 relative h-7 border overflow-hidden"
+                    style={{ backgroundColor: '#1f1d1b', borderColor: '#3f3b37' }}
+                  >
+                    {segmentsByLane[lane.id].map((seg) => {
+                      const leftPct = Math.max(0, Math.min(100, (seg.startMs / totalMs) * 100));
+                      const rawW = ((seg.endMs - seg.startMs) / totalMs) * 100;
+                      const widthPct = Math.max(1.2, Math.min(100 - leftPct, rawW));
+                      const style = TONE_COLOR[seg.tone];
+                      const isSel = selected?.kind === 'segment' && selected.item.id === seg.id;
+                      return (
+                        <button
+                          key={seg.id}
+                          type="button"
+                          onClick={() => setSelected({ kind: 'segment', item: seg })}
+                          className="absolute top-0.5 bottom-0.5 px-1 text-[8.5px] font-bold truncate text-left cursor-pointer border"
+                          style={{
+                            left: `${leftPct}%`,
+                            width: `${widthPct}%`,
+                            backgroundColor: style.bg,
+                            color: style.fg,
+                            borderColor: isSel ? '#f2e8d5' : style.border,
+                            zIndex: isSel ? 5 : 1,
+                            boxShadow: isSel ? '0 0 0 1px #d4a843' : undefined,
+                          }}
+                          title={`${seg.label} (${fmtSec(seg.startMs)} → ${fmtSec(seg.endMs)})`}
+                        >
+                          {widthPct >= 7 ? seg.label : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+
+              {/* 第 4 泳道：异常与里程碑打点 */}
+              <div className="flex items-center gap-2">
+                <div className="w-[62px] shrink-0 text-right text-[9.5px] font-black text-red-400">
+                  异常打点
                 </div>
                 <div
-                  className="flex-1 relative h-7 border overflow-hidden"
-                  style={{ backgroundColor: '#1f1d1b', borderColor: '#3f3b37' }}
+                  className="flex-1 relative h-6 border flex items-center"
+                  style={{ backgroundColor: '#1a1715', borderColor: '#3f3b37' }}
                 >
-                  {segmentsByLane[lane.id].map((seg) => {
-                    const leftPct = Math.max(0, Math.min(100, (seg.startMs / totalMs) * 100));
-                    const rawW = ((seg.endMs - seg.startMs) / totalMs) * 100;
-                    const widthPct = Math.max(1.2, Math.min(100 - leftPct, rawW));
-                    const style = TONE_COLOR[seg.tone];
-                    const isSel = selected?.kind === 'segment' && selected.item.id === seg.id;
+                  <div className="absolute left-0 right-0 h-px bg-stone-600" />
+                  {activeFile!.markers.map((mk) => {
+                    const leftPct = Math.max(1.5, Math.min(98.5, (mk.tMs / totalMs) * 100));
+                    const isSel = selected?.kind === 'marker' && selected.item.id === mk.id;
+                    const c = MARKER_COLOR[mk.severity];
                     return (
                       <button
-                        key={seg.id}
+                        key={mk.id}
                         type="button"
-                        onClick={() => setSelected({ kind: 'segment', item: seg })}
-                        className="absolute top-0.5 bottom-0.5 px-1 text-[8.5px] font-bold truncate text-left cursor-pointer border"
+                        onClick={() => setSelected({ kind: 'marker', item: mk })}
+                        className="absolute -translate-x-1/2 w-3.5 h-3.5 border-[1.5px] cursor-pointer flex items-center justify-center"
                         style={{
                           left: `${leftPct}%`,
-                          width: `${widthPct}%`,
-                          backgroundColor: style.bg,
-                          color: style.fg,
-                          borderColor: isSel ? '#f2e8d5' : style.border,
-                          zIndex: isSel ? 5 : 1,
-                          boxShadow: isSel ? '0 0 0 1px #d4a843' : undefined,
+                          backgroundColor: c,
+                          borderColor: isSel ? '#ffffff' : '#141414',
+                          transform: isSel ? 'translateX(-50%) scale(1.25)' : 'translateX(-50%)',
+                          zIndex: isSel ? 10 : 2,
                         }}
-                        title={`${seg.label} (${fmtSec(seg.startMs)} → ${fmtSec(seg.endMs)})`}
+                        title={`[${fmtSec(mk.tMs)}] ${mk.label}: ${mk.detail}`}
                       >
-                        {widthPct >= 7 ? seg.label : ''}
+                        {mk.severity === 'fail' && <AlertTriangle className="w-2.5 h-2.5 text-[#141414]" />}
                       </button>
                     );
                   })}
                 </div>
               </div>
-            ))}
+            </div>
 
-            {/* 第 4 泳道：异常与里程碑打点 */}
-            <div className="flex items-center gap-2">
-              <div className="w-[62px] shrink-0 text-right text-[9.5px] font-black text-red-400">
-                异常打点
-              </div>
-              <div
-                className="flex-1 relative h-6 border flex items-center"
-                style={{ backgroundColor: '#1a1715', borderColor: '#3f3b37' }}
-              >
-                <div className="absolute left-0 right-0 h-px bg-stone-600" />
-                {activeFile!.markers.map((mk) => {
-                  const leftPct = Math.max(1.5, Math.min(98.5, (mk.tMs / totalMs) * 100));
-                  const isSel = selected?.kind === 'marker' && selected.item.id === mk.id;
-                  const c = MARKER_COLOR[mk.severity];
+            {/* 右：2.4×2.4m 迷你场地定位预览雷达 */}
+            <div
+              className="w-[132px] shrink-0 border-2 p-1 flex flex-col items-center gap-1"
+              style={{ backgroundColor: '#1a1715', borderColor: '#3f3b37' }}
+            >
+              <svg viewBox="0 0 120 120" className="w-full h-auto block border" style={{ backgroundColor: '#101010', borderColor: '#57534e' }}>
+                <rect x="6" y="6" width="108" height="108" fill="none" stroke="#57534e" strokeWidth="1" />
+                {MINI_ZONES.map((z, i) => (
+                  <rect
+                    key={i}
+                    x={mapX(z.x)}
+                    y={mapY(z.y + z.h)}
+                    width={(z.w / 2.4) * 108}
+                    height={(z.h / 2.4) * 108}
+                    fill="rgba(242,232,213,0.08)"
+                    stroke="#57534e"
+                    strokeWidth="0.7"
+                  />
+                ))}
+                {/* 工位参考微点：P1 / P2 / QR / 原料F / 暂存B */}
+                <circle cx={mapX(2.14)} cy={mapY(0.18)} r="2" fill="#d4a843" />
+                <circle cx={mapX(0.26)} cy={mapY(0.18)} r="2" fill="#78716c" />
+                <circle cx={mapX(1.20)} cy={mapY(0.25)} r="2" fill="#38bdf8" />
+                <circle cx={mapX(2.14)} cy={mapY(1.16)} r="2" fill="#4ade80" />
+                <circle cx={mapX(1.20)} cy={mapY(1.965)} r="2" fill="#f87171" />
+
+                {/* 整圈轨迹 */}
+                {trailPolyline && (
+                  <polyline
+                    points={trailPolyline}
+                    fill="none"
+                    stroke="#78716c"
+                    strokeWidth="1.2"
+                    strokeDasharray="2 2"
+                  />
+                )}
+
+                {/* 异常打点投影 */}
+                {activeFile!.markers
+                  .filter((mk) => mk.severity !== 'info')
+                  .map((mk) => {
+                    const pt = findBlackboxSampleAt(activeFile!.samples, mk.tMs);
+                    if (!pt) return null;
+                    const isSel = selected?.kind === 'marker' && selected.item.id === mk.id;
+                    return (
+                      <circle
+                        key={`mp-${mk.id}`}
+                        cx={mapX(pt.x)}
+                        cy={mapY(pt.y)}
+                        r={isSel ? 4.2 : 3}
+                        fill={MARKER_COLOR[mk.severity]}
+                        stroke={isSel ? '#ffffff' : '#141414'}
+                        strokeWidth="1"
+                        className="cursor-pointer"
+                        onClick={() => setSelected({ kind: 'marker', item: mk })}
+                      />
+                    );
+                  })}
+
+                {/* 当前选中时刻车体三角箭头 */}
+                {focusSample && (() => {
+                  const cx = mapX(focusSample.x);
+                  const cy = mapY(focusSample.y);
+                  const svgRot = -focusSample.yawDeg;
                   return (
-                    <button
-                      key={mk.id}
-                      type="button"
-                      onClick={() => setSelected({ kind: 'marker', item: mk })}
-                      className="absolute -translate-x-1/2 w-3.5 h-3.5 border-[1.5px] cursor-pointer flex items-center justify-center"
-                      style={{
-                        left: `${leftPct}%`,
-                        backgroundColor: c,
-                        borderColor: isSel ? '#ffffff' : '#141414',
-                        transform: isSel ? 'translateX(-50%) scale(1.25)' : 'translateX(-50%)',
-                        zIndex: isSel ? 10 : 2,
-                      }}
-                      title={`[${fmtSec(mk.tMs)}] ${mk.label}: ${mk.detail}`}
-                    >
-                      {mk.severity === 'fail' && <AlertTriangle className="w-2.5 h-2.5 text-[#141414]" />}
-                    </button>
+                    <g transform={`translate(${cx.toFixed(1)},${cy.toFixed(1)}) rotate(${svgRot.toFixed(1)})`}>
+                      <polygon
+                        points="5.5,0 -3.5,-3.2 -2,0 -3.5,3.2"
+                        fill="#ffd166"
+                        stroke="#141414"
+                        strokeWidth="0.9"
+                      />
+                    </g>
                   );
-                })}
+                })()}
+              </svg>
+              <div className="w-full text-center font-mono-num text-[8.5px] font-bold text-amber-300 truncate">
+                {focusSample
+                  ? `(${focusSample.x.toFixed(2)},${focusSample.y.toFixed(2)}) · ${Math.round(focusSample.yawDeg)}°`
+                  : '暂无位姿帧'}
               </div>
             </div>
           </div>

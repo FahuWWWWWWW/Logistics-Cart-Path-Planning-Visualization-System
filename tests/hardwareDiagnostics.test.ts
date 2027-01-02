@@ -3,6 +3,7 @@ import {
   appendDiagSample,
   decodeFaultFlags,
   evaluateHardwarePreflight,
+  evaluatePiLaunchGate,
 } from '../src/core/hardwareDiagnostics';
 import { INITIAL_TELEMETRY } from '../src/core/telemetryStore';
 
@@ -246,5 +247,142 @@ describe('Phase 4 硬件诊断规则引擎与环形历史缓冲', () => {
     expect(byId.get('lidar-calib')?.fixAction).toBe('retract_lidar');
     expect(byId.get('rc-authority')?.severity).toBe('fail');
     expect(byId.get('vision-isp')?.fixAction).toBe('probe_vision');
+  });
+
+  it('evaluatePiLaunchGate 正常态 500ms 发车且底栏紧凑显示电压与 300✓', () => {
+    const now = Date.now();
+    const ok = evaluatePiLaunchGate({
+      isSerialConnected: true,
+      busVoltage: 24.3,
+      diag: {
+        battV: 24.3,
+        imuTempC: 35,
+        hwtOnline: true,
+        wheelRpm: [0, 0, 0, 0],
+        wheelCurrMa: [100, 100, 100, 100],
+        armTempC: 30,
+        faultFlags: 0,
+        updatedAtMs: now,
+      },
+      scara: {
+        j1Deg: 185,
+        j2Deg: -5,
+        zMm: 90,
+        xMm: 0,
+        yMm: 145,
+        gripperOpen: true,
+        homed: true,
+        busy: false,
+        faultCode: 0,
+        fsm: 2,
+        lastRes: 0,
+        onlineL: true,
+        onlineR: true,
+        enL: true,
+        enR: true,
+        stateL: 1,
+        stateR: 1,
+        tauL: 0,
+        tauR: 0,
+        errL: 0,
+        errR: 0,
+        tempL: 28,
+        tempR: 28,
+        kp: 15,
+        kd: 1,
+        ki: 0.8,
+        zoffL: 90,
+        zoffR: 90,
+        trayDeg: 0,
+        foldedSafe: true,
+        guardHit: false,
+        actionId: 0,
+        actionEtaS: 0,
+        updatedAtMs: now,
+      },
+      calibInfo: null,
+    });
+    expect(ok.hasAlert).toBe(false);
+    expect(ok.requiredHoldMs).toBe(500);
+    expect(ok.statusLeftText).toBe('24.3V · 300✓');
+  });
+
+  it('evaluatePiLaunchGate 欠压/未收臂/齿条未收时升为 1200ms 强发并开放一键修复', () => {
+    const now = Date.now();
+    const warn = evaluatePiLaunchGate({
+      isSerialConnected: true,
+      busVoltage: 20.9,
+      diag: {
+        battV: 20.9,
+        imuTempC: 38,
+        hwtOnline: false,
+        wheelRpm: [0, 0, 0, 0],
+        wheelCurrMa: [120, 120, 120, 120],
+        armTempC: 32,
+        faultFlags: 0,
+        updatedAtMs: now,
+      },
+      scara: {
+        j1Deg: 153,
+        j2Deg: 27,
+        zMm: 90,
+        xMm: 0,
+        yMm: 178,
+        gripperOpen: true,
+        homed: true,
+        busy: false,
+        faultCode: 0,
+        fsm: 2,
+        lastRes: 0,
+        onlineL: true,
+        onlineR: true,
+        enL: true,
+        enR: true,
+        stateL: 1,
+        stateR: 1,
+        tauL: 0,
+        tauR: 0,
+        errL: 0,
+        errR: 0,
+        tempL: 28,
+        tempR: 28,
+        kp: 15,
+        kd: 1,
+        ki: 0.8,
+        zoffL: 90,
+        zoffR: 90,
+        trayDeg: 0,
+        foldedSafe: false,
+        guardHit: false,
+        actionId: 0,
+        actionEtaS: 0,
+        updatedAtMs: now,
+      },
+      calibInfo: {
+        ok: true,
+        online: true,
+        fw: '1.37',
+        curZone: 1,
+        calibZone: 1,
+        xMm: 380,
+        yMm: 2250,
+        headingDdeg: 1800,
+        residualMm: 4,
+        pairErrMm: 5,
+        z1: { valid: true, xMm: 380, yMm: 2250, headingDdeg: 1800 },
+        z2: { valid: true, xMm: 380, yMm: 150, headingDdeg: 1800 },
+        servoExt: true,
+        msg: 'ext',
+        receivedAtMs: now,
+      },
+    });
+    expect(warn.hasAlert).toBe(true);
+    expect(warn.requiredHoldMs).toBe(1200);
+    expect(warn.canFoldScara).toBe(true);
+    expect(warn.canRetractLidar).toBe(true);
+    expect(warn.alerts).toContain('欠压20.9V');
+    expect(warn.alerts).toContain('陀螺掉线');
+    expect(warn.alerts).toContain('臂未入300框');
+    expect(warn.alerts).toContain('齿条未收');
   });
 });

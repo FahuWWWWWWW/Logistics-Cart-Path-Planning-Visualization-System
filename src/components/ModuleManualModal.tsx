@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { BookOpen, HelpCircle, X } from 'lucide-react';
 
 export type ModuleManualId =
+  | 'planner-workbench'
   | 'vision-preset-offline'
   | 'scara-workbench'
   | 'scara-vision-acceptance'
@@ -21,6 +22,50 @@ interface ManualSpec {
 
 const FONT_SANS = 'var(--font-sans), sans-serif';
 const FONT_MONO = 'var(--font-mono), monospace';
+
+const PlannerWorkbenchDiagram: React.FC = () => (
+  <svg viewBox="0 0 560 156" className="w-full h-auto block border-2" style={{ backgroundColor: '#141414', borderColor: 'var(--border-strong)' }}>
+    <text x="14" y="20" fill="#d4a843" fontSize="10" fontWeight="900" fontFamily={FONT_SANS}>WS-01 底盘路径规划 → 雷达扫障重算 → RAM/Flash 双固化链路</text>
+    {/* 4 核心节点 */}
+    <rect x="14" y="34" width="120" height="58" fill="#242424" stroke="#f2e8d5" strokeWidth="1.8" />
+    <text x="74" y="53" textAnchor="middle" fill="#d4a843" fontSize="9.5" fontWeight="900" fontFamily={FONT_SANS}>① 规划 &amp; SAT预检</text>
+    <text x="74" y="69" textAnchor="middle" fill="#f2e8d5" fontSize="8.3" fontFamily={FONT_SANS}>拓扑 / A* 贝塞尔</text>
+    <text x="74" y="82" textAnchor="middle" fill="#4ade80" fontSize="8.2" fontFamily={FONT_MONO}>净空 &gt; 0mm</text>
+
+    <line x1="134" y1="63" x2="149" y2="63" stroke="#f2e8d5" strokeWidth="2" />
+    <polygon points="155,63 147,58 147,68" fill="#f2e8d5" />
+
+    <rect x="155" y="34" width="120" height="58" fill="#242424" stroke="#d4a843" strokeWidth="1.8" />
+    <text x="215" y="53" textAnchor="middle" fill="#d4a843" fontSize="9.5" fontWeight="900" fontFamily={FONT_SANS}>② 启停雷达扫障</text>
+    <text x="215" y="69" textAnchor="middle" fill="#f2e8d5" fontSize="8.3" fontFamily={FONT_MONO}>CYQM 14圈扫描</text>
+    <text x="215" y="82" textAnchor="middle" fill="#a8a29e" fontSize="8" fontFamily={FONT_SANS}>动态避障重算</text>
+
+    <line x1="275" y1="63" x2="290" y2="63" stroke="#f2e8d5" strokeWidth="2" />
+    <polygon points="296,63 288,58 288,68" fill="#f2e8d5" />
+
+    <rect x="296" y="34" width="124" height="58" fill="#242424" stroke="#22a06b" strokeWidth="1.8" />
+    <text x="358" y="53" textAnchor="middle" fill="#4ade80" fontSize="9.5" fontWeight="900" fontFamily={FONT_SANS}>③ RAM / Flash</text>
+    <text x="358" y="69" textAnchor="middle" fill="#f2e8d5" fontSize="8.2" fontFamily={FONT_SANS}>RAM 快发临时调</text>
+    <text x="358" y="82" textAnchor="middle" fill="#ffd166" fontSize="8.2" fontFamily={FONT_MONO}>Flash G0 掉电存</text>
+
+    <line x1="420" y1="63" x2="435" y2="63" stroke="#cc0000" strokeWidth="2" />
+    <polygon points="441,63 433,58 433,68" fill="#cc0000" />
+
+    <rect x="441" y="34" width="105" height="58" fill="#cc0000" stroke="#f2e8d5" strokeWidth="1.8" />
+    <text x="493" y="53" textAnchor="middle" fill="#f2e8d5" fontSize="9.5" fontWeight="900" fontFamily={FONT_SANS}>④ :8899 串口桥</text>
+    <text x="493" y="69" textAnchor="middle" fill="#ffd166" fontSize="8.2" fontFamily={FONT_MONO}>1 主控 + N 围观</text>
+    <text x="493" y="82" textAnchor="middle" fill="#f2e8d5" fontSize="8" fontFamily={FONT_SANS}>E-STOP 永通</text>
+
+    {/* 底部速度档与红线提示 */}
+    <rect x="14" y="106" width="246" height="36" fill="#1c1917" stroke="#57534e" strokeWidth="1.2" />
+    <text x="24" y="122" fill="#d4a843" fontSize="8.8" fontWeight="900" fontFamily={FONT_SANS}>速度三档预设：</text>
+    <text x="24" y="135" fill="#f2e8d5" fontSize="8.5" fontFamily={FONT_MONO}>ECO 0.95 · STD 1.35 · MAX 1.50 m/s</text>
+
+    <rect x="270" y="106" width="276" height="36" fill="rgba(204,0,0,0.22)" stroke="#ef4444" strokeWidth="1.2" />
+    <text x="408" y="121" textAnchor="middle" fill="#fca5a5" fontSize="8.8" fontWeight="900" fontFamily={FONT_SANS}>上场红线</text>
+    <text x="408" y="135" textAnchor="middle" fill="#f2e8d5" fontSize="8.3" fontFamily={FONT_SANS}>严禁带着红色碰撞风险直接固化写入 Flash</text>
+  </svg>
+);
 
 const VisionPresetDiagram: React.FC = () => (
   <svg viewBox="0 0 560 156" className="w-full h-auto block border-2" style={{ backgroundColor: '#141414', borderColor: 'var(--border-strong)' }}>
@@ -302,6 +347,23 @@ const ManualRcSbusDiagram: React.FC = () => (
 );
 
 const MANUAL_SPECS: Record<ModuleManualId, ManualSpec> = {
+  'planner-workbench': {
+    badge: 'WS-01 · 路径',
+    title: '底盘路径规划、雷达重算与 Flash 固化指南',
+    subtitle: '从 2.4m 场地拓扑规划、物理仿真净空预检，到树莓派串口桥多端协同与 H7 Flash 掉电固化的完整闭环。',
+    diagram: <PlannerWorkbenchDiagram />,
+    steps: [
+      { title: '1. 选启停区与路线组', desc: '先在顶栏确认 P1 右下 / P2 左下启停区与路线组；按 Shift 拖航点可 50mm 吸附，双击插点、右键删点。' },
+      { title: '2. 物理仿真与净空核查', desc: '按 Space 播放全圈仿真，确认底部无红色碰撞段且最小净空 > 0mm；可用右上「速度三档」一键切换 ECO / STD / MAX。' },
+      { title: '3. 连接 H7 或 Pi 远程桥', desc: '桌面单人调车选本机 COM 直连；车上挂树莓派时切「PI 远程 WS 桥 (:8899)」，支持 PC/7寸屏/视觉三端共享同一根串口。' },
+      { title: '4. RAM 联调与 Flash 固化', desc: '改参测试先走单段/整圈 RAM 下发；验收稳定后再点「固化至 MCU Flash」，同时会自动同步一份至树莓派共享路线库。' },
+    ],
+    troubles: [
+      { symptom: '改完路线按发车仍跑老路径', cause: '改动未固化写入 MCU Flash G0', fix: '点击「实车联调 → 固化至 MCU Flash」，看到同步成功并刷新共享库后再发车。' },
+      { symptom: '提示某段碰撞或净空不足', cause: '贝塞尔圆角外飘切到加工禁区', fix: '在分段路线栏点「自动收紧圆角避碰」，或手动把航点拉离禁区边缘。' },
+      { symptom: '连接远程桥后发车按钮置灰', cause: '当前客户端处于「只读围观」态', fix: '点击提示条中的「接管主控」获取唯一写锁；急停 E-STOP 在任意端均永久直通。' },
+    ],
+  },
   'vision-preset-offline': {
     badge: 'WS-02 · 视觉',
     title: '光照预设档案 + 6 色 LAB 串扰体检 + 离线调图',

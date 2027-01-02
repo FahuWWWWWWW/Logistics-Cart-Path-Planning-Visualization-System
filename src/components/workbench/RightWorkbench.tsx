@@ -6,6 +6,7 @@ import {
   ConRadioIcon,
   ConRouteIcon,
 } from '../icons/ConstructivismIcons';
+import { ModuleManualButton } from '../ModuleManualModal';
 
 export type WorkbenchTab = 'segments' | 'serial' | 'field';
 
@@ -223,6 +224,8 @@ const RightWorkbench: React.FC<RightWorkbenchProps> = ({
             );
           })}
         </div>
+
+        <ModuleManualButton manualId="planner-workbench" compact className="shrink-0" />
 
         <button
           onClick={() => setCollapsed(true)}

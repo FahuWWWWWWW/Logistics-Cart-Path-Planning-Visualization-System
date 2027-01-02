@@ -1,6 +1,14 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Crosshair, Play, Radar, RefreshCw, RotateCcw } from 'lucide-react';
-import { LidarCalibData, LidarCtrlAction, ParkingId, RcControlMode } from '../../types';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowLeft, Crosshair, Play, Radar, RefreshCw, RotateCcw } from 'lucide-react';
+import {
+  HardwareDiagState,
+  LidarCalibData,
+  LidarCtrlAction,
+  ParkingId,
+  RcControlMode,
+  ScaraState,
+} from '../../types';
+import { evaluatePiLaunchGate } from '../../core/hardwareDiagnostics';
 
 export type PiLaunchPhase =
   | 'ready'
@@ -23,10 +31,14 @@ interface PiLaunchPanelProps {
   calibInfo?: LidarCalibData | null;
   calibFrame?: number | null;
   rcOverrideMode?: RcControlMode | null;
+  busVoltage?: number;
+  diag?: HardwareDiagState | null;
+  scara?: ScaraState | null;
+  onFoldScara?: () => void;
   onLidarCtrl?: (action: LidarCtrlAction, zone?: 1 | 2) => void;
   onLaunchConfirmed: () => void;
   onResetNewRun: () => void;
-  onShortTapHint: () => void;
+  onShortTapHint: (holdSecText?: string) => void;
 }
 
 const HOLD_DURATION_MS = 500;
@@ -64,6 +76,10 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
   calibInfo = null,
   calibFrame = null,
   rcOverrideMode = null,
+  busVoltage = 0,
+  diag = null,
+  scara = null,
+  onFoldScara,
   onLidarCtrl,
   onLaunchConfirmed,
   onResetNewRun,
@@ -74,6 +90,18 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
   const holdStartRef = useRef<number | null>(null);
   const holdRafRef = useRef<number>(0);
   const firedRef = useRef(false);
+
+  const gate = useMemo(
+    () =>
+      evaluatePiLaunchGate({
+        isSerialConnected,
+        busVoltage,
+        diag,
+        scara,
+        calibInfo,
+      }),
+    [isSerialConnected, busVoltage, diag, scara, calibInfo]
+  );
 
   const isScanning =
     phase === 'lidar_extending' || phase === 'lidar_scanning' || phase === 'replanning';
@@ -94,10 +122,10 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
       holdStartRef.current = null;
       setHoldProgress(0);
       if (showHint && wasHolding) {
-        onShortTapHint();
+        onShortTapHint(gate.hasAlert ? '1.2' : '0.5');
       }
     },
-    [onShortTapHint]
+    [onShortTapHint, gate.hasAlert]
   );
 
   useEffect(
@@ -112,10 +140,11 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
     e.currentTarget.setPointerCapture?.(e.pointerId);
     firedRef.current = false;
     holdStartRef.current = performance.now();
+    const requiredMs = gate.requiredHoldMs || HOLD_DURATION_MS;
 
     const tick = (now: number) => {
       if (holdStartRef.current === null) return;
-      const p = Math.min(1, (now - holdStartRef.current) / HOLD_DURATION_MS);
+      const p = Math.min(1, (now - holdStartRef.current) / requiredMs);
       setHoldProgress(p);
       if (p >= 1) {
         firedRef.current = true;
@@ -446,6 +475,54 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
         )}
       </div>
 
+      {/* 2.5 分级软门禁告警条（仅检测到欠压/陀螺/未收臂/齿条未收时弹出，正常态 0 占地） */}
+      {gate.hasAlert && !isRcLocked && (
+        <div
+          className="px-1.5 py-1 border-2 flex items-center justify-between gap-1 shrink-0"
+          style={{
+            backgroundColor: 'var(--color-ink)',
+            borderColor: 'var(--color-poster-red)',
+            color: 'var(--color-aged-paper)',
+          }}
+          data-testid="pi-launch-gate-alert"
+        >
+          <span className="inline-flex items-center gap-1 text-[9.5px] font-black truncate" style={{ color: '#fca5a5' }}>
+            <AlertTriangle className="w-3 h-3 shrink-0" />
+            <span className="truncate">{gate.alerts.join(' · ')}</span>
+          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            {gate.canFoldScara && onFoldScara && (
+              <button
+                type="button"
+                onClick={onFoldScara}
+                className="px-1.5 py-0.5 border text-[9px] font-black cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--color-gold)',
+                  borderColor: 'var(--color-aged-paper)',
+                  color: 'var(--color-ink)',
+                }}
+              >
+                收臂入框
+              </button>
+            )}
+            {gate.canRetractLidar && onLidarCtrl && (
+              <button
+                type="button"
+                onClick={() => onLidarCtrl('retract')}
+                className="px-1.5 py-0.5 border text-[9px] font-black cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--color-gold)',
+                  borderColor: 'var(--color-aged-paper)',
+                  color: 'var(--color-ink)',
+                }}
+              >
+                收回齿条
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* 3. 超级巨型防误触发车按钮（占满剩余黄金高度，7 寸屏大拇指盲拍！遥控接管时切为高对比锁定态） */}
       {isRcLocked ? (
         <div
@@ -487,7 +564,11 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
             boxShadow: '4px 4px 0 var(--border-strong)',
             touchAction: 'none',
           }}
-          title="防搬车误触：按住 0.5 秒蓄满进度条即刻触发发车"
+          title={
+            gate.hasAlert
+              ? '检测到赛前异常项：按住 1.2 秒可强行发车，建议先处理上方告警'
+              : '防搬车误触：按住 0.5 秒蓄满进度条即刻触发发车'
+          }
         >
           {holdProgress > 0 && (
             <span
@@ -499,9 +580,17 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
             />
           )}
           <div className="relative z-10 flex items-center gap-2">
-            <Play className="w-5 h-5 fill-current shrink-0" />
+            {gate.hasAlert ? (
+              <AlertTriangle className="w-5 h-5 shrink-0" style={{ color: 'var(--color-gold)' }} />
+            ) : (
+              <Play className="w-5 h-5 fill-current shrink-0" />
+            )}
             <span className="font-display text-lg font-black tracking-wider">
-              {holdProgress > 0 ? `${Math.round(holdProgress * 100)}%` : 'START 发车'}
+              {holdProgress > 0
+                ? `${Math.round(holdProgress * 100)}%`
+                : gate.hasAlert
+                  ? '强行发车'
+                  : 'START 发车'}
             </span>
           </div>
           <span
@@ -511,7 +600,11 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
               color: 'var(--color-gold)',
             }}
           >
-            {holdProgress > 0 ? '保持按住即将起跑…' : '按住 0.5s 启动 · 防误触'}
+            {holdProgress > 0
+              ? '保持按住即将起跑…'
+              : gate.hasAlert
+                ? '异常预警 · 按住 1.2s 强发'
+                : '按住 0.5s 启动 · 防误触'}
           </span>
         </button>
       )}
@@ -522,11 +615,15 @@ export const PiLaunchDock: React.FC<PiLaunchPanelProps> = ({
           className="px-1.5 py-1 border-2 text-center truncate"
           style={{
             backgroundColor: isSerialConnected ? 'var(--color-ink)' : 'var(--bg-elevated)',
-            borderColor: 'var(--border-strong)',
-            color: isSerialConnected ? 'var(--color-gold)' : 'var(--color-poster-red)',
+            borderColor: gate.hasAlert ? 'var(--color-poster-red)' : 'var(--border-strong)',
+            color: !isSerialConnected
+              ? 'var(--color-poster-red)'
+              : gate.hasAlert
+                ? '#fca5a5'
+                : 'var(--color-gold)',
           }}
         >
-          ● {isSerialConnected ? 'H7 在线' : 'H7 离线'}
+          ● {gate.statusLeftText}
         </div>
         <div
           className="px-1.5 py-1 border-2 text-center truncate"

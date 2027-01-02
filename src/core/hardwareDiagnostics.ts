@@ -463,3 +463,74 @@ export function evaluateHardwarePreflight(params: {
     decodedFaults,
   };
 }
+
+export interface PiLaunchGateResult {
+  hasAlert: boolean;
+  requiredHoldMs: 500 | 1200;
+  alerts: string[];
+  canFoldScara: boolean;
+  canRetractLidar: boolean;
+  statusLeftText: string;
+}
+
+/**
+ * 树莓派 7 寸屏发车分级软门禁（纯函数）：
+ * - 仅在串口在线且对应子系统已上报数据时触发告警，绝不误拦或死锁唯一发车机会
+ * - 正常态 0.5s 发车；检测到异常时弹出快捷修复大钮并自动加长至 1.2s 强发防误触
+ */
+export function evaluatePiLaunchGate(params: {
+  isSerialConnected: boolean;
+  busVoltage: number;
+  diag: HardwareDiagState | null;
+  scara: ScaraState | null;
+  calibInfo: LidarCalibData | null;
+}): PiLaunchGateResult {
+  const { isSerialConnected, busVoltage, diag, scara, calibInfo } = params;
+  if (!isSerialConnected) {
+    return {
+      hasAlert: false,
+      requiredHoldMs: 500,
+      alerts: [],
+      canFoldScara: false,
+      canRetractLidar: false,
+      statusLeftText: 'H7 离线',
+    };
+  }
+
+  const alerts: string[] = [];
+  let canFoldScara = false;
+  let canRetractLidar = false;
+
+  const effBatt = diag?.battV && diag.battV > 0 ? diag.battV : busVoltage;
+  if (effBatt > 1 && effBatt < FW_CFG.LOW_BATTERY_V) {
+    alerts.push(`欠压${effBatt.toFixed(1)}V`);
+  }
+  if (diag && !diag.hwtOnline) {
+    alerts.push('陀螺掉线');
+  }
+  if (scara && (scara.faultCode !== 0 || scara.fsm === 5)) {
+    alerts.push(`臂故障F${scara.faultCode}`);
+  } else if (scara && scara.onlineL && scara.onlineR && !scara.foldedSafe) {
+    alerts.push('臂未入300框');
+    canFoldScara = true;
+  }
+  if (calibInfo && calibInfo.servoExt) {
+    alerts.push('齿条未收');
+    canRetractLidar = true;
+  }
+
+  const hasAlert = alerts.length > 0;
+  let statusLeftText = 'H7 在线';
+  if (effBatt > 1) {
+    statusLeftText = `${effBatt.toFixed(1)}V${scara ? (scara.foldedSafe ? ' · 300✓' : ' · 未收臂') : ''}`;
+  }
+
+  return {
+    hasAlert,
+    requiredHoldMs: hasAlert ? 1200 : 500,
+    alerts,
+    canFoldScara,
+    canRetractLidar,
+    statusLeftText,
+  };
+}

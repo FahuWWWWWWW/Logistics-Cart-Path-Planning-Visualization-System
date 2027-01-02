@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   analyzeMatchBlackbox,
   createDemoMatchBlackbox,
+  findBlackboxSampleAt,
   MatchSessionRecorder,
   parseMatchBlackboxJson,
 } from '../src/core/sessionRecorder';
@@ -151,5 +152,10 @@ describe('Sprint 3 整圈赛程时间轴黑匣子录制与分析引擎', () => {
     expect(analysis.scaraActiveMs).toBeGreaterThan(15000);
     expect(analysis.topBottleneck).not.toBeNull();
     expect(analysis.verdict).toContain('异常打点');
+
+    const hit = findBlackboxSampleAt(parsed.samples, 42400);
+    expect(hit).not.toBeNull();
+    expect(Math.abs(hit!.tMs - 42400)).toBeLessThanOrEqual(400);
+    expect(findBlackboxSampleAt([], 1000)).toBeNull();
   });
 });

@@ -11,7 +11,7 @@ import {
   TopoEdgeId,
   WorkbenchRole,
 } from '../types';
-import { getEffectiveStartPose, SPEED_PRESETS } from '../core/constants';
+import { getEffectiveStartPose } from '../core/constants';
 import { degToRad } from '../core/coords';
 import { evaluateLidarReplanSafety } from '../core/cyqmLidar';
 import {
@@ -29,22 +29,16 @@ import {
   sampleRecordingAtTime,
 } from '../core/telemetryAnalysis';
 import { computeGroupFingerprint, evaluateRouteGroup, resolveMcuStartRouteIdx } from '../core/routeAnalytics';
-import { useTelemetrySnapshot, useTelemetryTrail } from '../core/telemetryStore';
 import { useAppToast } from '../contexts/AppToastContext';
 import { useComm } from '../contexts/CommContext';
 import { usePlannerContext } from '../contexts/PlannerContext';
 import { useTheme } from '../hooks/useTheme';
 import { useUiScale } from '../hooks/useUiScale';
 import SectionErrorBoundary from '../components/SectionErrorBoundary';
-import TopBar from '../components/layout/TopBar';
 import WorkspaceRail, { PcWorkspaceId } from '../components/layout/WorkspaceRail';
 import BottomLogDrawer from '../components/layout/BottomLogDrawer';
-import FieldCanvas from '../components/canvas/FieldCanvas';
 import {
   ActiveScaraTaskBanner,
-  AttitudeCompactChip,
-  MonitorSidePanel,
-  MonitorTopBar,
   VisionMonitorDock,
 } from '../components/canvas/HudOverlays';
 import {
@@ -64,11 +58,20 @@ import TaskScoreModal from '../components/modals/TaskScoreModal';
 import ProtocolModal from '../components/modals/ProtocolModal';
 import CollisionConfirmModal from '../components/modals/CollisionConfirmModal';
 import CreateRouteGroupModal from '../components/modals/CreateRouteGroupModal';
-import PreflightCompareModal, { GroupSyncRecord } from '../components/modals/PreflightCompareModal';
+import { GroupSyncRecord } from '../components/modals/PreflightCompareModal';
 import BlackboxCalibrationModal from '../components/modals/BlackboxCalibrationModal';
 import MissionPlaybookModal from '../components/modals/MissionPlaybookModal';
-import CommandPalette, { CommandItem } from '../components/modals/CommandPalette';
+import CommandPalette from '../components/modals/CommandPalette';
 import { useLidarScanUi } from '../hooks/useLidarScanUi';
+import { buildPcStudioCommands } from './pcStudioCommands';
+import {
+  LiveAttitudeBridge,
+  LiveFieldCanvasBridge,
+  LiveMonitorSideBridge,
+  LiveMonitorTopBarBridge,
+  LivePreflightModalBridge,
+  LiveTopBarBridge,
+} from './PcStudioLiveBridges';
 
 // 扩展子工作台按需懒加载：切到哪个才挂载哪个，互不干扰
 const VisionWorkspace = React.lazy(() => import('../workspaces/VisionWorkspace'));
@@ -90,50 +93,6 @@ function loadSyncRecords(): Record<string, GroupSyncRecord> {
     return {};
   }
 }
-
-/** 局部订阅 10Hz 遥测的顶栏桥接，彻底隔离 PcStudioApp 顶层重渲染 */
-const LiveTopBarBridge: React.FC<
-  Omit<React.ComponentProps<typeof TopBar>, 'telemetry'>
-> = (props) => {
-  const telemetry = useTelemetrySnapshot();
-  return <TopBar {...props} telemetry={telemetry} />;
-};
-
-const LiveMonitorTopBarBridge: React.FC<
-  Omit<React.ComponentProps<typeof MonitorTopBar>, 'telemetry'>
-> = (props) => {
-  const telemetry = useTelemetrySnapshot();
-  return <MonitorTopBar {...props} telemetry={telemetry} />;
-};
-
-const LiveFieldCanvasBridge: React.FC<
-  Omit<React.ComponentProps<typeof FieldCanvas>, 'telemetry' | 'telemetryTrail'>
-> = (props) => {
-  const telemetry = useTelemetrySnapshot();
-  const telemetryTrail = useTelemetryTrail();
-  return <FieldCanvas {...props} telemetry={telemetry} telemetryTrail={telemetryTrail} />;
-};
-
-const LiveAttitudeBridge: React.FC<
-  Omit<React.ComponentProps<typeof AttitudeCompactChip>, 'telemetry'>
-> = (props) => {
-  const telemetry = useTelemetrySnapshot();
-  return <AttitudeCompactChip {...props} telemetry={telemetry} />;
-};
-
-const LiveMonitorSideBridge: React.FC<
-  Omit<React.ComponentProps<typeof MonitorSidePanel>, 'telemetry'>
-> = (props) => {
-  const telemetry = useTelemetrySnapshot();
-  return <MonitorSidePanel {...props} telemetry={telemetry} />;
-};
-
-const LivePreflightModalBridge: React.FC<
-  Omit<React.ComponentProps<typeof PreflightCompareModal>, 'telemetry'>
-> = (props) => {
-  const telemetry = useTelemetrySnapshot();
-  return <PreflightCompareModal {...props} telemetry={telemetry} />;
-};
 
 interface PcStudioAppProps {
   onSwitchRole: (role: WorkbenchRole) => void;
@@ -944,195 +903,57 @@ const PcStudioApp: React.FC<PcStudioAppProps> = ({ onSwitchRole }) => {
     planner.segments.length,
   ]);
 
-  const commands = useMemo<CommandItem[]>(() => {
-    return [
-      {
-        id: 'ws-planner',
-        category: 'WS',
-        title: '切换工作台：WS-01 底盘路径与实车联调台',
-        keywords: 'workspace ws-01 planner path 路径 工作台',
-        action: () => setActiveWorkspace('planner'),
-      },
-      {
-        id: 'ws-vision',
-        category: 'WS',
-        title: '切换工作台：WS-02 树莓派视觉流与调参台',
-        keywords: 'workspace ws-02 vision camera lab ring isp 视觉',
-        action: () => {
-          setMonitorMode(false);
-          setActiveWorkspace('vision');
-        },
-      },
-      {
-        id: 'ws-scara',
-        category: 'WS',
-        title: '切换工作台：WS-03 并联 SCARA 直控与标定台',
-        keywords: 'workspace ws-03 scara arm pid 机械臂 直控 标定',
-        action: () => {
-          setMonitorMode(false);
-          setActiveWorkspace('scara');
-        },
-      },
-      {
-        id: 'ws-diag',
-        category: 'WS',
-        title: '切换工作台：WS-04 整车状态机与硬件诊断台',
-        keywords: 'workspace ws-04 fsm diag hardware blackbox 状态机 诊断 黑匣子',
-        action: () => {
-          setMonitorMode(false);
-          setActiveWorkspace('fsm_diag');
-        },
-      },
-      {
-        id: 'ws-manual-rc',
-        category: 'WS',
-        title: '切换工作台：WS-05 HT-10A 遥控监视与应急挪车台',
-        keywords: 'workspace ws-05 sbus rc manual wasd 遥控 手动',
-        action: () => {
-          setMonitorMode(false);
-          setActiveWorkspace('manual_rc');
-        },
-      },
-      {
-        id: 'local-mock',
-        category: 'MOCK',
-        title: '一键启动离线虚拟下位机 (免后端全功能联调)',
-        keywords: 'mock simulator virtual 虚拟下位机 仿真',
-        action: serial.connectLocalMock,
-      },
-      {
-        id: 'play',
-        category: 'SIM',
-        title: playback.isPlaying ? '暂停物理仿真' : '开始物理仿真',
-        shortcut: 'Space',
-        keywords: 'play pause sim fangzhen',
-        action: playback.togglePlay,
-      },
-      {
-        id: 'monitor',
-        category: 'HUD',
-        title: monitorMode ? '退出全屏比赛监控模式' : '进入全屏比赛监控模式',
-        subtitle: '大号电压、任务码、计分与实车轨迹 HUD',
-        shortcut: 'F',
-        keywords: 'monitor fullscreen kiosk',
-        action: () => {
-          setActiveWorkspace('planner');
-          setMonitorMode((v) => !v);
-        },
-      },
-      {
-        id: 'undo',
-        category: 'EDIT',
-        title: '撤销上一步路线/障碍编辑',
-        subtitle: planner.canUndo ? `当前可撤销 ${planner.undoCount} 步` : '暂无可撤销记录',
-        shortcut: 'Ctrl+Z',
-        keywords: 'undo 撤销 恢复',
-        action: handleUndo,
-      },
-      {
-        id: 'new-group',
-        category: 'ROUTE',
-        title: '新建自定义路线组（向导配置）',
-        keywords: 'new group create custom route 新建 路线组',
-        action: () => setShowCreateGroupModal(true),
-      },
-      {
-        id: 'preflight-check',
-        category: 'SAFE',
-        title: '赛前 3 秒一键体检（Pre-Flight Check）',
-        keywords: 'preflight check safety 体检 赛前',
-        action: () => setPreflightModalTab('preflight'),
-      },
-      {
-        id: 'compare-groups',
-        category: 'ROUTE',
-        title: '多路线组横向对比 & Ghost 画布叠画',
-        keywords: 'compare ghost diff 对比 叠画',
-        action: () => setPreflightModalTab('compare'),
-      },
-      {
-        id: 'export-h',
-        category: 'FW',
-        title: headerExportMode === 'bundle' ? '导出多路线合集 chassis_preset_route.h' : '导出当前路线 chassis_preset_route.h',
-        keywords: 'export header c firmware',
-        action: handleExportHeader,
-      },
-      {
-        id: 'replan',
-        category: 'PLAN',
-        title: `按当前引擎重算当前组全部 ${planner.segments.length} 段路径`,
-        shortcut: 'R',
-        keywords: 'replan floyd astar',
-        action: handleReplanAll,
-      },
-      ...SPEED_PRESETS.map((p) => ({
-        id: `spd-${p.id}`,
-        category: 'VEL',
-        title: `全赛程速度档位：${p.label} ${p.vMax.toFixed(2)} m/s`,
-        keywords: `speed velocity ${p.vMax} ${p.label}`,
-        action: () => {
-          planner.applyGlobalMaxVel(p.vMax);
-          pushToast(`当前路线组全 ${planner.segments.length} 段速度档位已切换为 ${p.vMax.toFixed(2)} m/s`, 'info');
-        },
-      })),
-      {
-        id: 'vision-panel',
-        category: 'VIS',
-        title: activeWorkspace === 'vision' ? '返回底盘路径规划工作台' : '打开视觉矫正流与调参工作台',
-        subtitle: `连接树莓派 ${visionUrl}`,
-        keywords: 'vision video camera lab ring 视觉',
-        action: () => {
-          setMonitorMode(false);
-          setActiveWorkspace((ws) => (ws === 'vision' ? 'planner' : 'vision'));
-        },
-      },
-      {
-        id: 'logs',
-        category: 'COMM',
-        title: showLogs ? '收起底部串口日志抽屉' : '展开底部串口日志抽屉',
-        shortcut: 'L',
-        keywords: 'log serial console',
-        action: () => setShowLogs((v) => !v),
-      },
-      {
-        id: 'theme',
-        category: 'UI',
-        title: '切换深色 / 浅色 / 跟随系统主题',
-        keywords: 'theme dark light',
-        action: cycleTheme,
-      },
-      {
-        id: 'perf',
-        category: 'UI',
-        title: `${perfLite ? '关闭' : '开启'}省电渲染模式`,
-        keywords: 'perf lite',
-        action: () => setPerfLite((v) => !v),
-      },
-      {
-        id: 'estop',
-        category: 'SAFE',
-        title: '紧急制动 E-STOP（最高优先级切断运动）',
-        danger: true,
-        keywords: 'estop emergency stop',
-        action: serial.emergencyStop,
-      },
-    ];
-  }, [
-    playback,
-    monitorMode,
-    headerExportMode,
-    handleUndo,
-    handleExportHeader,
-    handleReplanAll,
-    planner,
-    showLogs,
-    cycleTheme,
-    perfLite,
-    serial,
-    activeWorkspace,
-    visionUrl,
-    pushToast,
-  ]);
+  const commands = useMemo(
+    () =>
+      buildPcStudioCommands({
+        isPlaying: playback.isPlaying,
+        togglePlay: playback.togglePlay,
+        monitorMode,
+        setMonitorMode,
+        activeWorkspace,
+        setActiveWorkspace,
+        canUndo: planner.canUndo,
+        undoCount: planner.undoCount,
+        handleUndo,
+        setShowCreateGroupModal,
+        setPreflightModalTab,
+        headerExportMode,
+        handleExportHeader,
+        segmentCount: planner.segments.length,
+        handleReplanAll,
+        applyGlobalMaxVel: planner.applyGlobalMaxVel,
+        visionUrl,
+        showLogs,
+        setShowLogs,
+        cycleTheme,
+        perfLite,
+        setPerfLite,
+        connectLocalMock: serial.connectLocalMock,
+        emergencyStop: serial.emergencyStop,
+        pushToast,
+      }),
+    [
+      playback.isPlaying,
+      playback.togglePlay,
+      monitorMode,
+      headerExportMode,
+      handleUndo,
+      handleExportHeader,
+      handleReplanAll,
+      planner.canUndo,
+      planner.undoCount,
+      planner.segments.length,
+      planner.applyGlobalMaxVel,
+      showLogs,
+      cycleTheme,
+      perfLite,
+      serial.connectLocalMock,
+      serial.emergencyStop,
+      activeWorkspace,
+      visionUrl,
+      pushToast,
+    ]
+  );
 
   const selectedSegment = planner.segments[planner.selectedSegmentIndex];
   const currentGlobalVmax =

@@ -29,7 +29,13 @@ import {
   mapCyqmScanToField,
   MappedLidarScanResult,
 } from '../core/cyqmLidar';
-import { useFsmState, useTelemetrySnapshot, useTelemetryTrail } from '../core/telemetryStore';
+import {
+  useFsmState,
+  useHardwareDiag,
+  useScaraState,
+  useTelemetrySnapshot,
+  useTelemetryTrail,
+} from '../core/telemetryStore';
 import { TelemetryState } from '../types';
 import { useComm } from '../contexts/CommContext';
 import { useAppToast } from '../contexts/AppToastContext';
@@ -182,6 +188,23 @@ const LivePiMiniPanelBridge: React.FC<
   const telemetry = useThrottledPiTelemetry(250);
   const fsm = useFsmState();
   return <PiTelemetryMiniPanel {...props} telemetry={telemetry} fsm={fsm} />;
+};
+
+/** 独立节流桥接 7 寸屏发车门禁：避免 PiCockpitApp 根组件订阅 10Hz 遥测导致全树重绘发热 */
+const LivePiLaunchDockBridge: React.FC<
+  Omit<React.ComponentProps<typeof PiLaunchDock>, 'busVoltage' | 'diag' | 'scara'>
+> = (props) => {
+  const telemetry = useThrottledPiTelemetry(500);
+  const diag = useHardwareDiag();
+  const scara = useScaraState();
+  return (
+    <PiLaunchDock
+      {...props}
+      busVoltage={telemetry.busVoltage}
+      diag={diag}
+      scara={scara}
+    />
+  );
 };
 
 /**
@@ -342,6 +365,27 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
       setLidarCalibFrame(null);
     }
   }, [serial.isConnected]);
+
+  // 串口就绪且处于待命态时，静默串行预查一次诊断/SCARA/雷达状态，供 7 寸屏发车软门禁使用
+  useEffect(() => {
+    if (!serial.isConnected || launchPhase !== 'ready') return;
+    let cancelled = false;
+    const t1 = window.setTimeout(() => {
+      if (!cancelled) void serialClient.sendFrame('REQ_DIAG', {}, { silent: true }).catch(() => {});
+    }, 80);
+    const t2 = window.setTimeout(() => {
+      if (!cancelled) void serial.sendScaraCtrl({ action: 'status' }, { silent: true }).catch(() => {});
+    }, 160);
+    const t3 = window.setTimeout(() => {
+      if (!cancelled) void serialClient.sendLidarCtrl({ action: 'status' }).catch(() => {});
+    }, 240);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+    };
+  }, [serial.isConnected, launchPhase, serialClient, serial.sendScaraCtrl]);
 
   const timeoutTimerRef = useRef<number | null>(null);
   const clearLaunchTimers = useCallback(() => {
@@ -922,7 +966,7 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
               </SectionErrorBoundary>
             ) : (
               <SectionErrorBoundary name="7寸屏地图右侧发车控制区" compact>
-                <PiLaunchDock
+                <LivePiLaunchDockBridge
                   parking={selectedParking}
                   onSelectParking={(p) => {
                     setSelectedParking(p);
@@ -938,10 +982,18 @@ const PiCockpitApp: React.FC<PiCockpitAppProps> = ({ onSwitchRole }) => {
                   calibInfo={lidarCalibInfo}
                   calibFrame={lidarCalibFrame}
                   rcOverrideMode={serial.isRcOverride ? serial.rcMode : null}
+                  onFoldScara={() => {
+                    void serial.sendScaraCtrl({ action: 'fold' });
+                    window.setTimeout(() => {
+                      void serial.sendScaraCtrl({ action: 'status' }, { silent: true });
+                    }, 1500);
+                  }}
                   onLidarCtrl={handlePiLidarCtrl}
                   onLaunchConfirmed={handleLaunchConfirmed}
                   onResetNewRun={handleResetNewRun}
-                  onShortTapHint={() => pushToast('防搬车误触：请按住红色发车按钮 0.5 秒触发', 'info')}
+                  onShortTapHint={(holdSecText = '0.5') =>
+                    pushToast(`防搬车误触：请按住发车按钮 ${holdSecText} 秒触发`, 'info')
+                  }
                 />
               </SectionErrorBoundary>
             )}
